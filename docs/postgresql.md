@@ -10,8 +10,8 @@ than `local`) the application refuses to start on anything but PostgreSQL.
 |---|---|
 | `NBA_DATABASE_URL` | `postgresql+psycopg://USER@HOST:5432/DB` (add `?sslmode=require` or `verify-full` for a managed server). Leave the password out and let libpq read it from a pgpass file or `PGPASSWORD`; never commit it. |
 | `NBA_DATABASE_PROFILE` | `ai` or `traditional`: which of the two databases this URL is. It labels the database and protects a traditional one from migrations. |
-| `NBA_DB_POOL_SIZE`, `NBA_DB_MAX_OVERFLOW` | Connections per process (5 + 10 by default). Size them so `processes x (pool + overflow)` stays below the server's `max_connections`. |
-| `NBA_DB_POOL_TIMEOUT_SECONDS`, `NBA_DB_POOL_RECYCLE_SECONDS` | Wait for a free connection (30 s); recycle connections (30 min). Connections are checked before use (`pool_pre_ping`). |
+| `NBA_DB_POOL_SIZE`, `NBA_DB_MAX_OVERFLOW` | Connections per process (10 + 10 by default). Request threads per process are limited to the same number. Size them so `processes x (pool + overflow)` stays below the server's `max_connections` (4 processes x 20 = 80 of PostgreSQL's default 100). |
+| `NBA_DB_POOL_TIMEOUT_SECONDS`, `NBA_DB_POOL_RECYCLE_SECONDS` | Wait for a free connection (10 s; then the request is answered 503 with `Retry-After`, counted in `nba_db_pool_timeouts_total`); recycle connections (30 min). Connections are checked before use (`pool_pre_ping`). |
 | `NBA_DB_STATEMENT_TIMEOUT_MS` | Optional server-side statement timeout (0 = none). |
 
 Every session runs in UTC (`-c timezone=UTC`): stored instants are naive UTC (Master_Build rule

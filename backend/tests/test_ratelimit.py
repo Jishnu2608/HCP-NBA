@@ -305,3 +305,46 @@ def test_limits_live_in_the_database_without_raw_keys(env):
     for _ in range(allowed - 1):
         login(fresh, "stored.key@example.org", "Wrong-pass-123", "10.7.0.1")
     assert_limited(login(fresh, "stored.key@example.org", "Wrong-pass-123", "10.7.0.1"))
+
+
+def test_a_successful_sign_in_does_not_count_against_the_address(env):
+    """Each attempt is counted before the password check and taken back when it succeeds, so
+    successes never use up the address's failure allowance."""
+    client, _ = env
+    admin_email, admin_password = ADMIN_LOGIN
+    allowed, _ = LIMITS["login_fail_ip"]
+    for n in range(allowed - 1):
+        assert login(client, f"spray{n}@example.org", "Spray-pass-123").status_code == 401
+    for _ in range(3):
+        assert login(client, admin_email, admin_password).status_code == 200
+    assert login(client, "last@example.org", "Spray-pass-123").status_code == 401
+    assert_limited(login(client, "one-more@example.org", "Spray-pass-123"))
+
+
+def test_the_password_is_checked_without_holding_a_database_connection(env, monkeypatch):
+    """The slow hash runs after the transaction ended (the connection is back in the pool);
+    the attempt it belongs to is already counted."""
+    from app.auth import service
+
+    client, db = env
+    admin_email, admin_password = ADMIN_LOGIN
+    real = service.verify_password
+    seen = []
+
+    def checking(password, stored):
+        seen.append(
+            (
+                db.in_transaction(),
+                db.scalar(select(func.count()).select_from(RateLimitHit)),
+            )
+        )
+        db.rollback()  # the count above opened a transaction; end it again
+        return real(password, stored)
+
+    monkeypatch.setattr(service, "verify_password", checking)
+    assert login(client, admin_email, "Wrong-pass-123").status_code == 401
+    assert login(client, admin_email, admin_password).status_code == 200
+    assert [held for held, _ in seen] == [False, False]
+    assert seen[0][1] == 3  # this failure, on all three keys, before the check
+    assert seen[1][1] == 6  # the earlier failure and this attempt
+    assert db.scalar(select(func.count()).select_from(RateLimitHit)) == 1  # the address's failure

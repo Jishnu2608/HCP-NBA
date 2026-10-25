@@ -381,17 +381,25 @@ def email_key(email: str) -> str:
     return normalize_email(email)
 
 
-def _login_failed(db: Session, email: str, ip: str, reason: str) -> AuthError:
-    """Records the failure (audit and rate limit) and returns the one generic error used for
-    every failure: unknown email, wrong password and disabled account look the same."""
+def _count_failure(db: Session, email: str, ip: str) -> list:
+    """Counts this sign-in as a failure on all three keys; `ratelimit.forget` takes it back
+    if it turns out not to be one."""
+    account_key, ip_key = login_keys(email, ip)
+    return [
+        ratelimit.record(db, "login_fail_account", account_key),
+        ratelimit.record(db, "login_fail_ip", ip_key),
+        ratelimit.record(db, "login_fail_email", email_key(email)),
+    ]
+
+
+def _login_failed(db: Session, email: str, reason: str) -> AuthError:
+    """Audits the failure (already counted by `_count_failure`) and returns the one generic
+    error used for every failure: unknown email, wrong password and disabled account look
+    the same."""
     audit.record(
         db, "login_failed", "auth", fingerprint(email), actor=ANONYMOUS, actor_role=ANONYMOUS,
         detail={"reason": reason},
     )  # fmt: skip
-    account_key, ip_key = login_keys(email, ip)
-    ratelimit.record(db, "login_fail_account", account_key)
-    ratelimit.record(db, "login_fail_ip", ip_key)
-    ratelimit.record(db, "login_fail_email", email_key(email))
     return invalid_credentials()
 
 
@@ -401,14 +409,28 @@ def login(
     repo = SqlUserRepository(db)
     email = normalize_email(email)
     user = repo.get_by_email(email)
+    stored_hash = user.password_hash if user else _DUMMY_HASH
+    # The attempt is counted as a failure before the deliberately slow password check, in the
+    # transaction that checked the limits (under their locks), and committed: the database
+    # connection goes back to the pool while the hash is computed, and a parallel attempt on
+    # the same key already counts this one. A successful sign-in takes it back below.
+    attempt = _count_failure(db, email, ip)
+    db.commit()
+    password_ok = verify_password(password, stored_hash)
+    upgraded = (
+        hash_password(password) if user and password_ok and needs_rehash(stored_hash) else None
+    )
+    # Read again after the wait: an account disabled or a password changed meanwhile counts.
+    user = db.get(User, user.id, populate_existing=True) if user else None
     if user is None:
-        verify_password(password, _DUMMY_HASH)
-        raise _login_failed(db, email, ip, "unknown_email")
-    if not verify_password(password, user.password_hash):
-        raise _login_failed(db, email, ip, "wrong_password")
+        raise _login_failed(db, email, "unknown_email")
+    if not password_ok or user.password_hash != stored_hash:
+        raise _login_failed(db, email, "wrong_password")
     if user.status == AccountStatus.DISABLED:
         # Not "account disabled": the answer must not reveal anything about the account.
-        raise _login_failed(db, email, ip, "account_disabled")
+        raise _login_failed(db, email, "account_disabled")
+    # The right password is not a failed sign-in, verified or not.
+    ratelimit.forget(db, attempt)
     if not user.verified:
         # Right password, unverified account: hand back a way to finish verification,
         # never a session. A code is issued only if none is currently active.
@@ -428,10 +450,11 @@ def login(
             verify_token=token,
             **extra,
         )
-    if needs_rehash(user.password_hash):
+    if upgraded:
         # Stronger parameters than this hash was made with: upgrade it now that the password
-        # is known to be right. Sessions and the token version are unaffected.
-        user.password_hash = hash_password(password)
+        # is known to be right (computed above, before the connection was taken again).
+        # Sessions and the token version are unaffected.
+        user.password_hash = upgraded
     repo.record_login(user)
     activity.touch(db, user.patient_id)
     audit.record(db, "login_succeeded", "user", user.id, actor=user.username, actor_role=user.role)

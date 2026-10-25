@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import EngineConfig
@@ -101,6 +102,12 @@ def validate_value(key: str, value: Any) -> str | None:
 def get_config(db: Session, key: str) -> Any:
     row = db.get(EngineConfig, key)
     return row.value if row else DEFAULTS[key]
+
+
+def all_config(db: Session) -> dict[str, Any]:
+    """Every setting, stored value or default, in one query."""
+    stored = {row.key: row.value for row in db.scalars(select(EngineConfig))}
+    return {key: stored[key] if key in stored else default for key, default in DEFAULTS.items()}
 
 
 def set_config(db: Session, key: str, value: Any) -> None:

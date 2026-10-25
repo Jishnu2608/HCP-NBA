@@ -113,12 +113,54 @@ def target_origin(db: Session, nba: Nba) -> str | None:
     return h.origin if h else None
 
 
+def nba_summaries(
+    db: Session, nbas: list[Nba], *, with_identity: bool = True, viewer: PatientViewer | None = None
+) -> list[dict]:
+    """`nba_summary` for a page of recommendations: targets, content and the gate re-check are
+    read once for the whole page (they land in the session, so the per-row lookups below
+    find them without a query)."""
+    from app.nba.revalidate import current_failures_many
+
+    hcp_ids = {n.target_id for n in nbas if n.target_type == TargetType.HCP}
+    patient_ids = {n.target_id for n in nbas} - hcp_ids
+    content_ids = {n.content_id for n in nbas if n.content_id}
+    # Held here: the session keeps only weak references, so unheld rows would be read again.
+    loaded = [
+        db.scalars(select(model).where(column.in_(ids))).all()
+        for model, column, ids in (
+            (Patient, Patient.patient_id, patient_ids),
+            (Hcp, Hcp.hcp_id, hcp_ids),
+            (Content, Content.content_id, content_ids),
+        )
+        if ids
+    ]
+    live = [n for n in nbas if n.status in GATE_NOW_STATUSES]
+    failures = current_failures_many(db, live, include_frequency=False)
+    summaries = [
+        nba_summary(
+            db, n, with_identity=with_identity, viewer=viewer, gate=_gate_view(failures.get(n.id))
+        )
+        for n in nbas
+    ]
+    del loaded
+    return summaries
+
+
+_UNSET: Any = object()
+
+
 def nba_summary(
-    db: Session, nba: Nba, *, with_identity: bool = True, viewer: PatientViewer | None = None
+    db: Session,
+    nba: Nba,
+    *,
+    with_identity: bool = True,
+    viewer: PatientViewer | None = None,
+    gate: dict | None = _UNSET,
 ) -> dict:
     """`with_identity=False` is the gate-outcome view (Compliance): the recommendation and
     its gate results, without anything that identifies the person concerned. A patient
-    target's name is masked unless `viewer` may see it."""
+    target's name is masked unless `viewer` may see it. `gate` is the precomputed
+    `gate_now` (from `nba_summaries`)."""
     name, segment = target_label(db, nba.target_type, nba.target_id, viewer)
     content = db.get(Content, nba.content_id) if nba.content_id else None
     return {
@@ -147,18 +189,26 @@ def nba_summary(
         "as_of_date": nba.as_of_date,
         # The safeguards as they stand now, not as they stood when it was generated: a
         # consent withdrawn or an approval lapsed since then shows before anyone acts.
-        "gate_now": gate_now(db, nba),
+        "gate_now": gate_now(db, nba) if gate is _UNSET else gate,
         "response_reviewed_ts": nba.response_reviewed_ts,
     }
 
 
+GATE_NOW_STATUSES = (NbaStatus.READY_FOR_REVIEW, NbaStatus.APPROVED)
+
+
+def _gate_view(failures: list[str] | None) -> dict | None:
+    if failures is None:
+        return None
+    return {"ok": not failures, "codes": failures, "reason": gates.describe(failures) or None}
+
+
 def gate_now(db: Session, nba: Nba) -> dict | None:
-    if nba.status not in (NbaStatus.READY_FOR_REVIEW, NbaStatus.APPROVED):
+    if nba.status not in GATE_NOW_STATUSES:
         return None
     from app.nba.revalidate import current_failures
 
-    failures = current_failures(db, nba, include_frequency=False)
-    return {"ok": not failures, "codes": failures, "reason": gates.describe(failures) or None}
+    return _gate_view(current_failures(db, nba, include_frequency=False))
 
 
 def draft_out(d: MessageDraft) -> dict:

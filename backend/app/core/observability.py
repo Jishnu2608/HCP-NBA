@@ -180,6 +180,7 @@ class Metrics:
         self.in_flight = 0
         self.db_statements = 0
         self.db_seconds = 0.0
+        self.pool_timeouts = 0
 
     def start(self) -> None:
         with self._lock:
@@ -197,6 +198,10 @@ class Metrics:
             self.db_statements_by_route[route_key] = (
                 self.db_statements_by_route.get(route_key, 0) + db[0]
             )
+
+    def pool_timeout(self) -> None:
+        with self._lock:
+            self.pool_timeouts += 1
 
     def statement(self, seconds: float) -> None:
         with self._lock:
@@ -248,6 +253,13 @@ class Metrics:
                 "gauge",
                 "Requests being handled now.",
                 [("", self.in_flight)],
+            )
+            _family(
+                out,
+                "nba_db_pool_timeouts_total",
+                "counter",
+                "Requests answered 503 because no database connection was free in time.",
+                [("", self.pool_timeouts)],
             )
             _family(
                 out,

@@ -32,6 +32,7 @@ may read it; a scraper presents `NBA_METRICS_TOKEN` as `Authorization: Bearer <t
 | `nba_db_statements_total`, `nba_db_seconds_total` | All SQL |
 | `nba_db_up`, `nba_db_health_query_seconds` | Database reachable, and how fast |
 | `nba_db_pool_size`, `_checked_out`, `_overflow` | Connection pool use |
+| `nba_db_pool_timeouts_total` | Requests answered 503 because no connection came free in time |
 | `nba_jobs{status}` | Background job queue |
 | `nba_process_uptime_seconds` | Process age |
 
@@ -55,7 +56,39 @@ the production password-hashing cost. `run_load.py` runs the stepped profile
 10 %, admins 10 %, 2-6 s think time, attention polling), samples PostgreSQL connections every 2 s
 and writes `loadtest/.tmp/<label>/summary.json`.
 
-### Results, 2026-10-25 (one Windows laptop, 8 logical CPUs; Locust on the same machine)
+### Results, 2026-10-26 (one Windows laptop, 8 logical CPUs; Locust on the same machine)
+
+After the fixes below, 4 server processes:
+
+| Users | Req/s | p50 | p95 | Errors | DB connections (active) |
+|---|---|---|---|---|---|
+| 10 | 2.4 | 27 ms | 1.1 s | 0 % | 11 (0) |
+| 25 | 5.7 | 24 ms | 1.0 s | 0 % | 18 (1) |
+| 50 | 11.9 | 20 ms | 1.1 s | 0.2 % | 28 (2) |
+| 100 | 23.8 | 32 ms | 1.2 s | 0.6 % | 37 (4) |
+| 200 | 35.0 | 630 ms | 3.9 s | 4.3 % | 75 (12) |
+| 300 | 19.5 | 2.5 s | 27 s | 25 % | 80 (5) |
+
+Comfortable up to about 100 concurrent users, degrading from about 200 (it was 50 to 100 before).
+p95 near 1 s at low load is sign-in (deliberately slow password hashing). Every server error is
+now a 503 with `Retry-After` (pool timeout), none a 500. Failures above 200 users are mostly the
+operating system resetting connections the server could not accept in time, and 401s from
+simulated users whose sign-in was refused with 503.
+
+### Fixes made after the first run
+
+- Work queue (`/api/nba`) and care insights read each page with a fixed number of queries: SQL
+  statements per request 397 to 19 for a 50-item queue page, 908 to 19 for 200 items, 257 to 14
+  for care insights (synthetic test world). Responses compared byte for byte before and after.
+  (`nba.revalidate.current_failures_many`, `serializers.nba_summaries`, `engine_config.all_config`.)
+- Sign-in counts the attempt as a failure, commits, then hashes the password without holding a
+  database connection; a successful sign-in takes the count back. The limit check and the count
+  still run under the same lock, so parallel guesses cannot slip past the limit.
+- Pool 10 + 10 per process, request threads limited to the same number, wait 10 s, then 503
+  with `Retry-After: 5`. A request can still hold a connection between the steps it runs on
+  different threads, so the limit reduces, but does not rule out, waits for a connection.
+
+### First run, 2026-10-25 (before the fixes)
 
 1 server process:
 
@@ -79,28 +112,20 @@ and writes `loadtest/.tmp/<label>/summary.json`.
 Breaking point: about 25-50 concurrent users for one process, 50-100 for four. PostgreSQL itself
 is not the limit (at most 5 active connections, no lock waits).
 
-### Bottlenecks, in order
+### Bottlenecks found in the first run (all fixed above)
 
-1. **Pool exhaustion turns into 500 errors.** Every server error was
-   `QueuePool limit of size 5 overflow 10 reached, timeout 30`: up to 40 request threads per process
-   share 15 connections, and connections stay checked out while Python works. The client gets a
-   500 after 30 s instead of a quick 503.
-2. **N+1 queries.** SQL statements per request: `/api/nba` (the review queue, the most frequent
-   call) ~265, `/api/insights/care` ~249, `/api/hcps/{hcp_id}` ~52, `/api/audit` ~48,
-   `/api/patients/{patient_id}` ~39.
-3. **CPU-bound Python per process (GIL).** Even `/api/health` waited seconds under load; throughput
-   peaks near 11 requests/s with four processes.
-4. **Sign-in holds a database connection while hashing** (scrypt N=2^17, deliberately slow): a
-   sign-in wave ties up the pool.
+1. Pool exhaustion turned into 500 errors after 30 s (`QueuePool limit of size 5 overflow 10
+   reached`): 40 request threads per process shared 15 connections.
+2. N+1 queries: `/api/nba` ~265 statements per request, `/api/insights/care` ~249.
+3. Sign-in held a database connection while hashing the password.
 
-### Recommended changes (not made: they change application code beyond monitoring)
+### What limits it now
 
-- Eager-load or batch the queue, insights and HCP 360 queries (`/api/nba` first).
-- Release the database session before password verification at sign-in.
-- Answer pool timeouts with 503 and `Retry-After` (shorter `NBA_DB_POOL_TIMEOUT_SECONDS`), and
-  size `NBA_DB_POOL_SIZE` / overflow to the thread count per process.
-- Run several processes (as measured) behind the proxy; keep `processes x (pool + overflow)` below
-  PostgreSQL's `max_connections`.
+- CPU in each Python process: throughput tops out near 35 requests/s with four processes on
+  this laptop, shared with Locust. More processes or machines raise it; PostgreSQL stays lightly
+  loaded (at most 12 active connections, no lock waits).
+- Sign-in cost (scrypt N=2^17) is deliberate: a wave of sign-ins is CPU-heavy.
+- Still above a few dozen statements: HCP 360 (~52), audit (~48), Patient 360 (~39).
 
 ### Limits of these measurements
 

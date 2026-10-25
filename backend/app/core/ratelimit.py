@@ -165,17 +165,19 @@ def check(db: Session, bucket: str, key: str) -> None:
         raise _refuse(oldest, window, now)
 
 
-def record(db: Session, bucket: str, key: str) -> None:
-    """Counts one attempt. The caller's transaction commits it."""
+def record(db: Session, bucket: str, key: str) -> RateLimitHit | None:
+    """Counts one attempt and returns it (for `forget`). The caller's transaction commits it."""
     if not _enabled():
-        return
+        return None
     now = _now()
     # Old rows are also purged at start-up and after each sign-in; pruning here only now and then
     # keeps the table small without turning every attempt into a table-wide delete.
     if random.random() < PRUNE_PROBABILITY:
         db.execute(delete(RateLimitHit).where(RateLimitHit.ts <= now - timedelta(seconds=LONGEST)))
-    db.add(RateLimitHit(bucket=bucket, key_hash=_hash(bucket, key), ts=now))
+    hit = RateLimitHit(bucket=bucket, key_hash=_hash(bucket, key), ts=now)
+    db.add(hit)
     db.flush()
+    return hit
 
 
 def consume(db: Session, bucket: str, key: str) -> None:
@@ -198,6 +200,13 @@ def consume(db: Session, bucket: str, key: str) -> None:
         db.delete(row)
         db.flush()
         raise _refuse(oldest, window, now)
+
+
+def forget(db: Session, hits: list[RateLimitHit | None]) -> None:
+    """Takes back attempts counted in advance (`record`) that turned out not to count."""
+    ids = [h.id for h in hits if h is not None]
+    if ids:
+        db.execute(delete(RateLimitHit).where(RateLimitHit.id.in_(ids)))
 
 
 def clear(db: Session, bucket: str, key: str) -> None:

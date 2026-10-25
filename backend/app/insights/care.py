@@ -82,6 +82,7 @@ def attention_points(db: Session, user: User, today: date) -> dict:
     risk = _latest_risk(db, scope)
     contact = _last_contact(db, scope)
     patients = db.scalars(select(Patient).where(scope(Patient.patient_id))).all()
+    viewer = PatientViewer(db, user)
     points, never = [], 0
     for p in patients:
         score = risk.get(p.patient_id)
@@ -94,7 +95,7 @@ def attention_points(db: Session, user: User, today: date) -> dict:
         points.append(
             {
                 "patient_id": p.patient_id,
-                "name": out.patient_name(p, PatientViewer(db, user)),
+                "name": out.patient_name(p, viewer),
                 "risk_score": round(score, 1),
                 "risk_segment": p.risk_segment,
                 "last_contact": last,
@@ -183,6 +184,15 @@ def waiting_with_hcp(db: Session, user: User, today: date) -> list[dict]:
     ).all()
     items = []
     viewer = PatientViewer(db, user)
+    # Patients and HCPs in two queries, held so the lookups below find them in the session.
+    loaded = [  # noqa: F841 - keeps the rows alive (the session holds weak references)
+        db.scalars(select(model).where(column.in_(ids))).all()
+        for model, column, ids in (
+            (Patient, Patient.patient_id, {r.patient_id for r in rows}),
+            (Hcp, Hcp.hcp_id, {r.assigned_hcp_id for r in rows if r.assigned_hcp_id}),
+        )
+        if ids
+    ]
     for r in rows:
         since = (r.routed_at or r.updated_at).date()
         hcp = db.get(Hcp, r.assigned_hcp_id) if r.assigned_hcp_id else None

@@ -47,10 +47,14 @@ class Settings(BaseSettings):
     # accepted, so a deployment can never start on a SQLite file by accident.
     database_profile: str = ""
     database_url: str = ""
-    # PostgreSQL connection pool (per process) and safety limits.
-    db_pool_size: int = 5
+    # PostgreSQL connection pool (per process) and safety limits. On PostgreSQL the request
+    # threads are limited to the pool size (`request_threads`), so threads do not pile up
+    # waiting for connections. A request can still hold its connection between the steps it
+    # runs on different threads (dependencies, then the endpoint), so under overload a request
+    # may find none free: after `db_pool_timeout_seconds` it is answered 503 with Retry-After.
+    db_pool_size: int = 10
     db_max_overflow: int = 10
-    db_pool_timeout_seconds: int = 30
+    db_pool_timeout_seconds: int = 10
     db_pool_recycle_seconds: int = 1800
     # Statements running longer than this are cancelled by PostgreSQL (0 = no limit).
     db_statement_timeout_ms: int = 0
@@ -262,6 +266,14 @@ class Settings(BaseSettings):
     def cookie_secure(self) -> bool:
         """Cookies are Secure everywhere except a local run over plain http."""
         return not self.is_local
+
+    @property
+    def request_threads(self) -> int | None:
+        """Threads for request handlers on PostgreSQL: no more than pooled connections, less
+        the one an embedded worker uses. None elsewhere (the framework's default)."""
+        if self.database_backend != "postgresql":
+            return None
+        return max(1, self.db_pool_size + self.db_max_overflow - (1 if self.embedded_worker else 0))
 
     @property
     def embedded_worker(self) -> bool:

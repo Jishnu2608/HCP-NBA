@@ -1,10 +1,14 @@
-"""Re-runs the hard gates for one stored recommendation, against the database as it is now.
+"""Re-runs the hard gates for stored recommendations, against the database as it is now.
 
 Used at approval and again at send: an MLR approval can lapse and a consent can be
 withdrawn between the moment a recommendation was generated and the moment someone acts.
+The work queue re-checks a whole page at once (`current_failures_many`), with one query per
+kind of record instead of several per recommendation.
 """
 
-from sqlalchemy import select
+from collections import defaultdict
+
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -15,42 +19,67 @@ from app.models.enums import ReviewStatus, TargetType
 from app.nba import gates
 
 
-def _country(db: Session, nba: Nba) -> str | None:
-    if nba.target_type == TargetType.HCP:
-        hcp = db.get(Hcp, nba.target_id)
-        return hcp.country if hcp else None
-    patient = db.get(Patient, nba.target_id)
-    return patient.country if patient else None
+def _by_id(db: Session, model, column, ids: set) -> dict:
+    ids.discard(None)
+    if not ids:
+        return {}
+    return {
+        getattr(row, column.key): row for row in db.scalars(select(model).where(column.in_(ids)))
+    }
+
+
+def current_failures_many(
+    db: Session, nbas: list[Nba], *, include_frequency: bool = True
+) -> dict[int, list[str]]:
+    """Gate failures now, per recommendation id. Contact-limit codes depend on the touch
+    history, which is read only when `include_frequency` asks for them."""
+    if not nbas:
+        return {}
+    today = clock.get_today(db)
+    caps = get_config(db, "frequency_caps")
+    patient_ids = {n.target_id for n in nbas if n.target_type == TargetType.PATIENT}
+    hcp_ids = {n.target_id for n in nbas if n.target_type == TargetType.HCP}
+    contents = _by_id(db, Content, Content.content_id, {n.content_id for n in nbas})
+    patients = _by_id(db, Patient, Patient.patient_id, {n.target_id for n in nbas} - hcp_ids)
+    hcps = _by_id(db, Hcp, Hcp.hcp_id, set(hcp_ids))
+    therapies = _by_id(db, PatientTherapy, PatientTherapy.id, {n.therapy_id for n in nbas})
+    consents: dict[str, list[Consent]] = defaultdict(list)
+    if patient_ids:
+        for c in db.scalars(select(Consent).where(Consent.patient_id.in_(patient_ids))):
+            consents[c.patient_id].append(c)
+    states: dict[tuple[str, str], EngagementState] = defaultdict(EngagementState)
+    if include_frequency:
+        targets = {(n.target_type, n.target_id) for n in nbas}
+        for i in db.scalars(
+            select(Interaction)
+            .where(tuple_(Interaction.target_type, Interaction.target_id).in_(targets))
+            .order_by(Interaction.int_ts)
+        ):
+            states[(i.target_type, i.target_id)].touch(i.int_ts.date())
+    result = {}
+    for nba in nbas:
+        if nba.target_type == TargetType.HCP:
+            target = hcps.get(nba.target_id)
+        else:
+            target = patients.get(nba.target_id)
+        failures = gates.evaluate(
+            nba.target_type,
+            contents.get(nba.content_id),
+            nba.channel,
+            today,
+            consents.get(nba.target_id, []) if nba.target_type == TargetType.PATIENT else [],
+            states[(nba.target_type, nba.target_id)],
+            caps,
+            target.country if target else None,
+        )
+        if not include_frequency:
+            failures = [f for f in failures if f not in gates.FREQUENCY_CODES]
+        therapy = therapies.get(nba.therapy_id)
+        if therapy is not None and therapy.review_status != ReviewStatus.CONFIRMED:
+            failures.append(gates.THERAPY_INACTIVE)
+        result[nba.id] = failures
+    return result
 
 
 def current_failures(db: Session, nba: Nba, *, include_frequency: bool = True) -> list[str]:
-    today = clock.get_today(db)
-    content = db.get(Content, nba.content_id)
-    consents = (
-        db.scalars(select(Consent).where(Consent.patient_id == nba.target_id)).all()
-        if nba.target_type == TargetType.PATIENT
-        else []
-    )
-    state = EngagementState()
-    for i in db.scalars(
-        select(Interaction)
-        .where(Interaction.target_type == nba.target_type, Interaction.target_id == nba.target_id)
-        .order_by(Interaction.int_ts)
-    ):
-        state.touch(i.int_ts.date())
-    failures = gates.evaluate(
-        nba.target_type,
-        content,
-        nba.channel,
-        today,
-        list(consents),
-        state,
-        get_config(db, "frequency_caps"),
-        _country(db, nba),
-    )
-    if not include_frequency:
-        failures = [f for f in failures if f not in gates.FREQUENCY_CODES]
-    therapy = db.get(PatientTherapy, nba.therapy_id) if nba.therapy_id else None
-    if therapy is not None and therapy.review_status != ReviewStatus.CONFIRMED:
-        failures.append(gates.THERAPY_INACTIVE)
-    return failures
+    return current_failures_many(db, [nba], include_frequency=include_frequency)[nba.id]

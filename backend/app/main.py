@@ -1,10 +1,12 @@
 import logging
 from contextlib import asynccontextmanager
 
+import anyio.to_thread
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from app import startup, worker
 from app.api import (
@@ -53,6 +55,9 @@ async def lifespan(_: FastAPI):
         settings.database_label,
         "available" if ai_tables else "unavailable (no AI tables in this database)",
     )
+    if settings.request_threads:
+        # No more request threads than pooled connections (see config.request_threads).
+        anyio.to_thread.current_default_thread_limiter().total_tokens = settings.request_threads
     if not settings.startup_maintenance:
         log.info("Start-up upkeep skipped (NBA_STARTUP_MAINTENANCE=false)")
     else:
@@ -100,6 +105,19 @@ http_security.install(app, FRONTEND_DIST / "index.html")
 # Outermost: request id, timing and metrics cover every other layer.
 app.add_middleware(observability.ObservabilityMiddleware)
 read_errors(app)
+
+
+@app.exception_handler(PoolTimeout)
+async def _pool_exhausted(_, exc: PoolTimeout):
+    """No database connection came free in time: a short "busy, try again" instead of a 500."""
+    observability.METRICS.pool_timeout()
+    logging.getLogger("nba.db").warning("Database connection pool exhausted; answered 503")
+    return JSONResponse(
+        {"detail": {"code": "busy", "message": "The service is busy. Try again in a moment."}},
+        status_code=503,
+        headers={"Retry-After": "5"},
+    )
+
 
 if (FRONTEND_DIST / "index.html").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")

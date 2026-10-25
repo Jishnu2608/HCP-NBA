@@ -11,7 +11,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
-from app.core.engine_config import DEFAULTS, get_config
+from app.core.engine_config import all_config, get_config
 from app.features import engagement as eng
 from app.features.adherence import compute_adherence
 from app.features.population import Population, load_population
@@ -36,7 +36,7 @@ _RISK_ORDER = {RiskSegment.LOW: 0, RiskSegment.MEDIUM: 1, RiskSegment.HIGH: 2}
 
 
 def engine_settings(db: Session) -> dict:
-    return {key: get_config(db, key) for key in DEFAULTS}
+    return all_config(db)
 
 
 def _channel_summary(state: eng.EngagementState, channels, prior: float) -> dict:

@@ -161,8 +161,14 @@ def list_recommendations(
         by_status = {**by_status, **{st: own.get(st, 0) for st in done}, "inherited": inherited}
     items = []
     viewer = PatientViewer(db, user)
-    for n in rows:
-        item = out.nba_summary(db, n, with_identity=identity, viewer=viewer)
+    reviewer_ids = {n.reviewed_by_user_id for n in rows if n.reviewed_by_user_id}
+    # One query for every reviewer on the page, held so `db.get` below finds them.
+    reviewers = (  # noqa: F841 - keeps the rows alive (the session holds weak references)
+        db.scalars(select(User).where(User.id.in_(reviewer_ids))).all() if reviewer_ids else []
+    )
+    for n, item in zip(
+        rows, out.nba_summaries(db, rows, with_identity=identity, viewer=viewer), strict=True
+    ):
         hcp_sent = n.target_type == TargetType.HCP and n.status in (
             NbaStatus.SENT,
             NbaStatus.RESPONDED,
