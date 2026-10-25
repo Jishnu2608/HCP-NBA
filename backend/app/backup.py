@@ -17,6 +17,7 @@ the usual libpq sources (pgpass file, PGPASSWORD); they are never printed or wri
 Nothing here ever writes to the application database.
 """
 
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -35,6 +36,16 @@ BACKUP_DIR = REPO_ROOT / "backups"
 
 def _stamp() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _pg_env(url: URL) -> dict[str, str]:
+    """The environment for a PostgreSQL client tool: a password given in the URL travels in
+    PGPASSWORD (never on the command line, never printed); otherwise libpq's pgpass file or an
+    existing PGPASSWORD supplies it."""
+    env = dict(os.environ)
+    if url.password:
+        env["PGPASSWORD"] = str(url.password)
+    return env
 
 
 def _pg_args(url: URL) -> list[str]:
@@ -75,7 +86,7 @@ def create(database_url: str, target: Path | None = None) -> Path:
         subprocess.run(
             [_pg_tool("pg_dump"), *_pg_args(url), "--format=custom", "--file", str(target),
              url.database],
-            check=True,
+            check=True, env=_pg_env(url),
         )  # fmt: skip
         return target
     raise SystemExit(f"Unsupported database: {url.get_backend_name()}")
@@ -124,7 +135,7 @@ def verify_postgres(file: Path, into: str) -> dict:
     subprocess.run(
         [_pg_tool("pg_restore"), *_pg_args(target), "--no-owner", "--dbname", target.database,
          str(file)],
-        check=True,
+        check=True, env=_pg_env(target),
     )  # fmt: skip
     counts = row_counts(engine)
     engine.dispose()

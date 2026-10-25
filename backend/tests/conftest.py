@@ -319,6 +319,16 @@ def _persistent_databases_untouched():
     assert after == before, f"a persistent database file changed during the tests: {after}"
 
 
+@pytest.fixture(autouse=True)
+def _no_real_backups(monkeypatch):
+    """A demo reset takes a backup of the database it runs on. In tests that would dump the
+    disposable test database into backups/ on every reset (PostgreSQL runs), so the backup is
+    recorded instead. test_backup_tool.py tests the real tool."""
+    from app import backup
+
+    monkeypatch.setattr(backup, "before_reset", lambda db: "test-backup-skipped")
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _models_in_tmp(tmp_path_factory):
     """Keep model files written during tests out of the real data directory."""
