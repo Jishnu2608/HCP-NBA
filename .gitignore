@@ -49,3 +49,5 @@ backend/evals/case_brief_app/results/
 # Archify working files and local delivery receipts
 .archify/
 *.delivery.json
+# Playwright CLI output (may contain credentials)
+.playwright-cli/
