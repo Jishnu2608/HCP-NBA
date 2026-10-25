@@ -23,6 +23,7 @@ from app.models.tables import (
     HcpSpecialty,
     HcpTask,
     HealthReading,
+    HistoryArchive,
     Interaction,
     Invitation,
     Job,
@@ -53,6 +54,7 @@ __all__ = [
     "AiGeneration",
     "AdherenceSnapshot",
     "AuditLog",
+    "HistoryArchive",
     "CareManagerPatient",
     "CareNote",
     "CareRequest",
@@ -99,3 +101,6 @@ __all__ = [
     "User",
     "UserSession",
 ]
+
+# Database-level history guards register on the metadata (PostgreSQL only).
+from app.core import history_guard  # noqa: E402, F401

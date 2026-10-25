@@ -21,6 +21,7 @@ import {
   fmtDateTime,
   num,
   titleCase,
+  TextField,
 } from "../ui";
 import type { Column } from "../ui";
 
@@ -164,10 +165,11 @@ function Result({ data }: { data: Json }) {
   );
 }
 
-/** Cycles and play-outs run in the background worker (POST answers 202 with a job). Wait for
- *  the job and return its result, which has the shape these endpoints used to return. */
-async function runJob(path: string): Promise<Json> {
-  const { job } = await post<Json>(path);
+/** Cycles, play-outs and bulk sends run in the background worker (POST answers 202 with a
+ *  job). Wait for the job and return its result, which has the shape these endpoints used to
+ *  return. */
+async function runJob(path: string, body?: Json): Promise<Json> {
+  const { job } = await post<Json>(path, body);
   const started = Date.now();
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -190,6 +192,12 @@ export default function Admin() {
   const cycles = useQuery({ queryKey: ["cycles"], queryFn: () => api<Json[]>("/admin/cycles") });
   const [result, setResult] = useState<{ label: string; data: Json } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [phrase, setPhrase] = useState("");
+  // Whether this server allows a demo rebuild at all (local demo, switched on explicitly), and
+  // the phrase it requires. The server decides; this only explains it.
+  const resetStatus = useQuery({ queryKey: ["reset-status"], queryFn: () => api<Json>("/admin/reset") });
+  const resetAllowed = resetStatus.data?.allowed === true;
+  const confirmation: string = resetStatus.data?.confirmation ?? "RESET DEMO DATA";
   const run = useMutation({
     mutationFn: (v: { fn: () => Promise<Json>; label: string }) => v.fn(),
     onSuccess: (data, v) => {
@@ -198,6 +206,7 @@ export default function Admin() {
       if (user) adopt({ user });
       setResult({ label: v.label, data: shown });
       setConfirmReset(false);
+      setPhrase("");
       toast(`${v.label}: done`);
       void client.invalidateQueries();
     },
@@ -256,7 +265,7 @@ export default function Admin() {
               <Button
                 busy={running("Bulk send")}
                 disabled={busy}
-                onClick={() => run.mutate({ fn: () => post("/admin/bulk-send", { limit: 400 }), label: "Bulk send" })}
+                onClick={() => run.mutate({ fn: () => runJob("/admin/bulk-send", { limit: 400 }), label: "Bulk send" })}
               >
                 <Send className="h-4 w-4" aria-hidden /> Send top 400
               </Button>
@@ -294,26 +303,50 @@ export default function Admin() {
           actions={
             confirmReset ? (
               <>
-                <Button variant="danger" busy={running("Reset")} onClick={() => run.mutate({ fn: () => post("/admin/reset"), label: "Reset" })}>
-                  Yes, erase and rebuild
+                <Button
+                  variant="danger"
+                  busy={running("Reset")}
+                  disabled={busy || phrase !== confirmation}
+                  onClick={() => run.mutate({ fn: () => post("/admin/reset", { confirm: phrase }), label: "Reset" })}
+                >
+                  Erase and rebuild
                 </Button>
-                <Button variant="ghost" disabled={busy} onClick={() => setConfirmReset(false)}>
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setConfirmReset(false);
+                    setPhrase("");
+                  }}
+                >
                   Cancel
                 </Button>
               </>
             ) : (
-              <Button variant="quiet-danger" disabled={busy} onClick={() => setConfirmReset(true)}>
+              <Button variant="quiet-danger" disabled={busy || !resetAllowed} onClick={() => setConfirmReset(true)}>
                 <RotateCcw className="h-4 w-4" aria-hidden /> Reset to seeded data
               </Button>
             )
           }
         >
-          Rebuilds the synthetic dataset with history ending today. Registered accounts, real patients and HCPs, and their assignments are kept.
+          Rebuilds the synthetic dataset with history ending today. Registered accounts, real patients and HCPs, and their assignments are kept. A backup is taken first, and the audit, AI and job history is archived unchanged (Audit &gt; Archived history).
+          {resetStatus.data && !resetAllowed && (
+            <span className="mt-2 block text-[13px] text-ink-subtle">{resetStatus.data.reason}</span>
+          )}
           {confirmReset && (
-            <span className="mt-2 flex items-start gap-1.5 text-[13px] font-medium text-bad">
-              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> All recommendations, messages and
-              outcomes since the start are erased.
-            </span>
+            <>
+              <span className="mt-2 flex items-start gap-1.5 text-[13px] font-medium text-bad">
+                <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> All recommendations, messages and
+                outcomes since the start are replaced.
+              </span>
+              <TextField
+                label={`Type ${confirmation} to confirm`}
+                value={phrase}
+                onChange={(e) => setPhrase(e.target.value)}
+                autoComplete="off"
+                className="mt-3"
+              />
+            </>
           )}
         </Operation>
       </div>

@@ -31,6 +31,8 @@ from app.models import (
 from app.models.enums import ConsentPurpose
 from app.models.tables import utcnow
 
+RESET = {"confirm": "RESET DEMO DATA"}
+
 GEN = GenConfig(seed=29, n_patients=180, n_hcps=30, n_reps=3, n_care_managers=2)
 
 
@@ -72,7 +74,7 @@ def test_submission_returns_at_once_and_does_not_run_the_cycle(env):
     assert second.json()["detail"]["job"]["id"] == job["id"]
     # Reset and bulk send cannot start alongside it either.
     assert call(env, "admin", "POST", "/api/admin/bulk-send").status_code == 409
-    assert call(env, "admin", "POST", "/api/admin/reset", json={}).status_code == 409
+    assert call(env, "admin", "POST", "/api/admin/reset", json=RESET).status_code == 409
     run_jobs(db)
     done = call(env, "admin", "GET", f"/api/admin/jobs/{job['id']}").json()
     assert done["status"] == "succeeded" and done["error"] is None

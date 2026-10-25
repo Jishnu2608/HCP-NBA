@@ -16,6 +16,7 @@ Status (2026-10-17): built for a **synthetic-data prototype**.
 - **Model output never acts.** The only writes on a generation are its own `ai_generation` row and audit rows. Building a context writes nothing at all (`readonly.guard`).
 - **"Not in this context" is never "not recorded".** Every category carries a state, and absence claims are checked against it.
 - **One provider, chosen on the server, never switched silently.** Local Ollama only in this phase. Off, misconfigured or failing means the operation's deterministic template.
+- **No external model anywhere.** Outreach drafting (`app/llm`) is the offline template only; the former external drafting provider was removed (audit FULL_AUDIT_v1, P1-01). `tests/test_no_external_ai.py` proves it statically (no model SDK import, no hosted model API name, network clients only in allowlisted modules, no SDK installed) and at run time (a socket guard sees no connection from drafting or a cycle, and remote endpoints are refused before any connection).
 - **Fail closed.** Any of these means no model call or no model text, never silently partial data:
   - an unclassified field;
   - an authorisation doubt;
@@ -39,7 +40,7 @@ Status (2026-10-17): built for a **synthetic-data prototype**.
 | `app/ai/readonly.py` | `guard(db)`: refuses any flush while a context is read |
 | `app/ai/netguard.py` | Loopback resolution check and a no-redirect, no-proxy opener for the local provider |
 | `app/ai/health.py` | Provider availability: configuration only, or one explicit loopback probe |
-| `app/ai/providers.py` | `OllamaProvider` (loopback only, no cloud tags, `netguard`), `get_provider`, `check_data_policy`; `CloudProvider` is a placeholder that never sends |
+| `app/ai/providers.py` | `OllamaProvider` (loopback only, no cloud tags, `netguard`: resolved on every request and connected to the verified loopback address, no proxy, no redirects), `get_provider` (ollama or off), `assert_local_provider` (refuses any provider object that is not local; no override). No cloud provider class exists; settings naming one stop start-up |
 | `app/ai/orchestrator.py` | The single generation path: `submit`, `run`, `current` |
 | `app/ai/fixtures.py`, `app/ai/diagnostics.py` | The synthetic fixture world and the Admin diagnostics logic |
 | `app/api/ai.py`, `app/api/ai_diagnostics.py` | Case Brief routes; Admin diagnostics routes |

@@ -1,11 +1,10 @@
-"""The drafting contract every model provider implements.
+"""The drafting contract.
 
-A provider receives a recommendation that has already passed every gate, plus the approved
+The drafter receives a recommendation that has already passed every gate, plus the approved
 content it must stay within. It returns wording only. It cannot change who is contacted,
-on which channel, with which content, or whether the touch is allowed.
+on which channel, with which content, or whether the touch is allowed. The only drafter is the
+offline template (app/llm/template.py).
 """
-
-from typing import Protocol
 
 from pydantic import BaseModel, Field
 
@@ -43,9 +42,3 @@ class DraftResult(BaseModel):
     provider: str
     model: str | None = None
     usage: dict | None = None
-
-
-class LLMProvider(Protocol):
-    name: str
-
-    def draft(self, request: DraftRequest) -> DraftResult: ...

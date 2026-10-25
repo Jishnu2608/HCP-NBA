@@ -50,7 +50,12 @@ def test_env_file_is_ignored_by_git():
 def test_no_credential_literal_in_tracked_files():
     """A password, secret, key or token assigned as a string literal must not come back."""
     tracked = subprocess.run(
-        ["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True
+        # Tracked files and new files not yet committed (but not ignored ones).
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.splitlines()
     name = r"\b\w*(password|passwd|secret|api_key|apikey|token)\w*"
     literal = r"""["'][^"'\s<>{}$]{6,}["']"""
@@ -69,6 +74,8 @@ def test_no_credential_literal_in_tracked_files():
     offenders = []
     for item in tracked:
         path = REPO / item
+        if not path.exists():  # deleted in the working tree, not yet committed
+            continue
         if path.suffix not in checked or path.name in ("package-lock.json", "test_secrets.py"):
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):

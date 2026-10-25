@@ -4,13 +4,14 @@ Selection happens on the server from settings (`NBA_AI_PROVIDER`): "ollama" or "
 is no automatic fallback from one provider to another: a provider that is off, misconfigured
 or failing raises, and the calling operation shows its deterministic template instead.
 
-Cloud inference is disabled in this phase. `CloudProvider` is a placeholder that never sends
-anything, and `get_provider` refuses "cloud" whatever else is configured, so no setting can
-cause a cloud call or a charge. Enabling a cloud provider later is a reviewed code change.
+No external or cloud model provider exists in this code base. Settings refuse any provider
+other than "ollama" or "off" at load time (app/core/config.py), `get_provider` refuses
+everything else again, and `assert_local_provider` refuses any provider object that is not
+local before a request is built. Adding a hosted provider later is a reviewed code change,
+not a setting.
 """
 
 import json
-import os
 import time
 import urllib.request
 from typing import Protocol
@@ -43,16 +44,10 @@ class ModelProvider(Protocol):
     def generate(self, request: GenerationRequest) -> GenerationResult: ...
 
 
-def check_data_policy(
-    provider: ModelProvider, request: GenerationRequest, settings: Settings
-) -> None:
-    """Identifiable data stays on the machine unless the operator explicitly allows otherwise."""
-    if (
-        request.contains_identifiable_data
-        and not provider.is_local
-        and not settings.allow_external_identifiable_data
-    ):
-        raise DataPolicyError("identifiable data may not be sent to a non-local provider")
+def assert_local_provider(provider: ModelProvider) -> None:
+    """Only a provider running on this machine may receive a request. There is no override."""
+    if not getattr(provider, "is_local", False):
+        raise DataPolicyError(f"provider {getattr(provider, 'name', '?')!r} is not local")
 
 
 class OllamaProvider:
@@ -73,10 +68,11 @@ class OllamaProvider:
         self._opener = netguard.opener()
 
     def _post(self, path: str, body: dict) -> dict:
-        # Resolved on every request: "localhost" must still mean this machine.
-        netguard.assert_loopback(self.base_url)
+        # Resolved on every request: "localhost" must still mean this machine, and the request
+        # goes to the very address that was checked.
+        target = netguard.assert_loopback(self.base_url)
         req = urllib.request.Request(
-            self.base_url + path, json.dumps(body).encode(), {"Content-Type": "application/json"}
+            target + path, json.dumps(body).encode(), {"Content-Type": "application/json"}
         )
         with self._opener.open(req, timeout=self.timeout) as response:
             return json.load(response)
@@ -84,8 +80,8 @@ class OllamaProvider:
     def digest(self) -> str | None:
         """The local model's content digest (first 12 characters), for the audit record."""
         try:
-            netguard.assert_loopback(self.base_url)
-            req = urllib.request.Request(self.base_url + "/api/tags")
+            target = netguard.assert_loopback(self.base_url)
+            req = urllib.request.Request(target + "/api/tags")
             with self._opener.open(req, timeout=5) as response:
                 tags = json.load(response)
         except Exception:  # noqa: BLE001 - the digest is informative only
@@ -127,34 +123,6 @@ class OllamaProvider:
         )
 
 
-class CloudProvider:
-    """Organisation-funded cloud model API. Prepared, not implemented: it never sends anything.
-
-    The vendor adapter (request format, auth header, structured-output support) is written when
-    the organisation chooses a vendor and signs the data agreement. Until then `generate` raises,
-    so a cloud setting can never cause a call or a charge.
-    """
-
-    is_local = False
-
-    def __init__(self, vendor: str, model: str, base_url: str, api_key_env: str) -> None:
-        missing = [
-            n
-            for n, v in (("vendor", vendor), ("model", model), ("api_key_env", api_key_env))
-            if not v
-        ]
-        if missing:
-            raise ProviderNotConfigured(f"cloud provider incomplete: set {', '.join(missing)}")
-        if not os.environ.get(api_key_env):
-            raise ProviderNotConfigured(f"cloud API key variable {api_key_env} is not set")
-        self.name = f"cloud:{vendor}"
-        self.model = model
-        self.base_url = base_url
-
-    def generate(self, request: GenerationRequest) -> GenerationResult:
-        raise ProviderNotConfigured(f"{self.name} adapter is not implemented yet")
-
-
 def get_provider(settings: Settings | None = None) -> ModelProvider:
     """The one provider the server is configured for. Raises if it is off or incomplete."""
     s = settings or get_settings()
@@ -163,7 +131,7 @@ def get_provider(settings: Settings | None = None) -> ModelProvider:
         return OllamaProvider(s.ai_ollama_base_url, s.ai_ollama_model, s.ai_timeout_seconds)
     if choice == "cloud":
         raise ProviderNotConfigured(
-            "cloud inference is disabled in this phase; use NBA_AI_PROVIDER=ollama or off"
+            "cloud inference does not exist; use NBA_AI_PROVIDER=ollama or off"
         )
     if choice == "off":
         raise ProviderNotConfigured("AI generation is switched off (NBA_AI_PROVIDER=off)")

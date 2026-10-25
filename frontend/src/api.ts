@@ -12,7 +12,7 @@ function csrfToken(): string | null {
 }
 
 // API payloads are plain JSON shaped by the backend serializers.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+ 
 export type Json = any;
 
 export class ApiError extends Error {

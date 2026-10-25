@@ -40,8 +40,8 @@ def provider_status(settings: Settings | None = None, *, probe: bool = False) ->
     out["probed"] = True
     started = time.perf_counter()
     try:
-        netguard.assert_loopback(provider.base_url)
-        req = urllib.request.Request(provider.base_url + "/api/tags")
+        target = netguard.assert_loopback(provider.base_url)
+        req = urllib.request.Request(target + "/api/tags")
         with netguard.opener().open(req, timeout=PROBE_TIMEOUT) as response:
             tags = json.load(response)
     except Exception as exc:  # noqa: BLE001 - any failure means not available; no detail kept

@@ -15,9 +15,9 @@ Lifecycle: queued -> running -> succeeded | failed | interrupted.
 - **Recovery** (`recover_stale`): a running job whose heartbeat stopped (the worker died) is
   marked interrupted and its lock released, so it is visible and can be resubmitted.
 
-Reset and bulk send stay synchronous (reset must hand the caller a new session cookie; bulk
-send is a bounded demo shortcut) but take the same engine lock (`engine_lock`), so they can
-never run alongside a queued or running job.
+Bulk send is a job like the others. Reset stays synchronous (it must hand the caller a new
+session cookie, and it is a local-demo-only operation behind a typed confirmation) but takes the
+same engine lock (`acquire`), so it can never run alongside a queued or running job.
 """
 
 import logging
@@ -327,8 +327,51 @@ def _ai_generation(db: Session, job: Job, progress: Callable[[str], None]) -> di
     return {"generation_id": generation_id, "status": str(status)}
 
 
+def _bulk_send(db: Session, job: Job, progress: Callable[[str], None]) -> dict:
+    """Demo shortcut: approve and send the top ready recommendations, each through the same gate
+    re-check and audit trail as a manual approval, as the account that asked for it."""
+    from app.core import clock
+    from app.engagement import delivery
+    from app.models import Nba
+    from app.models.enums import NbaStatus
+
+    user = db.get(User, job.requested_by_user_id) if job.requested_by_user_id else None
+    if user is None:
+        raise RuntimeError("the account that asked for the bulk send no longer exists")
+    limit = int((job.params or {}).get("limit", 300))
+    rows = db.scalars(
+        select(Nba)
+        .where(
+            Nba.status == NbaStatus.READY_FOR_REVIEW,
+            # Scheduled for a later day: left for that day.
+            Nba.scheduled_for <= clock.get_today(db),
+        )
+        .order_by(Nba.priority.desc(), Nba.id)
+        .limit(limit)
+    ).all()
+    sent = blocked = 0
+    for n, nba in enumerate(rows, start=1):
+        nba.status = NbaStatus.APPROVED
+        nba.reviewed_by_user_id, nba.reviewed_ts = user.id, utcnow()
+        audit.record(
+            db, "nba_approved", "nba", nba.id, nba_id=nba.id, actor=user.username,
+            actor_role=user.role, reason="Bulk approval (demo shortcut)",
+        )  # fmt: skip
+        try:
+            delivery.send(db, nba, user)
+            sent += 1
+        except delivery.SendBlocked:
+            blocked += 1
+        if n % 50 == 0:
+            progress(f"Sent {sent} of {len(rows)}")
+            db.commit()
+    db.commit()
+    return {"considered": len(rows), "sent": sent, "blocked_at_send": blocked}
+
+
 HANDLERS: dict[str, Callable] = {
     "cycle": _cycle,
     "play_out": _play_out,
     "ai_generation": _ai_generation,
+    "bulk_send": _bulk_send,
 }

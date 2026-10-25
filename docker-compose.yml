@@ -1,5 +1,8 @@
-# App plus Postgres. Untested on this machine (no Docker); see README "Deployment".
-# No secret is written here: compose reads them from .env in this folder.
+# App, worker and PostgreSQL. Not run on the development machine (no Docker there); see README
+# "Deployment". No secret is written here: compose reads them from .env in this folder.
+#
+#   docker compose run --rm migrate      # once per release: apply database migrations
+#   docker compose up -d app worker      # then serve
 services:
   db:
     image: postgres:16-alpine
@@ -13,22 +16,47 @@ services:
       test: ["CMD-SHELL", "pg_isready -U nba"]
       interval: 5s
       retries: 10
+    # Not published on the host: only the app containers reach it.
+
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: &app_env
+      NBA_DATABASE_URL: postgresql+psycopg://nba:${POSTGRES_PASSWORD}@db:5432/nba
+      NBA_DATABASE_PROFILE: ai
+      NBA_JWT_SECRET: ${NBA_JWT_SECRET:?run python -m app.bootstrap}
+      NBA_ADMIN_PASSWORD: ${NBA_ADMIN_PASSWORD:?run python -m app.bootstrap}
+      NBA_DEMO_PASSWORD: ${NBA_DEMO_PASSWORD:?run python -m app.bootstrap}
+      NBA_ENVIRONMENT: container
+      NBA_WORKER_MODE: external
+      NBA_MODEL_DIR: /app/data/models
+      # Addresses of the reverse proxy in front of the app, if any (comma-separated CIDRs).
+      NBA_TRUSTED_PROXIES: ${NBA_TRUSTED_PROXIES:-}
+    profiles: ["tools"]
 
   app:
     build: .
     depends_on:
       db:
         condition: service_healthy
-    environment:
-      NBA_DATABASE_URL: postgresql+psycopg://nba:${POSTGRES_PASSWORD}@db:5432/nba
-      NBA_JWT_SECRET: ${NBA_JWT_SECRET:?run python -m app.bootstrap}
-      NBA_ADMIN_PASSWORD: ${NBA_ADMIN_PASSWORD:?run python -m app.bootstrap}
-      NBA_DEMO_PASSWORD: ${NBA_DEMO_PASSWORD:?run python -m app.bootstrap}
-      NBA_ENVIRONMENT: container
+    environment: *app_env
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
-      - nba_models:/app/data
+      - nba_models:/app/data/models
+
+  worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: *app_env
+    volumes:
+      - nba_models:/app/data/models
 
 volumes:
   nba_pg:

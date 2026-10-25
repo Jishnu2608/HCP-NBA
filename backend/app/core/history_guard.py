@@ -1,0 +1,92 @@
+"""Database-level protection of history (audit FULL_AUDIT_v1, P1-02). PostgreSQL only.
+
+- `history_archive`: no UPDATE, DELETE or TRUNCATE, ever.
+- `audit_log`: no TRUNCATE; DELETE only inside a transaction that first archived the rows
+  (`archive_history` sets the transaction-local flag `nba.history_archived`). UPDATE stays allowed:
+  account erasure anonymises a deleted patient's rows in place (Master_Build section 8).
+
+The same statements are applied by the migration that creates `history_archive` and, for
+schemas built with `create_all` (tests), by a metadata event, so both paths end up identical.
+SQLite has no equivalent; there the application code is the control (`app/history.py`).
+"""
+
+from sqlalchemy import event, text
+
+from app.core.db import Base
+
+ARCHIVED_FLAG = "nba.history_archived"
+
+STATEMENTS = (
+    """
+    CREATE OR REPLACE FUNCTION nba_history_archive_immutable() RETURNS trigger AS $$
+    BEGIN
+        RAISE EXCEPTION USING MESSAGE = 'history_archive is append-only (' || TG_OP || ' refused)';
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    """
+    CREATE OR REPLACE FUNCTION nba_audit_log_protected() RETURNS trigger AS $$
+    BEGIN
+        IF TG_OP = 'TRUNCATE' THEN
+            RAISE EXCEPTION 'audit_log cannot be truncated';
+        END IF;
+        IF coalesce(current_setting('nba.history_archived', true), '') <> 'yes' THEN
+            RAISE EXCEPTION 'audit_log rows can be deleted only after they are archived';
+        END IF;
+        RETURN OLD;
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS history_archive_immutable ON history_archive",
+    """
+    CREATE TRIGGER history_archive_immutable BEFORE UPDATE OR DELETE ON history_archive
+    FOR EACH ROW EXECUTE FUNCTION nba_history_archive_immutable()
+    """,
+    "DROP TRIGGER IF EXISTS history_archive_no_truncate ON history_archive",
+    """
+    CREATE TRIGGER history_archive_no_truncate BEFORE TRUNCATE ON history_archive
+    FOR EACH STATEMENT EXECUTE FUNCTION nba_history_archive_immutable()
+    """,
+    "DROP TRIGGER IF EXISTS audit_log_protected ON audit_log",
+    """
+    CREATE TRIGGER audit_log_protected BEFORE DELETE ON audit_log
+    FOR EACH ROW EXECUTE FUNCTION nba_audit_log_protected()
+    """,
+    "DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log",
+    """
+    CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log
+    FOR EACH STATEMENT EXECUTE FUNCTION nba_audit_log_protected()
+    """,
+)
+
+DROP_STATEMENTS = (
+    "DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log",
+    "DROP TRIGGER IF EXISTS audit_log_protected ON audit_log",
+    "DROP TRIGGER IF EXISTS history_archive_no_truncate ON history_archive",
+    "DROP TRIGGER IF EXISTS history_archive_immutable ON history_archive",
+    "DROP FUNCTION IF EXISTS nba_audit_log_protected()",
+    "DROP FUNCTION IF EXISTS nba_history_archive_immutable()",
+)
+
+
+def install(connection) -> None:
+    """Applies the guards on a PostgreSQL connection (no-op elsewhere)."""
+    if connection.dialect.name != "postgresql":
+        return
+    for statement in STATEMENTS:
+        connection.exec_driver_sql(statement)
+
+
+def _after_create(target, connection, **_):
+    tables = {t.name for t in target.sorted_tables}
+    if {"history_archive", "audit_log"} <= tables:
+        install(connection)
+
+
+event.listen(Base.metadata, "after_create", _after_create)
+
+
+def mark_archived(db) -> None:
+    """Lets this transaction delete audit rows it has just archived (PostgreSQL)."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text(f"SET LOCAL {ARCHIVED_FLAG} = 'yes'"))

@@ -1,28 +1,22 @@
-"""Turns a recommendation into stored message drafts, with validation and fallback."""
+"""Turns a recommendation into stored message drafts.
+
+Drafting is deterministic and offline: the built-in template sets the approved content module in
+fixed, governed phrases. No language model takes part, local or external. The former external
+drafting provider was removed; settings that named it stop start-up (app/core/config.py). Model
+wording, where approved at all, belongs to the shared AI layer (app/ai), which is local-only.
+"""
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import audit
-from app.core.config import get_settings
-from app.llm.base import DraftRequest, DraftResult, LLMProvider
+from app.llm.base import DraftRequest, DraftResult
 from app.llm.template import TemplateProvider
-from app.llm.validator import DraftValidationError, validate
+from app.llm.validator import validate
 from app.models import Content, Hcp, MessageDraft, Nba, Patient, PatientTherapy
 from app.models.enums import NbaStatus, TargetType
 
 _TEMPLATE = TemplateProvider()
-
-
-def get_provider(name: str | None = None) -> LLMProvider:
-    name = name or get_settings().llm_provider
-    if name == "template":
-        return _TEMPLATE
-    if name == "claude":
-        from app.llm.claude import ClaudeProvider
-
-        return ClaudeProvider()
-    raise ValueError(f"unknown LLM provider: {name}")
 
 
 def build_request(db: Session, nba: Nba) -> DraftRequest:
@@ -51,29 +45,11 @@ def build_request(db: Session, nba: Nba) -> DraftRequest:
     )
 
 
-def _safe_draft(provider: LLMProvider, request: DraftRequest) -> tuple[DraftResult, str | None]:
-    """Provider output if it validates, otherwise the template. Second item is why it fell back.
-
-    A provider other than the built-in template calls an external service, and the request
-    names the person. It is used only when the operator has allowed identifiable data to
-    leave the application (`NBA_ALLOW_EXTERNAL_IDENTIFIABLE_DATA`), for example once a
-    data-processing agreement is in place; otherwise the template is used."""
-    if provider is not _TEMPLATE and not get_settings().allow_external_identifiable_data:
-        reason = "external provider not permitted to receive identifiable data"
-    elif provider is not _TEMPLATE:
-        try:
-            result = provider.draft(request)
-            result.output = validate(result.output, request, require_module=True)
-            return result, None
-        except DraftValidationError as exc:
-            reason = f"output rejected: {exc}"
-        except Exception as exc:  # noqa: BLE001 - any provider failure must not block the reviewer
-            reason = f"provider error: {type(exc).__name__}"
-    else:
-        reason = None
+def _template_draft(request: DraftRequest) -> DraftResult:
+    """The governed template wording, validated like any stored draft."""
     result = _TEMPLATE.draft(request)
     result.output = validate(result.output, request)
-    return result, reason
+    return result
 
 
 def _store(db: Session, nba: Nba, result: DraftResult) -> list[MessageDraft]:
@@ -107,7 +83,6 @@ def _store(db: Session, nba: Nba, result: DraftResult) -> list[MessageDraft]:
 def draft_for_nba(
     db: Session,
     nba: Nba,
-    provider: LLMProvider | None = None,
     *,
     actor: str = audit.log.SYSTEM_ACTOR,
     actor_role: str = audit.log.SYSTEM_ROLE,
@@ -116,17 +91,16 @@ def draft_for_nba(
     if nba.status == NbaStatus.BLOCKED:
         raise ValueError("blocked recommendations cannot be drafted")
     request = build_request(db, nba)
-    result, fallback_reason = _safe_draft(provider or get_provider(), request)
+    result = _template_draft(request)
     rows = _store(db, nba, result)
     audit.record(
         db,
-        "draft_fallback" if fallback_reason else "draft_generated",
+        "draft_generated",
         "nba",
         nba.id,
         nba_id=nba.id,
         actor=actor,
         actor_role=actor_role,
-        reason=fallback_reason,
         detail={
             "provider": result.provider,
             "model": result.model,
@@ -141,14 +115,12 @@ def draft_for_nba(
 def draft_cycle(db: Session, cycle_id: int) -> int:
     """Template drafts for every sendable recommendation in a cycle.
 
-    Bulk drafting always uses the offline provider so a cycle never waits on, or pays for,
-    a model call per recommendation. A reviewer can ask for a model-written draft on demand.
-    """
+    Template wording, the same as a single draft (drafting never calls a model)."""
     count = 0
     for nba in db.scalars(
         select(Nba).where(Nba.cycle_id == cycle_id, Nba.status == NbaStatus.READY_FOR_REVIEW)
     ):
-        result, _ = _safe_draft(_TEMPLATE, build_request(db, nba))
+        result = _template_draft(build_request(db, nba))
         _store(db, nba, result)
         count += 1
     audit.record(

@@ -12,6 +12,7 @@ from random import Random
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import history as protected_history
 from app.auth.provisioning import assignments
 from app.auth.service import ensure_system_admin
 from app.auth.sessions import sessions
@@ -105,9 +106,14 @@ def patient_key(i: int) -> str:
     return f"PAT_{i:05d}"
 
 
+# Never part of a rebuild: the archive of protected history (app/history.py).
+KEPT_TABLES = frozenset({"history_archive"})
+
+
 def wipe(db: Session) -> None:
     for table in reversed(present_tables(db)):
-        db.execute(table.delete())
+        if table.name not in KEPT_TABLES:
+            db.execute(table.delete())
     # Rows were deleted in bulk; drop any stale objects the session still holds.
     db.expunge_all()
 
@@ -660,8 +666,11 @@ def synthetic_patient_names(n_hcps: int, patient_ids: list[str]) -> dict[str, tu
     return names
 
 
-def generate(db: Session, cfg: GenConfig | None = None) -> dict[str, int]:
-    """Replaces all data with a freshly generated synthetic population."""
+def generate(
+    db: Session, cfg: GenConfig | None = None, *, reset_id: str | None = None
+) -> dict[str, int]:
+    """Replaces all data with a freshly generated synthetic population. Audit, AI generation
+    and job history is first archived unchanged (app/history.py), so no rebuild loses it."""
     cfg = cfg or GenConfig()
     if cfg.n_hcps < 12 or cfg.n_patients < len(PATIENT_HEROES):
         raise ValueError("scale too small: need at least 12 HCPs and 6 patients")
@@ -674,6 +683,7 @@ def generate(db: Session, cfg: GenConfig | None = None) -> dict[str, int]:
     registered["real_hcps"] = hcps_module.snapshot(db)
     # Content, its versions, MLR decisions and conversations are governance records.
     governance_saved = content_governance.snapshot(db)
+    archived = protected_history.archive_history(db, reset_id or protected_history.new_reset_id())
     wipe(db)
     sessions.revoke_everyone(db)
     ensure_system_admin(db)
@@ -815,6 +825,8 @@ def generate(db: Session, cfg: GenConfig | None = None) -> dict[str, int]:
     # The outcome simulator has played the population up to its generation day.
     clock.set_simulated_through(db, cfg.as_of)
     db.commit()
+    # What this rebuild archived, for the caller's report (no row contents).
+    db.info["archived_history"] = archived
     return {
         table.name: db.scalar(select(func.count()).select_from(table))
         for table in present_tables(db)

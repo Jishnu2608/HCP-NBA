@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import worker
+from app import startup, worker
 from app.api import (
     ai,
     ai_diagnostics,
@@ -28,15 +28,9 @@ from app.api import (
     users,
 )
 from app.api.deps import read_errors
-from app.auth.service import ensure_system_admin
-from app.clinical import activity
-from app.clinical.hcps import separate_real_hcps
-from app.clinical.records import adopt_unassigned, separate_real_patients
 from app.core import http_security
 from app.core.config import REPO_ROOT, get_settings
 from app.core.db import SessionLocal, engine, has_table, require_existing
-from app.maintenance import purge_expired
-from app.pipeline import refresh_real_patients
 
 settings = get_settings()
 
@@ -53,27 +47,20 @@ async def lifespan(_: FastAPI):
     except SQLAlchemyError:
         ai_tables = False
     log.info(
-        "Database profile %s; AI features %s",
+        "Database %s, profile %s; AI features %s",
+        settings.database_backend,
         settings.database_label,
         "available" if ai_tables else "unavailable (no AI tables in this database)",
     )
-    try:
-        with SessionLocal() as db:
-            ensure_system_admin(db)
-            purge_expired(db)
-            # Accounts that registered before patient records were separated from the demo
-            # population get their own empty record (idempotent).
-            separate_real_patients(db)
-            separate_real_hcps(db)
-            # Records that existed before activity was tracked get it from their history.
-            activity.backfill(db)
-            # Real patients still waiting for a care manager get one if any is active.
-            adopt_unassigned(db)
-            # Real patients' adherence is as of today, never a stale or future-dated figure.
-            refresh_real_patients(db)
-            db.commit()
-    except SQLAlchemyError:
-        logging.getLogger("nba").warning("Database not migrated yet; run `alembic upgrade head`.")
+    if not settings.startup_maintenance:
+        log.info("Start-up upkeep skipped (NBA_STARTUP_MAINTENANCE=false)")
+    else:
+        try:
+            with SessionLocal() as db:
+                if not startup.run(db):
+                    log.info("Start-up upkeep skipped: another instance is running it")
+        except SQLAlchemyError:
+            log.warning("Database not migrated yet; run `alembic upgrade head`.")
     # Background jobs and the scheduled daily cycle: a worker thread here in a local run,
     # otherwise the separate `python -m app.worker` process (never both by default).
     stop = worker.start_embedded(settings.worker_poll_seconds) if settings.embedded_worker else None

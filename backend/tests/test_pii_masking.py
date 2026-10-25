@@ -294,3 +294,28 @@ def test_ai_context_and_diagnostics_never_carry_the_name_to_a_masked_reader(worl
     )  # fmt: skip
     assert not any("Gayatri" in i.text or "Saikia" in i.text for i in ctx.model_items)
     assert "Gayatri" in ctx.identifiers and "Saikia" in ctx.identifiers
+
+
+# Fields and values that must never leave the server, whatever the role or route (audit
+# FULL_AUDIT_v1, frontend data exposure): stored hashes, tokens, signing and mail secrets.
+SECRET_KEYS = re.compile(
+    r'"(password_hash|token_hash|code_hash|key_hash|authorization_hash|transaction_hash|'
+    r'jwt_secret|smtp_password|admin_password|demo_password|api_key|secret)"'
+)
+
+
+def test_no_response_carries_secrets_or_stored_hashes(world):
+    import os
+
+    client = world["client"]
+    secrets_ = [os.environ["NBA_JWT_SECRET"], os.environ["NBA_ADMIN_PASSWORD"],
+                os.environ["NBA_DEMO_PASSWORD"]]  # fmt: skip
+    found = []
+    for role in ROLES:
+        headers = auth(client, role)
+        for path in _paths(world):
+            r = client.get(path, headers=headers)
+            body = r.text
+            if SECRET_KEYS.search(body) or "scrypt$" in body or any(s in body for s in secrets_):
+                found.append(f"{role} {path}")
+    assert not found, "\n" + "\n".join(sorted(set(found)))

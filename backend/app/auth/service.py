@@ -27,7 +27,7 @@ from app.clinical import activity
 from app.core import age, jurisdiction, ratelimit
 from app.core.config import get_settings
 from app.core.permissions import PUBLIC_SIGNUP_ROLE, ROLE_HOME, permissions_for
-from app.core.security import fingerprint, hash_password, verify_password
+from app.core.security import fingerprint, hash_password, needs_rehash, verify_password
 from app.legal import consents
 from app.mail.templates import account_exists_email
 from app.mail.transport import get_mailer
@@ -372,8 +372,13 @@ def resend_otp(db: Session, verify_token: str | None) -> AuthResult:
 
 
 def login_keys(email: str, ip: str) -> tuple[str, str]:
-    """Rate-limit keys for sign-in failures: this email from this address, and this address."""
+    """Rate-limit keys for sign-in failures: this email from this address, and this address.
+    (The email alone is the third key, `email_key`, counted across every address.)"""
     return f"{normalize_email(email)}|{ip}", ip
+
+
+def email_key(email: str) -> str:
+    return normalize_email(email)
 
 
 def _login_failed(db: Session, email: str, ip: str, reason: str) -> AuthError:
@@ -386,6 +391,7 @@ def _login_failed(db: Session, email: str, ip: str, reason: str) -> AuthError:
     account_key, ip_key = login_keys(email, ip)
     ratelimit.record(db, "login_fail_account", account_key)
     ratelimit.record(db, "login_fail_ip", ip_key)
+    ratelimit.record(db, "login_fail_email", email_key(email))
     return invalid_credentials()
 
 
@@ -422,11 +428,16 @@ def login(
             verify_token=token,
             **extra,
         )
+    if needs_rehash(user.password_hash):
+        # Stronger parameters than this hash was made with: upgrade it now that the password
+        # is known to be right. Sessions and the token version are unaffected.
+        user.password_hash = hash_password(password)
     repo.record_login(user)
     activity.touch(db, user.patient_id)
     audit.record(db, "login_succeeded", "user", user.id, actor=user.username, actor_role=user.role)
     # A successful sign-in clears this email + address's failure count (not the address's).
     ratelimit.clear(db, "login_fail_account", login_keys(email, ip)[0])
+    ratelimit.clear(db, "login_fail_email", email_key(email))
     purge_expired(db)
     return _signed_in(db, user, user_agent)
 

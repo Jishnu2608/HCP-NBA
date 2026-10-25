@@ -148,7 +148,8 @@ def test_provider_status_is_known_only_after_an_explicit_probe(stub, watcher):
 
 def test_provider_status_reports_off_misconfigured_and_unavailable():
     assert health.provider_status(_settings(ai_provider="off"))["state"] == "disabled"
-    assert health.provider_status(_settings(ai_provider="cloud"))["state"] == "misconfigured"
+    cloud = _settings().model_copy(update={"ai_provider": "cloud"})
+    assert health.provider_status(cloud)["state"] == "misconfigured"
     remote = _settings(ai_provider="ollama", ai_ollama_base_url="http://10.1.2.3:11434")
     assert health.provider_status(remote)["state"] == "misconfigured"
     closed = _settings(ai_provider="ollama", ai_ollama_base_url="http://127.0.0.1:9")
@@ -158,10 +159,12 @@ def test_provider_status_reports_off_misconfigured_and_unavailable():
 def test_cloud_is_never_selected_whatever_is_configured():
     with pytest.raises(ProviderNotConfigured):
         get_provider(
-            _settings(
-                ai_provider="cloud",
-                ai_cloud_vendor="x",
-                ai_cloud_model="y",
-                ai_cloud_api_key_env="PATH",
+            _settings().model_copy(
+                update={
+                    "ai_provider": "cloud",
+                    "ai_cloud_vendor": "x",
+                    "ai_cloud_model": "y",
+                    "ai_cloud_api_key_env": "PATH",
+                }
             )
         )

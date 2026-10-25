@@ -1,0 +1,22 @@
+# Never sent to a Docker build: secrets, local databases, backups, model files, history.
+.env
+.env.*
+!.env.example
+data/
+backups/
+.git/
+.archify/
+.agents/
+.claude/
+docs/Reports/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+backend/.venv/
+backend/evals/**/results/
+frontend/node_modules/
+frontend/dist/
+Master_Build.md
+Workflow_Context.md
+TODO.md
+*.delivery.json

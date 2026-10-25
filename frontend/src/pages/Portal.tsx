@@ -1412,12 +1412,12 @@ function SpecialtyRequestForm({ current, onDone }: { current: Json[]; onDone: ()
 
 export function MyProfile() {
   const { user, can } = useAuth();
-  const profile = useQuery({ queryKey: ["me"], queryFn: () => api("/me/profile"), refetchInterval: 30_000 });
+  const profile = useQuery({ queryKey: ["me"], queryFn: () => api("/me/profile"), refetchInterval: 60_000 });
   const requests = useQuery({
     queryKey: ["specialty-requests"],
     queryFn: () => api("/me/specialty-requests"),
     enabled: can(P.SELF_SPECIALTY_REQUEST),
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
   });
   const [asking, setAsking] = useState(false);
   const close = useCallback(() => setAsking(false), []);

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -14,7 +15,18 @@ router = APIRouter(prefix="/api", tags=["system"])
 
 @router.get("/health")
 def health() -> dict[str, str]:
+    """Liveness: the process answers. Touches nothing else."""
     return {"status": "ok"}
+
+
+@router.get("/ready")
+def ready(db: Session = Depends(get_db)) -> JSONResponse:
+    """Readiness: the database answers and its schema is at the revision this code expects.
+    503 otherwise. States only: no URL, host, revision or error text."""
+    from app import startup
+
+    state = startup.readiness(db)
+    return JSONResponse(state, status_code=200 if state["ready"] else 503)
 
 
 @router.get("/meta")
@@ -34,7 +46,7 @@ def meta(
         "database": settings.database_url.split(":", 1)[0],
         "database_profile": settings.database_label,
         "ai_tables": has_table(db, "ai_generation"),
-        "llm_provider": settings.llm_provider,
+        "llm_provider": "template",
         "as_of_date": get_today(db).isoformat(),
         "row_counts": counts,
     }

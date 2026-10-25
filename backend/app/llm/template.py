@@ -1,7 +1,6 @@
 """Offline provider: assembles messages from the approved content module and fixed phrases.
 
-Needs no key and no network, so the demo always works, and it is the fallback whenever a
-real model's output fails validation.
+Needs no key and no network. It is the only drafter: no model writes outreach wording.
 """
 
 import re

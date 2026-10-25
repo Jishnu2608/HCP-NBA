@@ -1,0 +1,71 @@
+# Continuous integration: backend on SQLite and on PostgreSQL, migrations on PostgreSQL, the
+# frontend, and dependency audits. Written for GitHub Actions; it has not run yet (it starts on
+# the next push). No secret is needed: every credential below is a throwaway for the job's own
+# disposable PostgreSQL service.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nba_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.lock -e ".[postgres,dev]"
+      - run: ruff check . && ruff format --check .
+      - name: Tests on SQLite
+        run: python -m pytest -q -p no:cacheprovider
+      - name: Tests on PostgreSQL
+        env:
+          NBA_TEST_DATABASE_URL: postgresql+psycopg://ci:ci-only-password@localhost:5432/nba_ci
+        run: python -m pytest -q -p no:cacheprovider
+      - name: Migrations on PostgreSQL (up, check, down, up)
+        env:
+          URL: postgresql+psycopg://ci:ci-only-password@localhost:5432/nba_ci
+          NBA_JWT_SECRET: ci-only-signing-secret
+        run: |
+          psql "postgresql://ci:ci-only-password@localhost:5432/nba_ci" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+          alembic -x url=$URL upgrade head
+          alembic -x url=$URL check
+          alembic -x url=$URL downgrade base
+          alembic -x url=$URL upgrade head
+      - name: Dependency audit
+        run: pip-audit --progress-spinner off --skip-editable
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev

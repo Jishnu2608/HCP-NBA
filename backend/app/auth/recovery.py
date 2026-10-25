@@ -33,6 +33,7 @@ import hashlib
 import hmac
 import logging
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -101,6 +102,10 @@ class Step:
     transaction_token: str | None = None
     authorization_token: str | None = None
     clear_cookies: bool = False
+    # Emails to send after the response has gone out (each takes a session factory). Sending
+    # inside the request would make an existing account answer measurably slower than an
+    # unknown address (audit FULL_AUDIT_v1, P2-01).
+    deliveries: list[Callable] = field(default_factory=list)
 
 
 def _public(dev_code: str | None) -> dict:
@@ -116,9 +121,36 @@ def _public(dev_code: str | None) -> dict:
     return body
 
 
-def _issue_code(row: PasswordReset, user: User) -> tuple[str, str | None]:
-    """Replaces the transaction's code and delivers it. Returns (outcome, development code).
-    A failed send leaves the transaction without any usable code."""
+def _deliver_later(message, row_id: int, user_id: int, code_hash: str) -> Callable:
+    """A delivery run after the response. A failed send withdraws the code it carried, so a
+    transaction never holds a code nobody received, and is audited."""
+
+    def deliver(session_factory) -> None:
+        mailer = get_mailer()
+        try:
+            if mailer is None:
+                raise RuntimeError("mail transport no longer configured")
+            mailer.deliver(message)
+        except Exception as exc:  # noqa: BLE001 - any delivery failure is handled the same way
+            log.error(
+                "Could not email a password reset code to user %s: %s", user_id, type(exc).__name__
+            )
+            with session_factory() as db:
+                row = db.get(PasswordReset, row_id)
+                if row is not None and row.code_hash == code_hash:
+                    row.code_hash = None
+                audit.record(
+                    db, "password_reset_delivery_failed", "user", user_id, actor=ANONYMOUS,
+                    actor_role=ANONYMOUS, detail={"reset": row_id},
+                )  # fmt: skip
+                db.commit()
+
+    return deliver
+
+
+def _issue_code(row: PasswordReset, user: User) -> tuple[str, str | None, Callable | None]:
+    """Replaces the transaction's code and prepares its delivery. Returns (outcome, development
+    code, delivery to run after the response). A failed send later withdraws the code."""
     settings = get_settings()
     now = utcnow()
     row.code_hash = None
@@ -126,24 +158,15 @@ def _issue_code(row: PasswordReset, user: User) -> tuple[str, str | None]:
     row.expires_at = now + timedelta(minutes=settings.otp_ttl_minutes)
     row.resend_available_at = now + timedelta(seconds=settings.otp_resend_seconds)
     code = _random_code()
-    mailer = get_mailer()
-    if mailer is not None:
-        try:
-            mailer.deliver(
-                reset_code_email(user.email, user.display_name, code, settings.otp_ttl_minutes)
-            )
-        except Exception as exc:  # noqa: BLE001 - any delivery failure is handled the same way
-            log.error(
-                "Could not email a password reset code to user %s: %s", user.id, type(exc).__name__
-            )
-            return "delivery_failed", None
+    if get_mailer() is not None:
         row.code_hash = _code_hash(row, user.id, code)
-        return "issued", None
+        message = reset_code_email(user.email, user.display_name, code, settings.otp_ttl_minutes)
+        return "queued", None, _deliver_later(message, row.id, user.id, row.code_hash)
     if settings.show_development_codes:
         # Local run without a mail server: the code is shown on screen, never logged.
         row.code_hash = _code_hash(row, user.id, code)
-        return "issued_development", code
-    return "delivery_unavailable", None
+        return "issued_development", code, None
+    return "delivery_unavailable", None, None
 
 
 def _blank_code() -> str | None:
@@ -213,16 +236,19 @@ def request(db: Session, email: str) -> Step:
     )
     db.add(row)
     db.flush()
+    delivery = None
     if ok:
         _supersede(db, user.id, keep=row.id)
-        outcome, dev_code = _issue_code(row, user)
+        outcome, dev_code, delivery = _issue_code(row, user)
     else:
         outcome, dev_code = "not_eligible", _blank_code()
     audit.record(
         db, "password_reset_requested", "auth", fingerprint(email), actor=ANONYMOUS,
         actor_role=ANONYMOUS, detail={"outcome": outcome},
     )  # fmt: skip
-    return Step(body=_public(dev_code), transaction_token=token)
+    return Step(
+        body=_public(dev_code), transaction_token=token, deliveries=[delivery] if delivery else []
+    )
 
 
 def resend(db: Session, transaction_token: str | None) -> Step:
@@ -238,8 +264,9 @@ def resend(db: Session, transaction_token: str | None) -> Step:
     user = db.get(User, row.user_id) if row.user_id else None
     if row.user_id is not None and not eligible(user):
         raise _refuse(db, row, "resend")
+    delivery = None
     if user is not None:
-        outcome, dev_code = _issue_code(row, user)
+        outcome, dev_code, delivery = _issue_code(row, user)
     else:
         settings = get_settings()
         row.expires_at = now + timedelta(minutes=settings.otp_ttl_minutes)
@@ -250,7 +277,7 @@ def resend(db: Session, transaction_token: str | None) -> Step:
         db, "password_reset_resent", "auth", f"reset:{row.id}", actor=ANONYMOUS,
         actor_role=ANONYMOUS, detail={"outcome": outcome},
     )  # fmt: skip
-    return Step(body=_public(dev_code))
+    return Step(body=_public(dev_code), deliveries=[delivery] if delivery else [])
 
 
 def verify(db: Session, transaction_token: str | None, code: str) -> Step:

@@ -400,7 +400,9 @@ def test_real_patients_survive_a_demo_reset(env):
         "/api/me/conditions", json={"condition": "high_cholesterol"}, headers=as_user(session)
     )
     reset = client.post(
-        "/api/admin/reset", json={"patients": 160, "hcps": 40}, headers=auth(client, "admin")
+        "/api/admin/reset",
+        json={"confirm": "RESET DEMO DATA", "patients": 160, "hcps": 40},
+        headers=auth(client, "admin"),
     )
     assert reset.status_code == 200, reset.text
     client.__dict__["_tokens"].clear()

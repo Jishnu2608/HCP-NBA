@@ -107,9 +107,17 @@ def _record_free(db: Session, patient_id: str | None) -> bool:
     )
 
 
+# Marks the first Compliance invitation, issued from the operator's command line
+# (app/auth/bootstrap_compliance.py) rather than by an account's permission.
+OPERATOR_BOOTSTRAP = "operator_bootstrap"
+
+
 def _authority_holds(db: Session, inv: Invitation) -> bool:
     """The inviter still exists, is active and may still invite this role (for a patient:
-    is still responsible for the bound record, which is still free)."""
+    is still responsible for the bound record, which is still free). An operator bootstrap
+    invitation holds for the Compliance role only."""
+    if inv.inviter_role == OPERATOR_BOOTSTRAP:
+        return inv.role == Role.COMPLIANCE
     inviter = db.get(User, inv.invited_by_user_id)
     holds = (
         inviter is not None
@@ -288,9 +296,11 @@ def revoke(db: Session, actor: User, invitation_id: int) -> Invitation:
 
 
 def reissue(db: Session, actor: User, invitation_id: int) -> tuple[Invitation, str | None]:
-    """A fresh link and deadline for the same person and role. The old link stops working."""
+    """A fresh link and deadline for the same person and role. The old link stops working.
+    Only someone who may invite this role themselves can obtain a new link (seeing every
+    invitation is not authority to hand one out)."""
     inv = visible(db, actor, invitation_id)
-    if not _may_manage(actor, inv):
+    if not _may_manage(actor, inv) or not can_invite(actor, inv.role):
         raise _forbidden()
     if refresh(db, inv) == InvitationStatus.ACCEPTED:
         raise AuthError(409, "invitation_closed", "This invitation has already been accepted.")

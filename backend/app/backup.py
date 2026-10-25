@@ -62,11 +62,13 @@ def create(database_url: str, target: Path | None = None) -> Path:
     if url.get_backend_name() == "sqlite":
         source = Path(url.database)
         target = target or BACKUP_DIR / f"{source.stem}-{_stamp()}.db"
-        with (
-            sqlite3.connect(f"file:{source}?mode=ro", uri=True) as src,
-            sqlite3.connect(target) as dst,
-        ):
+        src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+        dst = sqlite3.connect(target)
+        try:
             src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
         return target
     if url.get_backend_name() == "postgresql":
         target = target or BACKUP_DIR / f"{url.database}-{_stamp()}.dump"
@@ -77,6 +79,16 @@ def create(database_url: str, target: Path | None = None) -> Path:
         )  # fmt: skip
         return target
     raise SystemExit(f"Unsupported database: {url.get_backend_name()}")
+
+
+def before_reset(db) -> str | None:
+    """A restorable backup of the database the session is bound to, taken before a demo
+    rebuild. Returns the file name (never a path with credentials), or None for an in-memory
+    database (tests), which has nothing to back up. Raises if the backup fails."""
+    url = db.get_bind().url
+    if url.get_backend_name() == "sqlite" and url.database in (None, "", ":memory:"):
+        return None
+    return create(url.render_as_string(hide_password=False)).name
 
 
 def row_counts(engine) -> dict[str, int]:

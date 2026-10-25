@@ -290,11 +290,12 @@ def test_only_registered_operations_exist_and_none_may_opt_into_cloud():
 @pytest.mark.parametrize("choice", ["cloud", "off", "openai", ""])
 def test_cloud_and_unknown_providers_are_refused_whatever_is_configured(choice, monkeypatch):
     monkeypatch.setenv("NBA_TEST_CLOUD_KEY", "placeholder-not-a-real-key")
-    settings = Settings(
-        _env_file=None, ai_provider=choice, ai_cloud_vendor="example",
-        ai_cloud_model="example-model", ai_cloud_api_key_env="NBA_TEST_CLOUD_KEY",
-        allow_external_identifiable_data=True,
-    )  # fmt: skip
+    # Such settings cannot be loaded (config refuses them); an object altered after loading is
+    # still refused by the provider factory.
+    settings = Settings(_env_file=None).model_copy(update={
+        "ai_provider": choice, "ai_cloud_vendor": "example", "ai_cloud_model": "example-model",
+        "ai_cloud_api_key_env": "NBA_TEST_CLOUD_KEY", "allow_external_identifiable_data": True,
+    })  # fmt: skip
     with pytest.raises(ProviderNotConfigured):
         get_provider(settings)
 

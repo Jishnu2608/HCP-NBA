@@ -888,6 +888,27 @@ class AuditLog(Base):
     detail: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
 
+class HistoryArchive(Base):
+    """Protected history carried across a demo rebuild (audit FULL_AUDIT_v1, P1-02).
+
+    Before synthetic demo data is replaced, every audit, AI generation and job row is copied here
+    unchanged (all columns, original id, as JSON) under one reset id. Rows are only ever
+    inserted: application code never updates or deletes them, and on PostgreSQL a trigger
+    refuses UPDATE, DELETE and TRUNCATE (app/core/history_guard.py). No foreign key, so the
+    copy outlives the records it mentions.
+    """
+
+    __tablename__ = "history_archive"
+    __table_args__ = (Index("ix_history_archive_source", "table_name", "original_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    reset_id: Mapped[str] = mapped_column(String(32), index=True)
+    archived_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    table_name: Mapped[str] = mapped_column(String(32))
+    original_id: Mapped[int] = mapped_column(Integer)
+    row: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
 class ModelVersion(Base):
     __tablename__ = "model_version"
 

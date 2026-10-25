@@ -241,7 +241,8 @@ def test_staff_log_the_outcome_of_calls_but_not_of_digital_messages(env):
 def test_bulk_send_goes_through_the_same_gates_and_audit(env):
     _, db = env
     assert call(env, "cm01", "POST", "/api/admin/bulk-send").status_code == 403
-    done = call(env, "admin", "POST", "/api/admin/bulk-send", json={"limit": 15}).json()
+    queued = call(env, "admin", "POST", "/api/admin/bulk-send", json={"limit": 15})
+    done = engine_job(env, queued)["result"]  # a background job now, never inside the request
     assert done["considered"] == 15 and done["sent"] + done["blocked_at_send"] == 15
     approvals = db.scalars(
         select(AuditLog).where(AuditLog.reason == "Bulk approval (demo shortcut)")
@@ -365,7 +366,8 @@ def test_analytics_show_engine_versus_baseline_and_the_adherence_trend(env):
 
 def test_reset_restores_the_seeded_starting_point(env):
     _, db = env
-    done = call(env, "admin", "POST", "/api/admin/reset", json={"patients": 60, "hcps": 12})
+    body = {"confirm": "RESET DEMO DATA", "patients": 60, "hcps": 12}
+    done = call(env, "admin", "POST", "/api/admin/reset", json=body)
     assert done.status_code == 200, done.text
     assert done.json()["as_of_date"] == DEFAULT_AS_OF.isoformat()
     # Every session ended (account ids can change); the caller gets a new one.

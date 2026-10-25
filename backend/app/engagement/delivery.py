@@ -143,9 +143,9 @@ def send(db: Session, nba: Nba, user: User) -> Interaction:
     if draft is None and nba.channel in WRITTEN_CHANNELS:
         # Nothing was drafted yet (for example a recommendation created outside a cycle): the
         # built-in template sets the approved module in its fixed frame, which is governed.
-        from app.llm.service import _TEMPLATE, draft_for_nba
+        from app.llm.service import draft_for_nba
 
-        rows = draft_for_nba(db, nba, _TEMPLATE, actor=user.username, actor_role=user.role)
+        rows = draft_for_nba(db, nba, actor=user.username, actor_role=user.role)
         draft = next((r for r in rows if r.is_selected), rows[0] if rows else None)
     problem = wording_problem(db, nba, draft)
     if problem:

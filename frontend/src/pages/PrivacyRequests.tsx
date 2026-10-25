@@ -202,7 +202,7 @@ function SpecialtyRequests() {
     queryKey: ["specialty-requests", "admin", status],
     queryFn: () => api(`/admin/specialty-requests${query({ status: status === "all" ? undefined : status })}`),
     placeholderData: (previous) => previous,
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
   });
   const counts: Record<string, number> = list.data?.counts ?? {};
   const items: Json[] = list.data?.items ?? [];

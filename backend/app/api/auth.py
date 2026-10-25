@@ -10,7 +10,8 @@ from collections.abc import Callable
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
+from starlette.background import BackgroundTask
 
 from app.api.deps import get_current_user
 from app.api.schemas import StrictBody
@@ -149,9 +150,14 @@ def counted_send(db: Session, ip: str, email: str, action: Callable[[], AuthResu
     def wrapped() -> AuthResult:
         result = action()
         ratelimit.record(db, "otp_send", f"{normalize_email(email)}|{ip}")
+        if email:
+            ratelimit.record(db, "otp_send_email", normalize_email(email))
         return result
 
     ratelimit.check(db, "otp_send", f"{normalize_email(email)}|{ip}")
+    if email:
+        # Per destination, whatever the address: rotating addresses cannot flood one mailbox.
+        ratelimit.check(db, "otp_send_email", normalize_email(email))
     return wrapped
 
 
@@ -209,6 +215,7 @@ def login(body: LoginBody, request: Request, db: Session = Depends(get_db)) -> J
     account_key, ip_key = service.login_keys(body.email, ip)
     ratelimit.check(db, "login_fail_account", account_key)
     ratelimit.check(db, "login_fail_ip", ip_key)
+    ratelimit.check(db, "login_fail_email", service.email_key(body.email))
     sessions.revoke(db, request.cookies.get(SESSION_COOKIE))
     return run(db, lambda: service.login(db, body.email, body.password, _agent(request), ip))
 
@@ -266,6 +273,10 @@ def _reset_run(db: Session, action: Callable[[], recovery.Step], status: int = 2
         raise
     db.commit()
     response = JSONResponse(step.body, status_code=status)
+    if step.deliveries:
+        # Emails go out after the response, so every address answers in the same time.
+        factory = sessionmaker(bind=db.get_bind(), autoflush=False, expire_on_commit=False)
+        response.background = BackgroundTask(_send_all, step.deliveries, factory)
     if step.transaction_token:
         _reset_cookie(
             response, recovery.TRANSACTION_COOKIE, step.transaction_token,
@@ -284,6 +295,11 @@ def _reset_run(db: Session, action: Callable[[], recovery.Step], status: int = 2
     return response
 
 
+def _send_all(deliveries, factory) -> None:
+    for deliver in deliveries:
+        deliver(factory)
+
+
 def _transaction_key(request: Request) -> str:
     token = request.cookies.get(recovery.TRANSACTION_COOKIE)
     return f"reset:{token_hash(token)}" if token else f"reset-none:{ratelimit.client_ip(request)}"
@@ -298,11 +314,14 @@ def password_reset_request(
     ip = ratelimit.client_ip(request)
     ratelimit.consume(db, "reset_request_ip", ip)
     key = f"{normalize_email(body.email)}|{ip}"
+    destination = normalize_email(body.email)
     ratelimit.check(db, "otp_send", key)
+    ratelimit.check(db, "otp_send_email", destination)
 
     def action() -> recovery.Step:
         step = recovery.request(db, body.email)
         ratelimit.record(db, "otp_send", key)
+        ratelimit.record(db, "otp_send_email", destination)
         return step
 
     return _reset_run(db, action, status=202)

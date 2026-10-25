@@ -13,6 +13,7 @@ import {
   PageHeader,
   Pagination,
   PersonName,
+  Segmented,
   Select,
   Toolbar,
   cx,
@@ -48,10 +49,47 @@ function Flag({ value, label }: { value: boolean | null; label: string }) {
 
 const PAGE = 50;
 
+/** History archived by demo rebuilds: what happened and when, never free text about a patient. */
+function ArchivedHistory() {
+  const [page, setPage] = useState(0);
+  const archive = useQuery({
+    queryKey: ["audit-archive", page],
+    queryFn: () => api(`/audit/archive${query({ table: "audit_log", limit: PAGE, offset: page * PAGE })}`),
+    placeholderData: (previous) => previous,
+  });
+  const columns: Column<Json>[] = [
+    { key: "ts", header: "When", primary: true, cell: (a) => <span className="tabular">{fmtDateTime(a.ts)}</span> },
+    { key: "action", header: "Event", cell: (a) => eventLabel(a.action) },
+    { key: "role", header: "Role", cell: (a) => titleCase(a.actor_role ?? "") },
+    {
+      key: "detail",
+      header: "Reason",
+      cell: (a) =>
+        a.withheld ? (
+          <span className="text-[13px] text-ink-subtle">Concerns a patient: details withheld</span>
+        ) : (
+          <span className="line-clamp-2 text-[13px] text-ink-muted">{a.reason ?? "—"}</span>
+        ),
+    },
+    { key: "archived", header: "Archived", cell: (a) => <span className="tabular text-ink-subtle">{fmtDateTime(a.archived_at)}</span> },
+  ];
+  if (archive.isLoading) return <LoadingRows rows={6} label="Loading archived history" />;
+  if (archive.error) return <ErrorState error={archive.error} retry={() => void archive.refetch()} title="Archived history could not be loaded" />;
+  if (!archive.data.items.length)
+    return <EmptyState title="Nothing archived yet" icon={<ScrollText className="h-5 w-5" />}>A demo rebuild archives the audit history here before replacing synthetic data.</EmptyState>;
+  return (
+    <>
+      <DataTable caption="Archived audit events" tableFrom="4xl" columns={columns} rows={archive.data.items} rowKey={(a) => `${a.reset_id}-${a.original_id}`} />
+      <Pagination page={page} pageSize={PAGE} total={archive.data.total} onPage={setPage} previousLabel="Newer" nextLabel="Older" />
+    </>
+  );
+}
+
 export default function Audit() {
   const { can } = useAuth();
   const [action, setAction] = useState("");
   const [page, setPage] = useState(0);
+  const [view, setView] = useState<"current" | "archived">("current");
   const log = useQuery({
     queryKey: ["audit", action, page],
     queryFn: () => api(`/audit${query({ action, limit: PAGE, offset: page * PAGE })}`),
@@ -144,6 +182,21 @@ export default function Audit() {
           />
         </div>
       )}
+      <Segmented
+        label="Audit view"
+        value={view}
+        onChange={setView}
+        options={[
+          { value: "current", label: "Current log" },
+          { value: "archived", label: "Archived history" },
+        ]}
+      />
+      {view === "archived" ? (
+        <Card flush className="mt-4">
+          <ArchivedHistory />
+        </Card>
+      ) : (
+      <>
       <Toolbar>
         <p className="text-sm text-ink-subtle">{log.data ? `${num(log.data.total)} events` : " "}</p>
         <Select
@@ -181,6 +234,8 @@ export default function Audit() {
           </>
         )}
       </Card>
+      </>
+      )}
     </>
   );
 }

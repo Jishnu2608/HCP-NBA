@@ -9,6 +9,7 @@ the historical entries.
 """
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,20 @@ def test_the_snapshot_covers_both_care_managers(frozen):
     assert {k.split(":")[0] for k in frozen} == {"cm01", "cm02"}
 
 
+# The snapshot was taken on SQLite. PostgreSQL sequences are not transactional, so a database
+# can hand out different row ids for the same rows (a rolled-back insert leaves a gap). There,
+# row ids (`source_id`) and the fingerprint derived from them are compared as "present", and
+# everything else exactly; on SQLite everything is compared exactly.
+POSTGRES = os.environ.get("NBA_TEST_DATABASE_URL", "").startswith("postgresql")
+
+
+def _without_row_ids(items):
+    return [
+        {k: v for k, v in i.items() if k != "source_id"} if isinstance(i, dict) else i
+        for i in items
+    ]
+
+
 def test_every_case_brief_context_is_reproduced_exactly(current, frozen):
     assert set(current) == set(frozen)
     for key, old in frozen.items():
@@ -53,6 +68,13 @@ def test_every_case_brief_context_is_reproduced_exactly(current, frozen):
             "as_of", "fingerprint", "items", "model_items", "notes", "vocabulary", "messages",
             "template",
         ):  # fmt: skip
+            if POSTGRES and field == "fingerprint":
+                assert new[field], f"{key}: no fingerprint"
+                continue
+            if POSTGRES and field in ("items", "model_items"):
+                assert _without_row_ids(new[field]) == _without_row_ids(old[field]), key
+                assert all(i.get("source_id") for i in new[field] if isinstance(i, dict)), key
+                continue
             assert new[field] == old[field], f"{key}: {field} changed"
 
 

@@ -23,7 +23,11 @@ param(
     [int]$EventHours = 24,
     [switch]$Json,
     # Checks this script's own rule evaluation against synthetic rule values, reads nothing.
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    # Opt-in active test: asks ollama.exe to contact its public registry for a model tag that
+    # does not exist (nothing can be downloaded). Reaching the registry means egress is open.
+    # Sends no application data; it is still an outbound attempt, so it never runs by default.
+    [switch]$ProbeEgress
 )
 $ErrorActionPreference = "Stop"
 $failures = @()
@@ -103,6 +107,11 @@ try {
     Bad "firewall profiles not readable: $($_.Exception.Message)"
 }
 $filters = @(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue)
+# Nothing to check is not the same as nothing to fear: without an executable at the expected
+# place, no rule can be shown to bind to the Ollama that actually runs.
+if (-not ($programs | Where-Object { Test-Path $_ })) {
+    Bad "no Ollama executable found in ${OllamaDir}: pass -OllamaDir with the real install folder"
+}
 foreach ($program in $programs) {
     if (-not (Test-Path $program)) { Warn "not installed here: $program"; continue }
     $leaf = Split-Path $program -Leaf
@@ -133,6 +142,11 @@ Head "Listeners and connections of running Ollama processes"
 $netFail = $failures.Count
 $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($programs -contains $_.Path) })
 if ($procs.Count -eq 0) { Warn "no Ollama process running (local inference cannot be checked)" }
+# An Ollama-named process running from anywhere else is not covered by the rules checked above.
+$uncovered = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -and ($_.ProcessName -like "ollama*" -or $_.Path -like "$OllamaDir\*") -and ($programs -notcontains $_.Path)
+})
+foreach ($u in $uncovered) { Bad "$($u.ProcessName) ($($u.Id)) runs from $($u.Path), which no checked rule covers" }
 foreach ($p in $procs) {
     $conns = @(Get-NetTCPConnection -OwningProcess $p.Id -ErrorAction SilentlyContinue)
     $listen = $conns | Where-Object { $_.State -eq "Listen" }
@@ -169,6 +183,30 @@ try {
 } catch {
     Bad "local Ollama does not answer at $BaseUrl"
     $sections["local_inference"] = "unavailable"
+}
+
+if ($ProbeEgress) {
+    Head "F. Active egress probe (opt-in)"
+    $exe = $programs[0]
+    if (-not (Test-Path $exe)) {
+        Bad "egress probe needs $exe"
+        $sections["egress_probe"] = "not_run"
+    } else {
+        $probe = "registry.ollama.ai/library/nba-egress-probe-does-not-exist:none"
+        $out = & $exe pull $probe 2>&1 | Out-String
+        if ($out -match "file does not exist|manifest unknown|not found|pull model manifest: 4") {
+            Bad "ollama.exe reached its public registry (egress is open)"
+            $sections["egress_probe"] = "registry_reachable"
+        } elseif ($out -match "dial|connect|timeout|unreachable|forbidden|actively refused|no such host") {
+            Ok "ollama.exe could not reach its registry (egress blocked)"
+            $sections["egress_probe"] = "blocked"
+        } else {
+            Bad "egress probe inconclusive: $($out.Trim() -replace '\s+', ' ')"
+            $sections["egress_probe"] = "inconclusive"
+        }
+    }
+} else {
+    $sections["egress_probe"] = "not_run"
 }
 
 $verdict = $(if ($failures.Count -gt 0) { "NOT_VERIFIED" } else { "VERIFIED" })

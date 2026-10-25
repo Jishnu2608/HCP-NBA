@@ -36,9 +36,11 @@ SEEDED = {
     "compliance": "compliance1",
     "patient": "pat00001",
 }
+# Admin does not invite MLR reviewers (separation of duties, audit P2-04); reviewers invite
+# reviewers.
 ALLOWED = {
     ("admin", "hcp"), ("admin", "medical_rep"), ("admin", "care_manager"),
-    ("admin", "compliance"), ("hcp", "medical_rep"), ("hcp", "care_manager"),
+    ("compliance", "compliance"), ("hcp", "medical_rep"), ("hcp", "care_manager"),
 }  # fmt: skip
 INVITABLE = ("hcp", "medical_rep", "care_manager", "compliance")
 
@@ -73,7 +75,7 @@ def test_authority_matrix_is_enforced_by_the_api(env, inviter, target):
     if (inviter, target) in ALLOWED:
         assert response.status_code == 201, response.text
         assert response.json()["invitation"]["role"] == target
-    elif target == "admin" and inviter in ("admin", "hcp", "care_manager"):
+    elif target == "admin" and inviter in ("admin", "hcp", "care_manager", "compliance"):
         assert response.status_code == 422 and code_of(response) == "invalid_role"
     elif (inviter, target) == ("care_manager", "patient"):
         # Only from the patient's own record (api/care.py), never from the general form.
@@ -99,12 +101,15 @@ def test_options_mirror_the_authority(env):
     client, _ = env
     roles = lambda who: [o["role"] for o in client.get(  # noqa: E731
         "/api/invitations/options", headers=auth(client, who)).json()]  # fmt: skip
-    assert roles("admin") == ["hcp", "medical_rep", "care_manager", "compliance"]
+    assert roles("admin") == ["hcp", "medical_rep", "care_manager"]
     assert roles("hcp0001") == ["medical_rep", "care_manager"]
-    for who in ("rep01", "cm01", "compliance1", "pat00001"):
+    assert roles("compliance1") == ["compliance"]
+    for who in ("rep01", "cm01", "pat00001"):
         assert roles(who) == []
-    for who in ("rep01", "compliance1", "pat00001"):
+    for who in ("rep01", "pat00001"):
         assert client.get("/api/invitations", headers=auth(client, who)).status_code == 403
+    # A reviewer sees the reviewer invitations they sent.
+    assert client.get("/api/invitations", headers=auth(client, "compliance1")).status_code == 200
     # A care manager sees the patient invitations they sent from patients' records.
     assert client.get("/api/invitations", headers=auth(client, "cm01")).status_code == 200
 

@@ -10,6 +10,7 @@ EXPECTED_TABLES = {
     "password_reset",
     "job",
     "ai_generation",
+    "history_archive",
     "summary_snapshot",
     "hcp", "patient", "patient_hcp", "user", "rep_hcp", "care_manager_patient",
     "patient_therapy", "medication_fill", "adherence_snapshot", "consent",

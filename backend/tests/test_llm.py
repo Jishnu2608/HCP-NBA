@@ -1,12 +1,16 @@
+import importlib
+import importlib.util
+import inspect
 import json
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
 
-from app.core.config import get_settings
+from app.core.config import Settings
 from app.datagen.generate import GenConfig, generate
 from app.llm import service
-from app.llm.base import DraftOutput, DraftRequest, DraftResult, MessageVariant
+from app.llm.base import DraftOutput, DraftRequest
 from app.llm.template import TemplateProvider
 from app.llm.validator import DraftValidationError, approved_text, validate
 from app.models import AuditLog, MessageDraft, Nba
@@ -95,53 +99,14 @@ def test_validator_accepts_good_output_in_any_input_form():
     assert validate(json.dumps(good), r) == validate(DraftOutput.model_validate(good), r)
 
 
-# --- Service: storage, fallback, audit ------------------------------------------
-
-
-class FakeProvider:
-    name = "fake"
-
-    def __init__(self, body=None, error=None):
-        self.body, self.error = body, error
-
-    def draft(self, r: DraftRequest) -> DraftResult:
-        if self.error:
-            raise self.error
-        # "{module}" stands for the approved content, which model wording must carry verbatim.
-        body = self.body.replace("{module}", approved_text(r)) if self.body else self.body
-        return DraftResult(
-            output=DraftOutput(
-                rationale_summary="Model summary.",
-                variants=[MessageVariant(subject=None, body=body)],
-            ),
-            provider=self.name,
-            model="fake-1",
-            usage={"input_tokens": 10, "output_tokens": 5},
-        )
+# --- Service: storage and audit (template only) ---------------------------------
 
 
 @pytest.fixture
-def cycled(db, monkeypatch):
-    """A cycle, with external providers allowed to receive identifiable data (the operator
-    setting the fake providers below stand in for)."""
-    monkeypatch.setattr(get_settings(), "allow_external_identifiable_data", True)
+def cycled(db):
     generate(db, GenConfig(seed=5, n_patients=120, n_hcps=24, n_reps=3, n_care_managers=2))
     result = run_cycle(db)
     return db, result
-
-
-def test_external_provider_gets_no_identifiable_data_unless_allowed(cycled, monkeypatch):
-    db, _ = cycled
-    monkeypatch.setattr(get_settings(), "allow_external_identifiable_data", False)
-    called = []
-
-    class Recording(FakeProvider):
-        def draft(self, request):
-            called.append(request)
-            return super().draft(request)
-
-    rows = service.draft_for_nba(db, sms_nba(db), Recording(body="Hi."))
-    assert called == [] and {r.provider for r in rows} == {"template"}
 
 
 def sms_nba(db) -> Nba:
@@ -164,35 +129,14 @@ def test_cycle_drafts_every_ready_recommendation_and_no_blocked_one(cycled):
         service.draft_for_nba(db, blocked)
 
 
-def test_valid_model_output_is_stored_and_audited(cycled):
+def test_single_draft_is_template_wording_and_audited(cycled):
     db, _ = cycled
     nba = sms_nba(db)
-    rows = service.draft_for_nba(db, nba, FakeProvider(body="Hi, {module}"))
-    assert [(r.provider, r.model) for r in rows] == [("fake", "fake-1")]
-    assert rows[0].body == "Hi, " + approved_text(service.build_request(db, nba))
-    assert nba.rationale_summary == "Model summary."
+    rows = service.draft_for_nba(db, nba)
+    assert {r.provider for r in rows} == {"template"} and {r.model for r in rows} == {None}
+    assert approved_text(service.build_request(db, nba)) in rows[0].body
     log = db.scalar(select(AuditLog).where(AuditLog.action == "draft_generated"))
-    assert log.nba_id == nba.id and log.detail["usage"]["output_tokens"] == 5
-
-
-@pytest.mark.parametrize(
-    ("provider", "reason"),
-    [
-        (FakeProvider(body="Visit https://bad.example now"), "output rejected"),
-        # Model wording that does not carry the approved content verbatim (M-01).
-        (FakeProvider(body="Hi, your refill is due."), "approved content verbatim"),
-        (FakeProvider(body="This will cure you"), "output rejected"),
-        (FakeProvider(error=TimeoutError("slow")), "provider error: TimeoutError"),
-    ],
-)
-def test_bad_model_output_falls_back_to_template(cycled, provider, reason):
-    db, _ = cycled
-    nba = sms_nba(db)
-    rows = service.draft_for_nba(db, nba, provider)
-    assert {r.provider for r in rows} == {"template"}
-    assert all("https://" not in r.body and "cure" not in r.body for r in rows)
-    log = db.scalar(select(AuditLog).where(AuditLog.action == "draft_fallback"))
-    assert log.nba_id == nba.id and reason in log.reason
+    assert log.nba_id == nba.id and log.detail["provider"] == "template"
 
 
 def test_redrafting_keeps_human_edits(cycled):
@@ -201,19 +145,43 @@ def test_redrafting_keeps_human_edits(cycled):
     first = service.draft_for_nba(db, nba)
     first[0].body, first[0].edited_by_user_id = "Edited by the care manager.", 1
     db.flush()
-    service.draft_for_nba(db, nba, FakeProvider(body="Fresh model wording. {module}"))
+    service.draft_for_nba(db, nba)
     drafts = db.scalars(
         select(MessageDraft).where(MessageDraft.nba_id == nba.id).order_by(MessageDraft.variant_no)
     ).all()
     assert drafts[0].body == "Edited by the care manager."
-    assert drafts[1].body.startswith("Fresh model wording. ")
-    assert [d.is_selected for d in drafts] == [True, False]
+    assert all(d.provider == "template" for d in drafts[1:])
+    assert [d.is_selected for d in drafts] == [True, False, False]
 
 
-def test_claude_prompt_and_schema_match_the_contract():
-    from app.llm.claude import SCHEMA, build_prompt
+# --- No external model can take part in drafting (audit P1-01) --------------------
 
-    prompt = build_prompt(request())
-    assert "CNT_023" in prompt and "16 days without medication" in prompt
-    assert SCHEMA["additionalProperties"] is False
-    assert set(SCHEMA["required"]) == set(DraftOutput.model_fields)
+
+def test_drafting_accepts_no_provider_argument():
+    """The caller cannot hand drafting a model provider: the parameter no longer exists."""
+    params = inspect.signature(service.draft_for_nba).parameters
+    assert "provider" not in params
+    assert not hasattr(service, "get_provider") and not hasattr(service, "_safe_draft")
+
+
+def test_former_external_drafting_provider_is_gone():
+    assert importlib.util.find_spec("app.llm.claude") is None
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("app.llm.claude")
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"llm_provider": "claude"},
+        {"llm_provider": "openai"},
+        {"allow_external_identifiable_data": True},
+        {"ai_provider": "cloud"},
+        {"ai_provider": "openai"},
+        {"ai_cloud_vendor": "anthropic"},
+        {"ai_cloud_api_key_env": "ANTHROPIC_API_KEY"},
+    ],
+)
+def test_settings_naming_an_external_model_stop_start_up(overrides):
+    with pytest.raises(ValidationError, match="external|ollama|template"):
+        Settings(_env_file=None, **overrides)

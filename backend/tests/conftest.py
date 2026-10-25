@@ -16,6 +16,14 @@ os.environ.update(
     NBA_SEED_DEMO_ACCOUNTS="true",
     NBA_RATE_LIMIT_ENABLED="false",
     NBA_WORKER_MODE="off",
+    # The tests rebuild synthetic data freely (in-memory databases); a real process must opt in.
+    NBA_DEMO_RESET_ENABLED="true",
+    # Tests never use the configured application database (a PostgreSQL URL in .env included):
+    # each test builds its own (in-memory SQLite, or a schema in NBA_TEST_DATABASE_URL).
+    NBA_DATABASE_URL="",
+    # Cheaper password hashing keeps the suite fast; test_password_hashing.py covers the
+    # production cost and the upgrade of older hashes.
+    NBA_PASSWORD_HASH_LOG_N="12",
 )
 
 import pytest
@@ -81,9 +89,7 @@ def sign_in(client, username: str) -> str:
     if username not in cache and username in REVIEWERS:
         # Compliance / MLR reviewers are never seeded: onboard them through the invitation,
         # as the product does. The email keeps the familiar test name.
-        cache[username] = onboard(
-            client, f"{username}@nba.demo", "compliance", name=REVIEWERS[username]
-        )["token"]
+        cache[username] = onboard_reviewer(client, username)["token"]
     if username not in cache:
         email, password = (
             ADMIN_LOGIN if username == "admin" else (f"{username}@nba.demo", DEMO_PASSWORD)
@@ -164,6 +170,33 @@ def onboard(client, email: str, role: str, name="Jordan Lee", by: str = "admin")
     sent = invite(client, auth(client, by), email, role)
     assert sent.status_code == 201, sent.text
     accepted = accept(client, token_of(sent), name=name)
+    assert accepted.status_code == 201, accepted.text
+    return signed_in(verify(client, challenge_of(accepted)))
+
+
+def onboard_reviewer(client, username: str) -> dict:
+    """A Compliance reviewer, onboarded as the product allows it: the first one from the
+    operator's command line (no active reviewer yet), every further one by a reviewer. The
+    administrator cannot invite reviewers (separation of duties)."""
+    from sqlalchemy import select as _select
+
+    from app.auth.bootstrap_compliance import bootstrap
+    from app.models import User as _User
+
+    db = app.dependency_overrides[get_db]()
+    email = f"{username}@nba.demo"
+    reviewer = db.scalar(_select(_User).where(_User.role == "compliance", _User.status == "active"))
+    if reviewer is None:
+        _, link = bootstrap(db, email)
+        db.commit()
+        accepted = accept(client, link.rsplit("/", 1)[1], name=REVIEWERS.get(username, "Reviewer"))
+    else:
+        inviter = next((name for name in REVIEWERS if f"{name}@nba.demo" == reviewer.email), None)
+        headers = auth(client, inviter) if inviter else None
+        assert headers, "an active reviewer must be a known test reviewer"
+        sent = invite(client, headers, email, "compliance")
+        assert sent.status_code == 201, sent.text
+        accepted = accept(client, token_of(sent), name=REVIEWERS.get(username, "Reviewer"))
     assert accepted.status_code == 201, accepted.text
     return signed_in(verify(client, challenge_of(accepted)))
 

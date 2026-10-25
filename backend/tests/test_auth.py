@@ -479,7 +479,8 @@ def test_new_rep_gets_hcps_and_no_patients(env):
 
 def test_new_compliance_account_is_limited_to_compliance_functions(env):
     client, _ = env
-    session = onboard(client, "new.mlr@example.org", "compliance")
+    sign_in(client, "compliance1")  # the first reviewer exists; reviewers invite reviewers
+    session = onboard(client, "new.mlr@example.org", "compliance", by="compliance1")
     assert session["user"]["home"] == "/content"
     allowed = ("/api/content", "/api/audit", "/api/nba", "/api/analytics/overview")
     denied = ("/api/patients", "/api/hcps", "/api/admin/users", "/api/admin/config")
@@ -625,7 +626,9 @@ def test_registered_accounts_survive_a_demo_reset(env):
     client, db = env
     stale = sign_in(client, "admin")
     reset = client.post(
-        "/api/admin/reset", json={"patients": 80, "hcps": 16}, headers=auth(client, "admin")
+        "/api/admin/reset",
+        json={"confirm": "RESET DEMO DATA", "patients": 80, "hcps": 16},
+        headers=auth(client, "admin"),
     )
     assert reset.status_code == 200, reset.text
     client.__dict__["_tokens"].clear()

@@ -26,7 +26,19 @@ SQLITE_BUSY_MS = 15_000
 
 def make_engine(url: str, **kwargs) -> Engine:
     connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    connect_args.update(kwargs.pop("connect_args", {}))
+    if url.startswith("postgresql"):
+        # Stored instants are naive UTC (Master_Build rule 65): every session runs in UTC, so
+        # database-side defaults and date functions agree with the application whatever the
+        # server's own time zone is.
+        options = "-c timezone=UTC"
+        timeout = get_settings().db_statement_timeout_ms
+        if timeout > 0:
+            options += f" -c statement_timeout={int(timeout)}"
+        connect_args = {"options": options, "application_name": "healthcare-nba"}
+    extra = kwargs.pop("connect_args", {})
+    if "options" in extra and "options" in connect_args:
+        extra = {**extra, "options": f"{connect_args['options']} {extra['options']}"}
+    connect_args.update(extra)
     engine = create_engine(url, connect_args=connect_args, **kwargs)
     if url.startswith("sqlite"):
         file_backed = engine.url.database not in (None, "", ":memory:")
@@ -94,9 +106,38 @@ def has_table(db_or_bind, name: str) -> bool:
     return _inspector(db_or_bind).has_table(name)
 
 
+def _app_engine() -> Engine:
+    settings = get_settings()
+    if settings.database_backend == "postgresql":
+        return make_engine(
+            settings.database_url,
+            pool_pre_ping=True,
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            pool_timeout=settings.db_pool_timeout_seconds,
+            pool_recycle=settings.db_pool_recycle_seconds,
+        )
+    return make_engine(settings.database_url)
+
+
 DATA_DIR.mkdir(exist_ok=True)
-engine = make_engine(get_settings().database_url)
+engine = _app_engine()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+# Held for the start-up maintenance transaction, so several instances starting together run it
+# once (the others skip it), never concurrently.
+STARTUP_LOCK = 72_640_002
+
+
+def startup_lock(db: Session) -> bool:
+    """True when this instance may run start-up maintenance now (PostgreSQL: a transaction-scoped
+    advisory lock; SQLite: one local process, always true)."""
+    if db.get_bind().dialect.name != "postgresql":
+        return True
+    from sqlalchemy import text
+
+    return bool(db.scalar(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": STARTUP_LOCK}))
 
 
 def get_db() -> Iterator[Session]:

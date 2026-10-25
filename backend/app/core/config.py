@@ -15,6 +15,11 @@ DATABASE_FILES = {
 }
 
 
+# The only model providers a process may be configured with (local inference, or none).
+AI_PROVIDERS = frozenset({"ollama", "off"})
+CLOUD_SETTINGS = ("ai_cloud_vendor", "ai_cloud_model", "ai_cloud_base_url", "ai_cloud_api_key_env")
+
+
 class MissingSecret(RuntimeError):
     def __init__(self, env_name: str) -> None:
         super().__init__(
@@ -35,11 +40,20 @@ class Settings(BaseSettings):
     app_name: str = "Healthcare NBA"
     environment: str = "local"
 
-    # Which local database: "traditional" (default, data/nba_demo.db) or "ai"
-    # (data/nba_demodb_ai.db, the copy that holds the AI tables). Or set database_url to any
-    # SQLAlchemy URL (Postgres) instead; setting both is refused.
+    # Which database: "traditional" (default, data/nba_demo.db) or "ai" (data/nba_demodb_ai.db,
+    # the copy that holds the AI tables). With NBA_DATABASE_URL set to a PostgreSQL URL, the
+    # profile names which of the two that database is (it decides migration guards and labels);
+    # a SQLite URL together with a profile is refused. Outside a local run only PostgreSQL is
+    # accepted, so a deployment can never start on a SQLite file by accident.
     database_profile: str = ""
     database_url: str = ""
+    # PostgreSQL connection pool (per process) and safety limits.
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    db_pool_timeout_seconds: int = 30
+    db_pool_recycle_seconds: int = 1800
+    # Statements running longer than this are cancelled by PostgreSQL (0 = no limit).
+    db_statement_timeout_ms: int = 0
 
     # --- Secrets: no defaults. Read them through `secret()`. ---
     jwt_secret: str | None = None
@@ -49,6 +63,9 @@ class Settings(BaseSettings):
     demo_password: str | None = None
 
     jwt_algorithm: str = "HS256"
+    # scrypt cost for new password hashes: N = 2**this (17 = OWASP recommendation). Existing
+    # hashes are upgraded on the next successful sign-in. Lower only for tests.
+    password_hash_log_n: int = 17
     # Sessions: absolute lifetime and idle timeout (server-side, see auth/sessions.py).
     access_token_minutes: int = 480
     session_idle_minutes: int = 60
@@ -56,8 +73,12 @@ class Settings(BaseSettings):
     # Origins allowed to send state-changing requests besides the request's own host
     # (comma-separated, e.g. "http://localhost:5173" for the Vite dev server).
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
-    # Off only in tests; limits are per process.
+    # Off only in tests. Limits are stored in the database, so every process shares them.
     rate_limit_enabled: bool = True
+    # Reverse proxies whose X-Forwarded-For header is believed (comma-separated addresses or
+    # CIDR ranges, e.g. "10.0.0.0/8"). Empty: the direct peer is the client and the header is
+    # ignored. Never list a range that clients can reach the application from directly.
+    trusted_proxies: str = ""
     # Background jobs (app/jobs.py, app/worker.py). "external": run `python -m app.worker`
     # beside the web server. "embedded": the web process hosts one worker thread (fine for a
     # single local process). "off": nothing runs jobs. Empty = embedded in a local run,
@@ -65,8 +86,13 @@ class Settings(BaseSettings):
     worker_mode: str = ""
     # How often a worker looks for queued jobs and for the scheduled daily cycle.
     worker_poll_seconds: float = 3.0
+    # Idempotent upkeep at start-up (administrator account, expired sessions, record backfills).
+    # On PostgreSQL it runs under an advisory lock, so of several instances starting together
+    # one does it. Set false where a separate job runs `python -m app.maintenance` instead.
+    startup_maintenance: bool = True
 
-    # "template" needs no key and no network; other providers are plugged in later.
+    # Outreach drafting is deterministic and offline. "template" is the only accepted value:
+    # the former external drafting provider was removed, and any other value stops start-up.
     llm_provider: str = "template"
 
     # Shared AI layer (app/ai). See docs/ai-architecture.md.
@@ -93,13 +119,16 @@ class Settings(BaseSettings):
     ai_max_active_jobs: int = 2
     # Generations kept per subject and operation (older rows are deleted; audit rows stay).
     ai_keep_generations: int = 5
-    ai_cloud_vendor: str = ""  # e.g. anthropic, azure_openai, bedrock, vertex
+    # Former cloud-provider settings. No cloud provider exists; any non-empty value stops
+    # start-up, so a leftover configuration can never be mistaken for a working one.
+    ai_cloud_vendor: str = ""
     ai_cloud_model: str = ""
-    ai_cloud_base_url: str = ""  # only for vendors that need one
-    # NAME of the environment variable holding the key, never the key itself.
+    ai_cloud_base_url: str = ""
     ai_cloud_api_key_env: str = ""
 
     datagen_seed: int = 20260101
+    # Directory of trained model files; empty = data/models. Shared by every instance.
+    model_dir: str = ""
 
     admin_email: str = "admin@admin.com"
     # Set to false to seed the administrator only.
@@ -108,6 +137,9 @@ class Settings(BaseSettings):
 
     # Demo mode allows the on-screen one-time code when no mail server is configured.
     demo_mode: bool = True
+    # Rebuilding the synthetic demo data (Admin > Reset). Off unless set explicitly, and refused
+    # outside a local run whatever this says (see `demo_reset_allowed`).
+    demo_reset_enabled: bool = False
 
     # One-time codes are emailed when these are set (use an app password, never commit it).
     smtp_host: str | None = None
@@ -145,9 +177,8 @@ class Settings(BaseSettings):
     # Days within which privacy requests are answered (to be confirmed by counsel).
     privacy_response_days: int | None = None
 
-    # Drafting providers that call an external service never receive identifiable patient
-    # or HCP data unless the operator turns this on (for example after a data-processing
-    # agreement is in place).
+    # Former opt-in for sending identifiable data to an external drafting provider. Nothing
+    # is ever sent to an external model; true stops start-up.
     allow_external_identifiable_data: bool = False
 
     # What a newly verified account is given from the synthetic pool.
@@ -155,13 +186,49 @@ class Settings(BaseSettings):
     signup_panel_hcps: int = 15
 
     @model_validator(mode="after")
+    def _local_inference_only(self) -> "Settings":
+        """Application data never reaches an external language model. Refused at load time, so a
+        process configured otherwise does not start (fail closed)."""
+        if self.ai_provider.strip().lower() not in AI_PROVIDERS:
+            raise ValueError(
+                f"NBA_AI_PROVIDER must be one of {sorted(AI_PROVIDERS)}, not {self.ai_provider!r}: "
+                "only the local Ollama model can be used."
+            )
+        if self.llm_provider.strip().lower() != "template":
+            raise ValueError("NBA_LLM_PROVIDER must be 'template': drafting never calls a model.")
+        cloud = [n for n in CLOUD_SETTINGS if getattr(self, n)]
+        if cloud or self.allow_external_identifiable_data:
+            names = [f"NBA_{n.upper()}" for n in cloud]
+            if self.allow_external_identifiable_data:
+                names.append("NBA_ALLOW_EXTERNAL_IDENTIFIABLE_DATA")
+            raise ValueError(
+                f"{', '.join(names)}: external model providers are not supported; "
+                "remove the setting."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _resolve_database(self) -> "Settings":
         """One database, chosen explicitly. Nothing here falls back to another one."""
         profile = self.database_profile.strip().lower()
-        if profile and self.database_url:
-            raise ValueError("Set NBA_DATABASE_PROFILE or NBA_DATABASE_URL, not both.")
         if self.database_url:
+            backend = self.database_url.split(":", 1)[0].split("+", 1)[0].lower()
+            if backend == "sqlite" and profile:
+                raise ValueError("Set NBA_DATABASE_PROFILE or a SQLite NBA_DATABASE_URL, not both.")
+            if profile and profile not in DATABASE_FILES:
+                raise ValueError(
+                    f"NBA_DATABASE_PROFILE must be one of {sorted(DATABASE_FILES)}, "
+                    f"not {profile!r}."
+                )
+            if backend != "postgresql" and not self.is_local:
+                raise ValueError("Outside a local run the database must be PostgreSQL.")
+            self.database_profile = profile
             return self
+        if not self.is_local:
+            raise ValueError(
+                "Outside a local run set NBA_DATABASE_URL to a PostgreSQL database; the local "
+                "SQLite files are for local runs only."
+            )
         profile = profile or "traditional"
         if profile not in DATABASE_FILES:
             raise ValueError(
@@ -173,8 +240,13 @@ class Settings(BaseSettings):
 
     @property
     def database_label(self) -> str:
-        """ "traditional", "ai", or "custom" for an explicit NBA_DATABASE_URL."""
+        """ "traditional", "ai", or "custom" for an explicit NBA_DATABASE_URL without a profile."""
         return self.database_profile or "custom"
+
+    @property
+    def database_backend(self) -> str:
+        """ "sqlite" or "postgresql" (never the URL, which may carry credentials)."""
+        return self.database_url.split(":", 1)[0].split("+", 1)[0].lower()
 
     @property
     def is_local(self) -> bool:
@@ -189,6 +261,16 @@ class Settings(BaseSettings):
     def embedded_worker(self) -> bool:
         mode = self.worker_mode or ("embedded" if self.is_local else "external")
         return mode == "embedded"
+
+    @property
+    def demo_reset_allowed(self) -> tuple[bool, str]:
+        """Whether this process may rebuild the demo data, and why not. Fail closed: only a
+        local run with NBA_DEMO_RESET_ENABLED=true qualifies; no request can change this."""
+        if not self.is_local:
+            return False, "Demo reset is never available outside a local demo environment."
+        if not self.demo_reset_enabled:
+            return False, "Demo reset is switched off (NBA_DEMO_RESET_ENABLED is not true)."
+        return True, ""
 
     @property
     def show_development_codes(self) -> bool:

@@ -130,11 +130,14 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.USER_MANAGE,
             P.USER_DELETE,
             P.AUDIT_READ_IDENTIFIED,
-            # Admin may onboard every professional role, MLR reviewers included.
+            # Admin onboards HCPs, representatives and care managers. Not MLR reviewers: an
+            # administrator who could invite a mailbox they control as Compliance could approve
+            # their own content through it (audit FULL_AUDIT_v1, P2-04). Compliance invites
+            # Compliance; the first reviewer comes from the operator's command line
+            # (`python -m app.auth.bootstrap_compliance`).
             P.INVITE_HCP,
             P.INVITE_MEDICAL_REP,
             P.INVITE_CARE_MANAGER,
-            P.INVITE_COMPLIANCE,
             P.INVITATION_READ_ALL,
             P.PRIVACY_SELF,
             P.PRIVACY_MANAGE,
@@ -146,6 +149,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
         {
             P.CONTENT_READ_ALL,
             P.CONTENT_APPROVE,
+            # Reviewers onboard further reviewers (peers); see the ADMIN note above.
+            P.INVITE_COMPLIANCE,
             P.NBA_READ_GATED,
             P.AUDIT_READ,
             P.ANALYTICS_READ,

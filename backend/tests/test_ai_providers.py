@@ -1,17 +1,18 @@
-"""Provider channel for the shared AI layer: local by default, cloud prepared, never silent."""
+"""Provider channel for the shared AI layer: local Ollama only, never a cloud, never silent."""
 
 import socket
 
 import pytest
+from pydantic import ValidationError
 
+from app.ai import providers
 from app.ai.contracts import GenerationMessage, GenerationRequest
 from app.ai.providers import (
-    CloudProvider,
     DataPolicyError,
     OllamaProvider,
     ProviderError,
     ProviderNotConfigured,
-    check_data_policy,
+    assert_local_provider,
     get_provider,
 )
 from app.core.config import Settings
@@ -62,47 +63,51 @@ def test_ollama_refuses_remote_hosts_and_cloud_tags(url, model):
 
 
 def test_off_and_unknown_providers_raise_instead_of_falling_back():
-    for choice in ("off", "openai", ""):
-        with pytest.raises(ProviderNotConfigured):
-            get_provider(_settings(ai_provider=choice))
-
-
-def test_cloud_is_refused_in_this_phase_however_it_is_configured(monkeypatch, no_network):
-    """No cloud adapter is selectable: a complete cloud configuration, a key and permission
-    for identifiable data still give ProviderNotConfigured, so nothing is sent or charged."""
-    monkeypatch.setenv("NBA_TEST_CLOUD_KEY", "placeholder-not-a-real-key")
-    for settings in (
-        _settings(ai_provider="cloud"),
-        _settings(
-            ai_provider="cloud",
-            ai_cloud_vendor="example",
-            ai_cloud_model="example-model",
-            ai_cloud_api_key_env="NBA_TEST_CLOUD_KEY",
-            allow_external_identifiable_data=True,
-        ),
-    ):
-        with pytest.raises(ProviderNotConfigured, match="disabled"):
-            get_provider(settings)
-
-
-def test_the_cloud_placeholder_never_calls_out(monkeypatch, no_network):
-    monkeypatch.setenv("NBA_TEST_CLOUD_KEY", "placeholder-not-a-real-key")
-    provider = CloudProvider("example", "example-model", "", "NBA_TEST_CLOUD_KEY")
-    assert not provider.is_local
     with pytest.raises(ProviderNotConfigured):
-        provider.generate(_request())
+        get_provider(_settings(ai_provider="off"))
+    # A settings object altered after loading (never valid at load) is refused again here.
+    for choice in ("openai", "", "cloud", "anthropic"):
+        with pytest.raises(ProviderNotConfigured):
+            get_provider(_settings().model_copy(update={"ai_provider": choice}))
 
 
-def test_identifiable_data_stays_local_unless_the_operator_allows_it(monkeypatch):
+@pytest.mark.parametrize("choice", ["cloud", "openai", "anthropic", "gemini", "azure_openai", ""])
+def test_settings_refuse_every_provider_but_local_ollama(choice):
+    with pytest.raises(ValidationError, match="ollama"):
+        _settings(ai_provider=choice)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"ai_cloud_vendor": "anthropic"},
+        {"ai_cloud_model": "claude"},
+        {"ai_cloud_base_url": "https://api.anthropic.com"},
+        {"ai_cloud_api_key_env": "ANTHROPIC_API_KEY"},
+        {"allow_external_identifiable_data": True},
+    ],
+)
+def test_any_cloud_setting_stops_start_up(overrides, monkeypatch, no_network):
     monkeypatch.setenv("NBA_TEST_CLOUD_KEY", "placeholder-not-a-real-key")
-    cloud = CloudProvider("example", "example-model", "", "NBA_TEST_CLOUD_KEY")
+    with pytest.raises(ValidationError, match="external model providers are not supported"):
+        _settings(**overrides)
+
+
+def test_no_cloud_provider_class_exists():
+    assert not hasattr(providers, "CloudProvider")
+    assert not hasattr(providers, "check_data_policy")
+
+
+def test_only_local_provider_objects_may_receive_a_request():
     local = OllamaProvider("http://127.0.0.1:11434", "qwen3.5:9b-q4_K_M", 5)
-    strict, allowed = _settings(), _settings(allow_external_identifiable_data=True)
-    with pytest.raises(DataPolicyError):
-        check_data_policy(cloud, _request(identifiable=True), strict)
-    check_data_policy(cloud, _request(identifiable=False), strict)
-    check_data_policy(cloud, _request(identifiable=True), allowed)
-    check_data_policy(local, _request(identifiable=True), strict)
+    assert_local_provider(local)
+
+    class Remote:
+        name, model, is_local = "remote", "m", False
+
+    for obj in (Remote(), object()):
+        with pytest.raises(DataPolicyError):
+            assert_local_provider(obj)
 
 
 def test_ollama_request_carries_the_schema_and_returns_untrusted_text(monkeypatch):

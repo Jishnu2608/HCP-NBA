@@ -33,7 +33,10 @@ def _is_loopback(address: str) -> bool:
         return False
 
 
-def assert_loopback(url: str) -> None:
+def assert_loopback(url: str) -> str:
+    """Raises NonLocalAddress unless every address the host resolves to is loopback. Returns the
+    URL with the host replaced by one verified loopback address, so the connection goes to the
+    address that was checked (no second resolution between check and connect)."""
     parsed = urlparse(url)
     host = parsed.hostname
     if not host:
@@ -48,6 +51,9 @@ def assert_loopback(url: str) -> None:
     addresses = {info[4][0] for info in infos}
     if not addresses or not all(_is_loopback(a) for a in addresses):
         raise NonLocalAddress(f"{host} resolves to a non-loopback address")
+    pinned = sorted(addresses, key=lambda a: (":" in a, a))[0].split("%")[0]
+    netloc = f"[{pinned}]:{port}" if ":" in pinned else f"{pinned}:{port}"
+    return parsed._replace(netloc=netloc).geturl()
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

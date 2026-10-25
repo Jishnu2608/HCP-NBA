@@ -17,6 +17,7 @@ from conftest import (
 from conftest import login as login_as
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
 
 from app import cycle
 from app.auth import recovery
@@ -439,13 +440,31 @@ def test_delivery_failure_never_claims_success_or_leaves_a_code(env, monkeypatch
     response, transaction = start(client, user.email)
     assert response.status_code == 202 and response.json()["message"] == recovery.GENERIC
     row = db.scalar(select(PasswordReset).where(PasswordReset.user_id == user.id))
-    assert row.code_hash is None
-    log = db.scalar(
+    db.refresh(row)
+    assert row.code_hash is None  # the undelivered code was withdrawn after the response
+    failed = db.scalar(
         select(AuditLog)
-        .where(AuditLog.action == "password_reset_requested")
+        .where(AuditLog.action == "password_reset_delivery_failed")
         .order_by(AuditLog.id.desc())
     )
-    assert log.detail["outcome"] == "delivery_failed"
+    assert failed is not None and failed.entity_id == str(user.id)
+
+
+def test_no_email_is_sent_inside_the_request_for_any_address(env, mailbox):
+    """Eligible and unknown addresses do the same work inside the request: the code email is
+    sent only after the response (audit FULL_AUDIT_v1, P2-01: no timing difference)."""
+    _, db = env
+    user = fresh_account(db, Role.PATIENT, "timing")
+    eligible = recovery.request(db, user.email)
+    unknown = recovery.request(db, "nobody-here@example.org")
+    assert mailbox.messages == []  # nothing sent while the request is being handled
+    assert len(eligible.deliveries) == 1 and unknown.deliveries == []
+    assert eligible.body.keys() == unknown.body.keys()
+    db.commit()
+    factory = sessionmaker(bind=db.get_bind(), autoflush=False, expire_on_commit=False)
+    for deliver in eligible.deliveries:
+        deliver(factory)
+    assert len(mailbox.codes_for(user.email)) == 1
 
 
 def test_development_mode_shows_a_code_for_every_address(env):

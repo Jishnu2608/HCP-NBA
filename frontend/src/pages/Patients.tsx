@@ -52,6 +52,7 @@ import {
   num,
   pct,
   titleCase,
+  Pagination,
 } from "../ui";
 import type { Column } from "../ui";
 import { useAuth } from "../auth";
@@ -175,14 +176,18 @@ function RiskTrend({ history }: { history: Json[] }) {
   );
 }
 
+const PATIENT_PAGE = 100;
+
 export function PatientList() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const [risk, setRisk] = useState<RiskFilter>("");
   const [q, setQ] = useState("");
+  // Pages of PATIENT_PAGE patients, scoped on the server; a new filter or search starts again.
+  const [page, setPage] = useState(0);
   const list = useQuery({
-    queryKey: ["patients", risk, q],
-    queryFn: () => api(`/patients${query({ risk, q, limit: 100 })}`),
+    queryKey: ["patients", risk, q, page],
+    queryFn: () => api(`/patients${query({ risk, q, limit: PATIENT_PAGE, offset: page * PATIENT_PAGE })}`),
     placeholderData: (previous) => previous,
   });
   const byRisk: Record<string, number> = list.data?.by_risk ?? {};
@@ -267,7 +272,10 @@ export function PatientList() {
         <Segmented
           label="Filter by risk"
           value={risk}
-          onChange={setRisk}
+          onChange={(value) => {
+            setRisk(value);
+            setPage(0);
+          }}
           options={[
             { value: "", label: "All", count: total },
             { value: "high", label: "High risk", count: byRisk.high ?? 0 },
@@ -278,7 +286,10 @@ export function PatientList() {
         <SearchInput
           label="Search patients"
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setPage(0);
+          }}
           placeholder="Search name or ID"
           className="w-full lg:w-72"
         />
@@ -304,11 +315,7 @@ export function PatientList() {
               onRowClick={(p) => navigate(`/patients/${p.patient_id}`)}
               mobileAside={(p) => <SegmentBadge value={p.risk_segment} />}
             />
-            {list.data.total > list.data.items.length && (
-              <p className="border-t border-line px-6 py-3 text-[13px] text-ink-subtle">
-                Showing the first {list.data.items.length} of {num(list.data.total)}. Search to narrow the list.
-              </p>
-            )}
+            <Pagination page={page} pageSize={PATIENT_PAGE} total={list.data.total} onPage={setPage} />
           </>
         )}
       </Card>

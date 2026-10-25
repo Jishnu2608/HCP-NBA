@@ -1,5 +1,6 @@
 """Audit log, engine configuration and engine operations."""
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -9,7 +10,8 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, cycle, jobs
+from app import audit, cycle, history, jobs
+from app import backup as demo_backup
 from app.analytics import snapshots
 from app.api.auth import set_session_cookie
 from app.api.deps import require_permission
@@ -17,15 +19,12 @@ from app.api.schemas import StrictBody
 from app.auth.repository import SqlUserRepository
 from app.auth.service import account_out
 from app.auth.sessions import sessions
-from app.core import clock
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.engine_config import DEFAULTS, get_config, set_config, validate_value
 from app.core.permissions import Permission
 from app.datagen.generate import GenConfig, generate
-from app.engagement import delivery
-from app.models import EngineCycle, Job, ModelVersion, Nba, User
-from app.models.enums import NbaStatus
-from app.models.tables import utcnow
+from app.models import EngineCycle, Job, ModelVersion, User
 from app.services import audit as audit_service
 
 router = APIRouter(prefix="/api", tags=["governance"])
@@ -40,7 +39,12 @@ class BulkSendBody(StrictBody):
     limit: int = Field(default=300, ge=1, le=5000)
 
 
+RESET_CONFIRMATION = "RESET DEMO DATA"
+
+
 class ResetBody(StrictBody):
+    # The exact phrase, typed by the administrator: a click alone never rebuilds data.
+    confirm: str = Field(max_length=32)
     patients: int = Field(default=3000, ge=50, le=20000)
     hcps: int = Field(default=300, ge=12, le=2000)
 
@@ -68,6 +72,21 @@ def audit_log(
         limit=limit, offset=offset,
     )  # fmt: skip
     return page.model_dump()
+
+
+@router.get("/audit/archive")
+def audit_archive(
+    table: str = Query("audit_log", pattern=r"^(audit_log|ai_generation|job)$"),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(auditors),
+    db: Session = Depends(get_db),
+) -> dict:
+    """History archived by demo rebuilds, newest first. Same readers as the audit log; rows that
+    concern a patient show what happened and when, never free text."""
+    return jsonable_encoder(
+        history.archived_entries(db, user, table=table, limit=limit, offset=offset)
+    )
 
 
 @router.get("/admin/config")
@@ -207,30 +226,64 @@ def play_out(user: User = Depends(admin), db: Session = Depends(get_db)) -> JSON
     return _queued(db, "play_out", user)
 
 
+def _reset_refused(code: str, message: str, status_code: int = 403) -> JSONResponse:
+    return JSONResponse({"detail": {"code": code, "message": message}}, status_code=status_code)
+
+
+@router.get("/admin/reset")
+def reset_status(_: User = Depends(admin)) -> dict:
+    """Whether a demo rebuild is possible here, and the confirmation phrase it needs."""
+    allowed, reason = get_settings().demo_reset_allowed
+    return {"allowed": allowed, "reason": reason or None, "confirmation": RESET_CONFIRMATION}
+
+
 @router.post("/admin/reset")
 def reset_demo(
     request: Request,
-    body: ResetBody | None = None,
+    body: ResetBody,
     user: User = Depends(admin),
     db: Session = Depends(get_db),
 ) -> JSONResponse:
-    """Throw the demo data away and rebuild it. Registered accounts, invitations and the
-    security audit trail are kept; every session ends (account ids may change), and the
-    caller gets a new one."""
-    body = body or ResetBody()
+    """Throw the synthetic demo data away and rebuild it. Allowed only in a local demo
+    environment that enables it explicitly, with the typed confirmation phrase. A backup is
+    taken first; audit, AI generation and job history is archived unchanged (app/history.py);
+    registered accounts, invitations and the security audit trail are carried across; every
+    session ends (account ids may change), and the caller gets a new one."""
+    allowed, reason = get_settings().demo_reset_allowed
+    if not allowed:
+        audit.record(
+            db, "demo_reset_refused", "engine_cycle", "-", actor=user.username,
+            actor_role=user.role, reason="not_allowed_here",
+        )  # fmt: skip
+        db.commit()
+        return _reset_refused("reset_not_allowed", reason)
+    if body.confirm != RESET_CONFIRMATION:
+        return _reset_refused(
+            "confirmation_required", f"Type {RESET_CONFIRMATION} to confirm.", status_code=422
+        )
     actor_email = user.email
     try:
         lock_id = jobs.acquire(db, "reset", user)
     except jobs.JobConflict as exc:
         return _busy(exc)
     try:
-        generate(db, GenConfig(n_patients=body.patients, n_hcps=body.hcps))
+        backup_file = demo_backup.before_reset(db)
+    except Exception as exc:  # noqa: BLE001 - no backup, no reset
+        jobs.release(db, lock_id, ok=False)
+        logging.getLogger("nba").error("Backup before reset failed: %s", type(exc).__name__)
+        return _reset_refused(
+            "backup_failed", "The backup before the reset failed, so nothing was changed.", 503
+        )
+    reset_id = history.new_reset_id()
+    try:
+        generate(db, GenConfig(n_patients=body.patients, n_hcps=body.hcps), reset_id=reset_id)
         result = cycle.run(db, retrain=True)
         db.commit()
     except BaseException:
         db.rollback()
         jobs.release(db, lock_id, ok=False)
         raise
+    archived = db.info.pop("archived_history", {})
     # The rebuild emptied the job table, lock row included: nothing is left to release.
     snapshots.publish_safely(db, result.cycle.id)
     audit.record(
@@ -240,8 +293,11 @@ def reset_demo(
         result.cycle.id,
         actor=user.username,
         actor_role=user.role,
-        detail={"patients": body.patients, "hcps": body.hcps},
-    )
+        detail={
+            "patients": body.patients, "hcps": body.hcps, "reset_id": reset_id,
+            "archived": archived, "backup": backup_file,
+        },
+    )  # fmt: skip
     # The rebuild re-creates every account row, so the caller's session is re-issued.
     me = SqlUserRepository(db).get_by_email(actor_email)
     token = sessions.issue(db, me, request.headers.get("user-agent"))
@@ -252,6 +308,9 @@ def reset_demo(
                 "as_of_date": result.cycle.as_of_date,
                 "cycle_id": result.cycle.id,
                 "stats": result.stats,
+                "reset_id": reset_id,
+                "archived": archived,
+                "backup": backup_file,
                 "user": account_out(me, db),
             }
         )
@@ -260,59 +319,13 @@ def reset_demo(
     return response
 
 
-@router.post("/admin/bulk-send")
+@router.post("/admin/bulk-send", status_code=status.HTTP_202_ACCEPTED)
 def bulk_send(
     body: BulkSendBody | None = None, user: User = Depends(admin), db: Session = Depends(get_db)
-) -> dict:
+) -> JSONResponse:
     """Demo shortcut: approve and send the highest-priority ready recommendations in one go.
-
-    Stands in for a team working its queues for a week. Each one still goes through the
-    same gate re-check and audit trail as a manual approval.
-    """
+    Queued for the worker (202 with the job); its `result` is {considered, sent,
+    blocked_at_send}. Each one still goes through the same gate re-check and audit trail as a
+    manual approval."""
     body = body or BulkSendBody()
-    try:
-        lock_id = jobs.acquire(db, "bulk_send", user)
-    except jobs.JobConflict as exc:
-        return _busy(exc)
-    try:
-        result = _bulk_send(db, body, user)
-    except BaseException:
-        db.rollback()
-        jobs.release(db, lock_id, ok=False)
-        raise
-    jobs.release(db, lock_id, ok=True, result=result)
-    return result
-
-
-def _bulk_send(db: Session, body: BulkSendBody, user: User) -> dict:
-    rows = db.scalars(
-        select(Nba)
-        .where(
-            Nba.status == NbaStatus.READY_FOR_REVIEW,
-            # Scheduled for a later day: left for that day.
-            Nba.scheduled_for <= clock.get_today(db),
-        )
-        .order_by(Nba.priority.desc(), Nba.id)
-        .limit(body.limit)
-    ).all()
-    sent = blocked = 0
-    for nba in rows:
-        nba.status = NbaStatus.APPROVED
-        nba.reviewed_by_user_id, nba.reviewed_ts = user.id, utcnow()
-        audit.record(
-            db,
-            "nba_approved",
-            "nba",
-            nba.id,
-            nba_id=nba.id,
-            actor=user.username,
-            actor_role=user.role,
-            reason="Bulk approval (demo shortcut)",
-        )
-        try:
-            delivery.send(db, nba, user)
-            sent += 1
-        except delivery.SendBlocked:
-            blocked += 1
-    db.commit()
-    return {"considered": len(rows), "sent": sent, "blocked_at_send": blocked}
+    return _queued(db, "bulk_send", user, {"limit": body.limit})

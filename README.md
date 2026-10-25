@@ -80,15 +80,15 @@ Authenticated account → Role → Permissions → Data scope → UI
 
 | Role | Sees | Can do |
 |---|---|---|
-| Administrator | Every module and all data, including users, invitations and assignments, with patients' names, emails and birth dates always masked (`G****** S*****`); AI context diagnostics (synthetic fixtures, redacted previews read with their own access) | Run the engine, change settings, manage accounts, permanently delete patient accounts, review recommendations, invite any professional role. **Cannot approve content.** |
-| Compliance / MLR Reviewer | Content library with every submitted version and its review history, delivery and response per item (recipients unidentified), HCP questions, blocked and held-back recommendations (identities hidden), audit log with identities masked and their own actions marked, metrics | Review content (medical, legal, regulatory), approve, request changes, reject, withdraw, ask for a new version; maintain library content as new versions; answer authors and HCPs. The only role that decides on content. |
+| Administrator | Every module and all data, including users, invitations and assignments, with patients' names, emails and birth dates always masked (`G****** S*****`); AI context diagnostics (synthetic fixtures, redacted previews read with their own access) | Run the engine, change settings, manage accounts, permanently delete patient accounts, review recommendations, invite HCPs, representatives and care managers. **Cannot approve content, and cannot invite MLR reviewers** (so it cannot create a reviewer account it controls). |
+| Compliance / MLR Reviewer | Content library with every submitted version and its review history, delivery and response per item (recipients unidentified), HCP questions, blocked and held-back recommendations (identities hidden), audit log with identities masked and their own actions marked, metrics | Review content (medical, legal, regulatory), approve, request changes, reject, withdraw, ask for a new version; maintain library content as new versions; answer authors and HCPs; invite further MLR reviewers. The only role that decides on content. |
 | Medical Representative | Assigned HCPs (location, contact window, history) and their recommendations, approved HCP content, own content proposals and the MLR feedback on them, HCP requests and questions, My HCP work (today, requests, follow-ups, meetings, overdue, done today) | Propose contact with a chosen HCP through the engine's safeguards; approve, reject, send; log visits and calls with what was learned; schedule meetings and follow-ups; answer HCP requests; propose, revise and submit HCP content; reply to MLR and to HCPs |
 | Care Manager | Assigned patients, their care requests and recommendations, approved patient content | Approve, edit, reject, send; log call outcome; confirm what patients report, record medications, refills and instructions, route patients to an HCP by specialty, create clinic patients and invite them |
 | Healthcare Professional | Own profile and specialties, an Inbox of consultations routed to them, a separate Medical representative tab for delivered material and MLR replies, adherence summary of patients whose care team they are on and who consent to sharing | Read and respond to content, ask MLR about it; answer or decline a consultation; request a specialty change; invite a Medical Representative (who is then assigned to them) or Care Manager |
 | Patient | Own conditions, medications, care team, instructions, messages and consent; their health goal plan, readings, check-in calendar, coins and badges | Build a health profile, ask to consult an HCP, change consent, respond, log a refill; record readings and complete daily check-ins; join or leave the monthly board (alias only) |
 
 - The role is fixed when the account is created: by patient sign-up, or by the invitation. No endpoint changes it.
-- Inviting is an onboarding authority, not a hierarchy: Administrator → HCP, MR, CM, MLR; HCP → MR, CM; Care Manager → a clinic patient, from that patient's record; nobody else invites. Only the administrator can bring in an MLR reviewer.
+- Inviting is an onboarding authority, not a hierarchy: Administrator → HCP, MR, CM; MLR reviewer → MLR reviewer; HCP → MR, CM; Care Manager → a clinic patient, from that patient's record; nobody else invites. The first MLR reviewer of a deployment is invited from the server's command line (`python -m app.auth.bootstrap_compliance EMAIL`, refused while an active reviewer exists). The administrator cannot obtain a new link for a reviewer invitation either.
 - Permissions come from one map (`backend/app/core/permissions.py`). Endpoints ask for a permission, never a role name.
 - Which records an account may see comes from its assignments, which are separate from the role. Changing an assignment never changes permissions.
 - Out-of-scope records return "not found"; a missing permission returns "forbidden".
@@ -144,7 +144,7 @@ Email only.
 - **Data & privacy** (every signed-in person): accepted versions, consents with withdrawal, consent history, a download of your own data, and privacy requests (access, correction, deletion, restriction, portability, objection, consent withdrawal). Requests are tickets worked by a person on **Privacy requests** (administrator); submitting one does not change or delete anything by itself.
 - **Residence:** sign-up asks for country (and US state). Adulthood is decided per jurisdiction (18 unless an override applies; Alabama and Nebraska 19, Mississippi 21, all to be confirmed by counsel).
 - **Cookies:** only the session, CSRF and verification cookies and two display preferences, all necessary or chosen by you. No analytics, advertising or tracking, so there is no cookie banner.
-- **External language models** receive no identifiable patient or professional data unless `NBA_ALLOW_EXTERNAL_IDENTIFIABLE_DATA` is turned on.
+- **No external language model** receives application data. Outreach drafting is an offline template; the shared AI layer uses only the local Ollama model on this machine. Settings that name a cloud or external provider stop start-up.
 
 The application makes no claim of HIPAA, GDPR, CCPA or any other compliance or certification; it is designed with applicable privacy and security requirements in mind, and its legal documents must be reviewed by qualified counsel before production use.
 
@@ -156,8 +156,10 @@ Enforced by the server and stored in the database, so they survive a restart and
 |---|---|---|---|
 | Failed sign-ins | email + client address | 5 / 15 min | Only failures count; a successful sign-in clears it. Someone on another address cannot lock the owner out. |
 | Failed sign-ins | client address | 20 / 15 min | Stops one address trying many emails. |
+| Failed sign-ins | email, whatever the address | 20 / 15 min | Rotating addresses does not multiply guesses on one account. |
 | Patient sign-up | client address | 5 / 15 min | Every attempt counts. |
-| Code emails (sign-up, resend, invitation acceptance) | email + client address | 3 / 10 min | Counted only when an email is actually sent; the 30-second resend cool-down still applies. |
+| Code emails (sign-up, resend, invitation acceptance, password reset) | email + client address | 3 / 10 min | Counted only when an email is actually sent; the 30-second resend cool-down still applies. |
+| Code emails | destination email, whatever the address | 6 / hour | One mailbox cannot be flooded from many addresses. |
 | Code entry | the pending account | 5 / 10 min | A new code does not reset it; each code also locks after 5 wrong tries. |
 | Invitation acceptance | client address | 5 / 15 min | |
 | Invitation lookup | client address | 30 / 10 min | |
@@ -255,6 +257,10 @@ cd ../backend && .venv/bin/python -m app.bootstrap && .venv/bin/alembic upgrade 
 
 The server listens only on this computer by default. To open it from a phone on the same, trusted Wi-Fi, start it with `--host 0.0.0.0`, allow port 8000 for private networks in the firewall, and open `http://<computer's IPv4 address>:8000` on the phone. Stop it when done; anyone on that network can reach the sign-in page while it runs.
 
+### Client addresses behind a proxy
+
+Limits are keyed by the client address. By default that is the direct peer and any `X-Forwarded-For` header is ignored. Behind a reverse proxy or load balancer, set `NBA_TRUSTED_PROXIES` to the proxy's addresses (CIDR ranges); only requests arriving from those addresses have their forwarded client address believed, read from the right. Uvicorn's own proxy-header handling is turned off (`--no-proxy-headers`). On PostgreSQL each limit is checked and counted under an advisory lock, so concurrent requests cannot slip past it.
+
 ### Two databases: traditional and AI
 
 `data/nba_demo.db` is the traditional database and stays as it is. `data/nba_demodb_ai.db` is a verified copy of it where AI work happens: it alone carries the AI tables (migration `b4f8d2a6c9e1`). Both are git-ignored.
@@ -267,7 +273,7 @@ The server listens only on this computer by default. To open it from a phone on 
 
 ### Resetting the data
 
-The Engine page has **Reset to seeded data**, which keeps registered and invited accounts, real patients with everything recorded for them, invitations, the security audit trail, and all content with its versions, MLR decisions and conversations, and signs everyone out. It never creates Compliance accounts. Account and invitation ids are never reused, not even after a deletion or a reset, so the audit history of one account can never appear under another; demo and administrator accounts get new, higher ids after each reset. `python -m app.datagen` from `backend` does the same from the command line. Deleting `data\nba_demo.db` and rerunning `setup.ps1` starts completely fresh.
+The Engine page has **Reset to seeded data**. It is available only in a local run with `NBA_DEMO_RESET_ENABLED=true`, needs the phrase `RESET DEMO DATA` typed in, takes a backup first (and changes nothing if the backup fails), and copies every audit, AI generation and job row unchanged into the append-only `history_archive` before replacing synthetic data (Audit > Archived history; on PostgreSQL database triggers refuse to change or delete archived rows). It keeps registered and invited accounts, real patients with everything recorded for them, invitations, the security audit trail, and all content with its versions, MLR decisions and conversations, and signs everyone out. It never creates Compliance accounts. Account and invitation ids are never reused, not even after a deletion or a reset, so the audit history of one account can never appear under another; demo and administrator accounts get new, higher ids after each reset. `python -m app.datagen` from `backend` does the same from the command line. Deleting `data\nba_demo.db` and rerunning `setup.ps1` starts completely fresh.
 
 ## Secrets and accounts
 
@@ -286,7 +292,8 @@ Set through `NBA_`-prefixed environment variables or `.env`. Names only; see [.e
 | Variable | Purpose |
 |---|---|
 | `NBA_DATABASE_PROFILE` | `traditional` (default, `data/nba_demo.db`) or `ai` (`data/nba_demodb_ai.db`). See "Two databases" below |
-| `NBA_DATABASE_URL` | Instead of the profile: any SQLAlchemy URL, for example PostgreSQL. Setting both is refused |
+| `NBA_DATABASE_URL` | A PostgreSQL URL (`postgresql+psycopg://user@host/db`; password from pgpass). With a PostgreSQL URL the profile says which database it is. Outside a local run only PostgreSQL is accepted. See [docs/postgresql.md](docs/postgresql.md) |
+| `NBA_DB_POOL_SIZE`, `NBA_DB_MAX_OVERFLOW`, `NBA_DB_STATEMENT_TIMEOUT_MS` | PostgreSQL connection pool per process and an optional statement timeout |
 | `NBA_JWT_SECRET` | Master signing secret (verification step, CSRF, code hashing). Required. |
 | `NBA_ADMIN_EMAIL`, `NBA_ADMIN_PASSWORD` | The administrator account. Password required. |
 | `NBA_SEED_DEMO_ACCOUNTS`, `NBA_DEMO_PASSWORD` | Whether demo accounts are created with the synthetic data, and their password |
@@ -298,8 +305,13 @@ Set through `NBA_`-prefixed environment variables or `.env`. Names only; see [.e
 | `NBA_ALLOWED_ORIGINS` | Extra origins allowed to send changes (the Vite dev server) |
 | `NBA_MINOR_AGE` | Default age of adulthood (jurisdiction overrides in `core/jurisdiction.py`) |
 | `NBA_LEGAL_*`, `NBA_PRIVACY_RESPONSE_DAYS` | Operator details shown in the legal documents; unset = "[To be confirmed]" |
-| `NBA_ALLOW_EXTERNAL_IDENTIFIABLE_DATA` | Allow an external drafting provider to receive names (off by default) |
-| `NBA_LLM_PROVIDER` | Drafting provider. Offline templates by default. |
+| `NBA_TRUSTED_PROXIES` | Reverse proxies whose forwarded client address is believed (CIDRs). Empty by default |
+| `NBA_DEMO_RESET_ENABLED` | Allows the demo rebuild in a local run (off by default; never available elsewhere) |
+| `NBA_PASSWORD_HASH_LOG_N` | scrypt cost for new password hashes (17); older hashes are upgraded at sign-in |
+| `NBA_MODEL_DIR` | Directory of trained model files, shared by every instance (default `data/models`) |
+| `NBA_STARTUP_MAINTENANCE` | Run the idempotent start-up upkeep in the web process (true); false where `python -m app.startup` runs as a job |
+
+No setting can select an external language model: `NBA_AI_PROVIDER` accepts only `ollama` or `off`, drafting is always the offline template, and any cloud setting stops start-up.
 
 Engine policy (risk weights, thresholds, contact limits, channel costs) is edited on the Engine page and stored in the database.
 
@@ -398,15 +410,15 @@ Each concern sits behind an interface, so each is a replacement rather than a re
 
 | Today | Later |
 |---|---|
-| SQLite | PostgreSQL |
+| SQLite for local runs; PostgreSQL verified locally (data migrated and reconciled) | Managed PostgreSQL (configuration only; not yet verified) |
 | Local accounts | Enterprise single sign-on, MFA |
 | Email code over SMTP (a personal mailbox works for a demo) | Transactional email service; SMS or authenticator codes |
 | Synthetic data | Governed claims, pharmacy, CRM and consent data |
 | Simulated delivery; a documented hand-off feed (`/api/integration/crm`) | CRM, marketing automation and telephony connectors on that contract |
-| Offline templates | Private enterprise language model |
+| Offline templates for drafting; local Ollama for the AI layer | A hosted model only after a separate, approved review (no code path exists today) |
 | Local run | Containers and cloud deployment |
 
-`Dockerfile` and `docker-compose.yml` are included but have not been exercised.
+`Dockerfile` and `docker-compose.yml` are included but have not been built (Docker is not installed on the development machine). Migrations run as a separate step (`docker compose run --rm migrate`), never at container start; the image runs as an unprivileged user. `/api/health` is liveness, `/api/ready` checks the database and schema revision. CI is defined in `.github/workflows/ci.yml` (backend on SQLite and PostgreSQL, migrations up/down on PostgreSQL, frontend lint, types, tests and build, dependency audits).
 
 ## Known limits
 
@@ -415,7 +427,7 @@ Each concern sits behind an interface, so each is a replacement rather than a re
 - In the demo data each HCP has only a few attributed patients, so panel adherence is shown at state level; the HCP's own panel appears only with larger panels. The learning views show "too few" until enough engine messages have captured responses.
 - **Email verification codes and invitation emails:** both were checked end to end once with Gmail: a sign-up code, and an invitation that was accepted, verified with its emailed code and produced an active, verified HCP account. Real delivery has no automated test (tests use a fake mailbox), and the invitation email has not been checked in Outlook or Apple Mail. A personal Gmail account has daily sending limits and no domain authentication, so hosted use needs a transactional email service. Email is the only channel: no SMS or authenticator codes.
 - Forgot password works by emailed code for every role except the administrator (whose password is reset by the operator with `python -m app.auth.rotate`). No signed-in password change or MFA at sign-in yet. There is deliberately no permanent account lockout: repeated failures are slowed by time-limited rate limits instead, so nobody can lock another person out.
-- Rate limits count by the client address the server sees. Behind a reverse proxy or load balancer every request would share one address; reading the forwarded client address is not configured yet.
+- Rate limits count by the client address the server sees; behind a reverse proxy, `NBA_TRUSTED_PROXIES` must list it or every request shares the proxy's address.
 - Unverified accounts: the correct password for an account that has not confirmed its email answers "verify your email" instead of the generic sign-in failure, so the owner can finish. Anyone holding that password can see the account exists.
 - A professional cannot be invited to an email that already has a patient account.
 - Only patient accounts can be deleted; professional accounts can only be disabled. Other privacy requests (correction, restriction) are still carried out by a person.
@@ -423,7 +435,7 @@ Each concern sits behind an interface, so each is a replacement rather than a re
 - MLR review is one reviewer's decision covering the medical, legal and regulatory perspectives (no separate sign-off per reviewer), approval validity is fixed at two years, and care managers cannot propose patient content (the MLR reviewer maintains it).
 - **Legal documents are drafts.** Legal bases, retention periods, HIPAA applicability, sub-processors, hosting region, transfer mechanisms, governing law and adult-age rules are marked to be confirmed. No retention periods are enforced except for expired security records (sessions, codes, rate-limit counters).
 - No guardian / parental-consent flow for minors, and no consent or opt-out model yet for content sent to healthcare professionals.
-- The hosted language-model provider has not been exercised; drafting uses offline templates.
+- There is no hosted language-model provider: drafting uses offline templates and the AI layer only the local Ollama model.
 - No browser end-to-end tests yet; behaviour is covered by backend tests and manual checks, including a scripted layout check at phone, tablet and desktop widths. Real browser zoom and operating-system display scaling have not been tested.
 - Explanation texts from the engine format dates day-month-year, while the interface uses US dates.
 - The theme switch is per browser; it is not stored with the account.

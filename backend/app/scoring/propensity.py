@@ -5,6 +5,9 @@ per-feature contributions that the rationale can quote. A gradient-boosting chal
 trained alongside and reported, so reviewers can see what the simple model gives up.
 """
 
+import hashlib
+import logging
+import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
@@ -22,10 +25,15 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.core.config import DATA_DIR
+from app.core.config import DATA_DIR, get_settings
 from app.models import ModelVersion
 
-MODEL_DIR = DATA_DIR / "models"
+log = logging.getLogger("nba.models")
+
+# Where model files live (NBA_MODEL_DIR). Several application instances must share it (a
+# mounted volume); the database records which version is active and each file's SHA-256, so an
+# instance never uses a file another instance has not finished writing, or one that changed.
+MODEL_DIR = Path(get_settings().model_dir) if get_settings().model_dir else DATA_DIR / "models"
 HOLDOUT_DAYS = 60
 
 
@@ -138,7 +146,12 @@ def register(
         db.scalar(select(func.max(ModelVersion.version)).where(ModelVersion.name == spec.name)) or 0
     ) + 1
     path = model_dir / f"{spec.name}_v{version}.joblib"
-    joblib.dump(model, path)
+    # Written beside the final name and moved into place, so another instance never reads a
+    # half-written file.
+    partial = path.with_suffix(".joblib.partial")
+    joblib.dump(model, partial)
+    os.replace(partial, path)
+    metrics = {**metrics, "artifact_sha256": _sha256(path)}
     db.execute(update(ModelVersion).where(ModelVersion.name == spec.name).values(is_active=False))
     row = ModelVersion(
         name=spec.name,
@@ -155,11 +168,45 @@ def register(
     return row
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 @lru_cache(maxsize=16)
-def _load(path: str) -> Pipeline:
+def _load(path: str, sha256: str) -> Pipeline:
+    """Cached per file content: a file replaced on a shared volume is read again."""
     return joblib.load(path)
+
+
+def _artifact(row: ModelVersion) -> Path | None:
+    """The version's file: as recorded, or by name in this instance's MODEL_DIR (the recorded
+    absolute path may come from another machine or container)."""
+    if not row.artifact_path:
+        return None
+    recorded = Path(row.artifact_path)
+    for candidate in (recorded, MODEL_DIR / recorded.name):
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def load_active(db: Session, name: str) -> Pipeline | None:
     row = db.scalar(select(ModelVersion).where(ModelVersion.name == name, ModelVersion.is_active))
-    return _load(row.artifact_path) if row else None
+    if row is None:
+        return None
+    path = _artifact(row)
+    if path is None:
+        log.warning("Active model %s v%s has no readable file in %s", name, row.version, MODEL_DIR)
+        return None
+    # Model files are small (kilobytes): hashing on every load costs little and means a file that
+    # differs from the one recorded at training is never deserialised (joblib files are pickles).
+    actual = _sha256(path)
+    expected = (row.metrics or {}).get("artifact_sha256")
+    if expected and actual != expected:
+        log.error("Model file %s does not match its recorded SHA-256; not loaded", path.name)
+        return None
+    return _load(str(path), actual)

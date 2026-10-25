@@ -2,24 +2,60 @@ import hashlib
 import hmac
 import secrets
 
-_N, _R, _P = 2**14, 8, 1
+# scrypt parameters. New hashes use N = 2**NBA_PASSWORD_HASH_LOG_N (17 by default, the OWASP
+# recommendation of N=2^17, r=8, p=1) and record their parameters in the hash, so existing hashes
+# keep working and are upgraded on the next successful sign-in (`needs_rehash`). Hashes written
+# before parameters were recorded ("scrypt$salt$digest") used N=2^14.
+_R, _P = 8, 1
+_LEGACY_N = 2**14
+
+
+def _cost() -> int:
+    from app.core.config import get_settings
+
+    return 2 ** get_settings().password_hash_log_n
+
+
+def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
+    # scrypt needs 128 * n * r bytes; allow that much plus headroom.
+    return hashlib.scrypt(
+        password.encode(), salt=salt, n=n, r=r, p=p, maxmem=128 * n * r + 16 * 1024 * 1024
+    )
 
 
 def hash_password(password: str) -> str:
-    salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=_N, r=_R, p=_P)
-    return f"scrypt${salt.hex()}${digest.hex()}"
+    salt, n = secrets.token_bytes(16), _cost()
+    digest = _scrypt(password, salt, n, _R, _P)
+    return f"scrypt${n}${_R}${_P}${salt.hex()}${digest.hex()}"
+
+
+def _parse(stored: str) -> tuple[int, int, int, bytes, str] | None:
+    parts = stored.split("$")
+    try:
+        if len(parts) == 3 and parts[0] == "scrypt":
+            return _LEGACY_N, _R, _P, bytes.fromhex(parts[1]), parts[2]
+        if len(parts) == 6 and parts[0] == "scrypt":
+            n, r, p = int(parts[1]), int(parts[2]), int(parts[3])
+            if n < 2**10 or n > 2**20 or not (1 <= r <= 32) or not (1 <= p <= 16):
+                return None
+            return n, r, p, bytes.fromhex(parts[4]), parts[5]
+    except ValueError:
+        return None
+    return None
 
 
 def verify_password(password: str, stored: str) -> bool:
-    try:
-        scheme, salt_hex, digest_hex = stored.split("$")
-    except ValueError:
+    parsed = _parse(stored or "")
+    if parsed is None:
         return False
-    if scheme != "scrypt":
-        return False
-    digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=_N, r=_R, p=_P)
-    return hmac.compare_digest(digest.hex(), digest_hex)
+    n, r, p, salt, digest_hex = parsed
+    return hmac.compare_digest(_scrypt(password, salt, n, r, p).hex(), digest_hex)
+
+
+def needs_rehash(stored: str) -> bool:
+    """True when the hash uses weaker parameters than new hashes get."""
+    parsed = _parse(stored or "")
+    return parsed is None or parsed[0] < _cost() or (parsed[1], parsed[2]) != (_R, _P)
 
 
 def derived_key(label: str) -> bytes:

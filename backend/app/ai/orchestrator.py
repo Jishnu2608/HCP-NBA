@@ -50,7 +50,7 @@ from app.ai.providers import (
     ModelProvider,
     ProviderError,
     ProviderNotConfigured,
-    check_data_policy,
+    assert_local_provider,
     get_provider,
 )
 from app.ai.registry import resolve
@@ -626,7 +626,7 @@ def execute(
         r.step("provider", "not_configured")
         return r.end(GenerationStatus.FALLBACK, FailureCategory.PROVIDER_DISABLED)
     r.provider, r.model = provider.name, provider.model
-    if not provider.is_local and not spec.allow_cloud:
+    if not provider.is_local:  # no operation can opt into a non-local provider
         r.step("provider", "refused_not_local", provider=provider.name)
         return r.end(GenerationStatus.FALLBACK, FailureCategory.DATA_POLICY)
     r.step("provider", "local", provider=provider.name, model=provider.model)
@@ -643,7 +643,7 @@ def execute(
     )
     r.request = request
     try:
-        check_data_policy(provider, request, settings)
+        assert_local_provider(provider)
         assert_no_free_text(request, ctx.withheld_texts, " ".join(i.text for i in ctx.model_items))
         _assert_no_identifiers(request, ctx.identifiers)
         _assert_model_items_only(request, ctx)
