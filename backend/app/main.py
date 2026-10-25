@@ -28,11 +28,12 @@ from app.api import (
     users,
 )
 from app.api.deps import read_errors
-from app.core import http_security
+from app.core import http_security, observability
 from app.core.config import REPO_ROOT, get_settings
 from app.core.db import SessionLocal, engine, has_table, require_existing
 
 settings = get_settings()
+observability.configure_logging(settings.effective_log_format, settings.log_level)
 
 
 @asynccontextmanager
@@ -96,6 +97,8 @@ app.include_router(users.requests_router)
 FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
 
 http_security.install(app, FRONTEND_DIST / "index.html")
+# Outermost: request id, timing and metrics cover every other layer.
+app.add_middleware(observability.ObservabilityMiddleware)
 read_errors(app)
 
 if (FRONTEND_DIST / "index.html").exists():

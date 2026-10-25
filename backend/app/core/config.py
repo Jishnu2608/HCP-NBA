@@ -86,6 +86,12 @@ class Settings(BaseSettings):
     worker_mode: str = ""
     # How often a worker looks for queued jobs and for the scheduled daily cycle.
     worker_poll_seconds: float = 3.0
+    # Logs: "json" (one JSON object per line) or "text"; empty = json outside a local run.
+    log_format: str = ""
+    log_level: str = "INFO"
+    # Optional bearer token for a metrics scraper (GET /api/metrics). Without it, only a signed-in
+    # account with engine:operate may read the metrics. A secret: set it in the environment only.
+    metrics_token: str | None = None
     # Idempotent upkeep at start-up (administrator account, expired sessions, record backfills).
     # On PostgreSQL it runs under an advisory lock, so of several instances starting together
     # one does it. Set false where a separate job runs `python -m app.maintenance` instead.
@@ -271,6 +277,13 @@ class Settings(BaseSettings):
         if not self.demo_reset_enabled:
             return False, "Demo reset is switched off (NBA_DEMO_RESET_ENABLED is not true)."
         return True, ""
+
+    @property
+    def effective_log_format(self) -> str:
+        chosen = self.log_format.strip().lower()
+        if chosen in ("json", "text"):
+            return chosen
+        return "text" if self.is_local else "json"
 
     @property
     def show_development_codes(self) -> bool:

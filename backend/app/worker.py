@@ -54,7 +54,11 @@ def start_embedded(poll_seconds: float) -> threading.Event:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    # Same structured, redacted logs as the web process.
+    from app.core import observability
+
+    settings = get_settings()
+    observability.configure_logging(settings.effective_log_format, settings.log_level)
     get_settings().secret("jwt_secret")  # same configuration checks as the web process
     require_existing(get_settings().database_url)
     if "--once" in sys.argv:

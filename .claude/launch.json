@@ -12,7 +12,8 @@
         "backend",
         "--port",
         "8000",
-        "--no-proxy-headers"
+        "--no-proxy-headers",
+        "--no-access-log"
       ],
       "port": 8000
     }

@@ -310,6 +310,8 @@ Set through `NBA_`-prefixed environment variables or `.env`. Names only; see [.e
 | `NBA_PASSWORD_HASH_LOG_N` | scrypt cost for new password hashes (17); older hashes are upgraded at sign-in |
 | `NBA_MODEL_DIR` | Directory of trained model files, shared by every instance (default `data/models`) |
 | `NBA_STARTUP_MAINTENANCE` | Run the idempotent start-up upkeep in the web process (true); false where `python -m app.startup` runs as a job |
+| `NBA_LOG_FORMAT`, `NBA_LOG_LEVEL` | Structured logs: `json` (default outside a local run) or `text`; level (INFO). Every line is redacted (emails, ids, tokens, query strings) |
+| `NBA_METRICS_TOKEN` | Bearer token a scraper presents to `GET /api/metrics` (unset: only a signed-in administrator can read it) |
 
 No setting can select an external language model: `NBA_AI_PROVIDER` accepts only `ollama` or `off`, drafting is always the offline template, and any cloud setting stops start-up.
 
@@ -335,6 +337,7 @@ From `backend`, using the virtual environment's Python.
 | `NBA_TEST_DATABASE_URL=postgresql+psycopg://user@localhost/test_db python -m pytest` | The same tests on a disposable PostgreSQL database (one schema per test module; never the app database) |
 | `ruff check .` | Lint |
 | `alembic upgrade head` | Apply database migrations |
+| `python loadtest/start_load_server.py --workers 4` then `python loadtest/run_load.py --label NAME` | Stepped load test on the throwaway PostgreSQL database `nba_load` (needs `pip install -e ".[load]"`). See [docs/monitoring-and-load-testing.md](docs/monitoring-and-load-testing.md) |
 
 From `frontend`: `npm run dev`, `npm run build`, `npm run typecheck`, `npm test` (component tests).
 
@@ -427,6 +430,7 @@ Each concern sits behind an interface, so each is a replacement rather than a re
 - In the demo data each HCP has only a few attributed patients, so panel adherence is shown at state level; the HCP's own panel appears only with larger panels. The learning views show "too few" until enough engine messages have captured responses.
 - **Email verification codes and invitation emails:** both were checked end to end once with Gmail: a sign-up code, and an invitation that was accepted, verified with its emailed code and produced an active, verified HCP account. Real delivery has no automated test (tests use a fake mailbox), and the invitation email has not been checked in Outlook or Apple Mail. A personal Gmail account has daily sending limits and no domain authentication, so hosted use needs a transactional email service. Email is the only channel: no SMS or authenticator codes.
 - Forgot password works by emailed code for every role except the administrator (whose password is reset by the operator with `python -m app.auth.rotate`). No signed-in password change or MFA at sign-in yet. There is deliberately no permanent account lockout: repeated failures are slowed by time-limited rate limits instead, so nobody can lock another person out.
+- Measured capacity on one laptop (synthetic data, local PostgreSQL): about 50 concurrent users with four server processes, 25-50 with one, before latency and errors climb (pool exhaustion, N+1 queries on the review queue). Details and fixes: [docs/monitoring-and-load-testing.md](docs/monitoring-and-load-testing.md).
 - Rate limits count by the client address the server sees; behind a reverse proxy, `NBA_TRUSTED_PROXIES` must list it or every request shares the proxy's address.
 - Unverified accounts: the correct password for an account that has not confirmed its email answers "verify your email" instead of the generic sign-in failure, so the owner can finish. Anyone holding that password can see the account exists.
 - A professional cannot be invited to an email that already has a patient account.

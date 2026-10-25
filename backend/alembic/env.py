@@ -10,7 +10,8 @@ from app.core.db import Base, sqlite_file
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep loggers configured before a migration run in this process (the access log).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

@@ -23,6 +23,8 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2"]
+# Load testing (backend/loadtest): pip install -e ".[load]"
+load = ["locust==2.46.7"]
 dev = [
     "pytest>=8.0",
     "httpx2>=2.0",
