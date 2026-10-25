@@ -32,14 +32,24 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  reporter: [["list"], ["html", { outputFolder: "./e2e/.tmp/report", open: "never" }]],
+  reporter: [
+    ["list"],
+    ["html", { outputFolder: "./e2e/.tmp/report", open: "never" }],
+    ["json", { outputFile: "./e2e/.tmp/results.json" }],
+  ],
   use: {
     baseURL: BASE_URL,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "off",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  globalSetup: "./e2e/global-setup.ts",
+  globalTeardown: "./e2e/global-teardown.ts",
+  projects: [
+    // Signs every persona in once (and accepts the reviewer's invitation) and saves sessions.
+    { name: "setup", testMatch: /auth\.setup\.ts$/ },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"] },
+  ],
   webServer: {
     command: `"${python}" e2e/start_server.py`,
     url: `${BASE_URL}/api/ready`,

@@ -25,6 +25,7 @@
     "recharts": "^2.13.3"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.13.0",
     "@eslint/js": "^9.39.5",
     "@playwright/test": "1.64.1",
     "@tailwindcss/vite": "^4.0.0",

@@ -19,6 +19,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.middleware.gzip import GZipMiddleware
 
 from app.core.config import get_settings
 from app.core.security import derived_key
@@ -176,6 +177,27 @@ class BodyLimit:
         await response(scope, receive, send)
 
 
+class CompressFrontend:
+    """Gzip for the built frontend (index.html and /assets): the entry script is several hundred
+    kilobytes, which on a slow connection is most of the wait before anything can render. API
+    responses are left uncompressed on purpose: compressing responses that mix user-supplied input
+    with other content opens compression side channels (BREACH-style), and API payloads are small
+    and already paginated."""
+
+    def __init__(self, app):
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=1024)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and not scope.get("path", "").startswith("/api/"):
+            return await self.gzip(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
+# Built files carry a content hash in their name, so a cached copy can never be stale.
+IMMUTABLE = "public, max-age=31536000, immutable"
+
+
 def _replay(messages: list[dict], then=None):
     """A receive callable that returns the buffered messages, then defers to `then` (for the
     disconnect notice) once they are used up."""
@@ -193,6 +215,7 @@ def _replay(messages: list[dict], then=None):
 
 def install(app: FastAPI, index_html: Path) -> None:
     app.add_middleware(BodyLimit)
+    app.add_middleware(CompressFrontend)
     headers = security_headers(inline_script_hashes(index_html))
     logging.getLogger("uvicorn.access").addFilter(RedactInviteTokens())
 
@@ -217,6 +240,11 @@ def install(app: FastAPI, index_html: Path) -> None:
             response.headers.setdefault("Strict-Transport-Security", HSTS)
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+        elif request.url.path.startswith("/assets/") and response.status_code == 200:
+            response.headers.setdefault("Cache-Control", IMMUTABLE)
+        else:
+            # index.html and client routes: always revalidate, so a new build is picked up at once.
+            response.headers.setdefault("Cache-Control", "no-cache")
         if not csrf_token_valid(csrf_cookie):
             response.set_cookie(
                 CSRF_COOKIE,

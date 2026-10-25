@@ -11,6 +11,10 @@ export interface Credentials {
   demo_password: string;
   demo_domain: string;
   base_url: string;
+  reviewer_email: string;
+  reviewer_password: string;
+  reviewer_invite: string;
+  db_path: string;
 }
 
 export function credentials(): Credentials {

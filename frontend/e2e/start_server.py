@@ -33,8 +33,14 @@ PYTHON = sys.executable
 
 
 def main() -> int:
-    shutil.rmtree(TMP, ignore_errors=True)
-    TMP.mkdir(parents=True)
+    # Start from nothing: this run's database, passwords, models and saved sessions. Reports and
+    # the fingerprint files of the Playwright run itself are left alone.
+    TMP.mkdir(parents=True, exist_ok=True)
+    for leftover in ("models", "auth"):
+        shutil.rmtree(TMP / leftover, ignore_errors=True)
+    for leftover in TMP.glob("e2e.db*"):
+        leftover.unlink()
+    (TMP / "credentials.json").unlink(missing_ok=True)
     database = TMP / "e2e.db"
     credentials = {
         "admin_email": "admin@admin.com",
@@ -79,6 +85,26 @@ def main() -> int:
                 f"e2e setup step failed: {' '.join(step[1:4])}\n{done.stderr[-2000:]}\n"
             )
             return done.returncode
+    # MLR reviewers are never seeded: invite the first one through the operator path; the tests
+    # accept the invitation in the browser.
+    reviewer = "reviewer.e2e@example.org"
+    boot = subprocess.run(
+        [PYTHON, "-m", "app.auth.bootstrap_compliance", reviewer],
+        cwd=BACKEND, env=env, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    links = [w for w in boot.stdout.split() if "/invite/" in w]
+    if boot.returncode != 0 or not links:
+        sys.stderr.write(
+            "e2e reviewer invitation failed: " + boot.stdout[-500:] + boot.stderr[-500:]
+        )
+        return boot.returncode or 1
+    credentials |= {
+        "reviewer_email": reviewer,
+        "reviewer_password": f"E2e-{secrets.token_urlsafe(12)}7",
+        "reviewer_invite": links[0],
+        # Where this run's data lives: the tests refuse destructive steps unless it is here.
+        "db_path": str(database.resolve()),
+    }
     (TMP / "credentials.json").write_text(json.dumps(credentials), encoding="utf-8")
     server = [PYTHON, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", PORT,
               "--no-proxy-headers", "--log-level", "warning"]  # fmt: skip

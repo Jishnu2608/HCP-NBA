@@ -110,6 +110,24 @@ def _record_free(db: Session, patient_id: str | None) -> bool:
 # Marks the first Compliance invitation, issued from the operator's command line
 # (app/auth/bootstrap_compliance.py) rather than by an account's permission.
 OPERATOR_BOOTSTRAP = "operator_bootstrap"
+# What invitees and administrators read for an invitation sent from the operator's command line.
+OPERATOR_NAME = "Platform operator"
+OPERATOR_ROLE_LABEL = "System setup"
+
+
+def inviter_role_label(inv: Invitation) -> str:
+    """The inviter's role as people read it; never an internal code."""
+    if inv.inviter_role == OPERATOR_BOOTSTRAP:
+        return OPERATOR_ROLE_LABEL
+    return ROLE_LABELS.get(inv.inviter_role, "Staff")
+
+
+def inviter_display_name(inviter: User | None, inv: Invitation) -> str:
+    """Who sent the invitation, as the invitee reads it. An operator invitation is attributed to
+    the operator, not to the account the row is stored against."""
+    if inv.inviter_role == OPERATOR_BOOTSTRAP or inviter is None:
+        return OPERATOR_NAME
+    return inviter.display_name
 
 
 def _authority_holds(db: Session, inv: Invitation) -> bool:
@@ -145,8 +163,8 @@ def _send(db: Session, inv: Invitation, token: str) -> str | None:
     message = invitation_email(
         InvitationEmail(
             to=inv.email,
-            inviter_name=inviter.display_name,
-            inviter_role=ROLE_LABELS.get(inv.inviter_role, inv.inviter_role),
+            inviter_name=inviter_display_name(inviter, inv),
+            inviter_role=inviter_role_label(inv),
             role_label=ROLE_LABELS[inv.role],
             link=_link(token),
             expires_at=inv.expires_at,
@@ -400,8 +418,8 @@ def lookup(db: Session, token: str) -> dict:
         "email": inv.email,
         "role": inv.role,
         "role_label": ROLE_LABELS[inv.role],
-        "inviter_name": inviter.display_name,
-        "inviter_role_label": ROLE_LABELS.get(inv.inviter_role, inv.inviter_role),
+        "inviter_name": inviter_display_name(inviter, inv),
+        "inviter_role_label": inviter_role_label(inv),
         "expires_at": inv.expires_at,
         "account_exists": existing is not None and existing.verified,
         "patient": inv.role == Role.PATIENT,
@@ -584,7 +602,7 @@ def out(db: Session, inv: Invitation, viewer: User) -> dict:
         "revoked_at": inv.revoked_at,
         "replaced_by_id": inv.replaced_by_id,
         "invited_by": person(db.get(User, inv.invited_by_user_id)),
-        "inviter_role_label": ROLE_LABELS.get(inv.inviter_role, inv.inviter_role),
+        "inviter_role_label": inviter_role_label(inv),
         "accepted_user": person(accepted, patients),
         "patient_id": inv.patient_id,
         "specialties": [

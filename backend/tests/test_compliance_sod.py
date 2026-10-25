@@ -92,3 +92,21 @@ def test_an_admin_invited_reviewer_still_cannot_be_admin_and_the_admin_still_can
         headers=auth(client, "admin"),
     )
     assert response.status_code == 403
+
+
+def test_an_operator_invitation_reads_in_plain_words_never_an_internal_code(env):
+    """Playwright finding B5: the invitee saw "(operator_bootstrap)"."""
+    client, db = env
+    sign_in(client, "compliance1")  # onboarded through the operator path (conftest)
+    from app.auth import invitations
+    from app.models import Invitation as Inv
+
+    inv = Inv(email="labels.check@example.org", role=Role.COMPLIANCE,
+              inviter_role=invitations.OPERATOR_BOOTSTRAP)  # fmt: skip
+    assert invitations.inviter_role_label(inv) == "System setup"
+    assert invitations.inviter_display_name(None, inv) == "Platform operator"
+    other = Inv(email="x@example.org", role=Role.HCP, inviter_role="retired_role_code")
+    assert invitations.inviter_role_label(other) == "Staff"  # unknown codes never leak
+    listing = client.get("/api/invitations", headers=auth(client, "admin"))
+    assert "operator_bootstrap" not in listing.text
+    assert "System setup" in listing.text  # the conftest reviewer came from the operator path

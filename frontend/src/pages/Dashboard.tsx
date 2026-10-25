@@ -644,12 +644,12 @@ export default function Dashboard() {
                   ]
                 : []),
             ].map((row) => (
-              <div key={row.label} className="flex items-start justify-between gap-4 py-3.5 first:pt-0 last:pb-0">
-                <div className="min-w-0">
-                  <dt className="text-sm text-ink">{row.label}</dt>
-                  {row.sub && <dd className="mt-0.5 text-xs text-ink-subtle">{row.sub}</dd>}
-                </div>
-                <dd className={cx("tabular text-xl font-semibold", row.tone)}>{row.value}</dd>
+              // One name-value group per row: <dt> and its <dd>s are direct children of the row
+              // (valid <dl> structure); the grid keeps the label and note on the left, the value right.
+              <div key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 py-3.5 first:pt-0 last:pb-0">
+                <dt className="min-w-0 text-sm text-ink">{row.label}</dt>
+                <dd className={cx("tabular row-span-2 text-xl font-semibold", row.tone)}>{row.value}</dd>
+                {row.sub && <dd className="col-start-1 mt-0.5 min-w-0 text-xs text-ink-subtle">{row.sub}</dd>}
               </div>
             ))}
           </dl>

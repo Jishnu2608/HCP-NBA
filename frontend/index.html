@@ -36,9 +36,36 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563a6'/%3E%3Cpath d='M26 16h-4l-3 9-6-18-3 9H6' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
     />
+    <!--
+      Shown from the first byte of the page until the application script has loaded and mounted
+      (React replaces the contents of #root), so a slow connection never shows a blank screen.
+      Plain CSS only (no script), in both themes, still for users who prefer reduced motion.
+    -->
+    <style>
+      .boot { position: fixed; inset: 0; display: grid; place-items: center; background: #f6f8fb; color: #4b5a6b;
+        font: 500 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+      [data-theme="dark"] .boot { background: #0d1520; color: #a6b4c4; }
+      .boot-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+      .boot-mark { width: 40px; height: 40px; border-radius: 10px; background: #2563a6; display: grid; place-items: center; }
+      .boot-bar { width: 120px; height: 3px; border-radius: 3px; background: rgba(127, 140, 156, 0.25); overflow: hidden; }
+      .boot-bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 3px; background: #2563a6;
+        animation: boot-slide 1.2s ease-in-out infinite; }
+      @keyframes boot-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { .boot-bar::after { animation: none; width: 100%; opacity: 0.6; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot" role="status" aria-live="polite">
+        <div class="boot-inner">
+          <div class="boot-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 32 32"><path d="M26 16h-4l-3 9-6-18-3 9H6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <span>Loading Next Best Action</span>
+          <div class="boot-bar" aria-hidden="true"></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

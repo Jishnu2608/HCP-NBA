@@ -680,10 +680,12 @@ export function CalendarStrip({ days, label }: { days: CalendarDay[]; label: str
           const total = d.parts.reduce((n, p) => n + p.value, 0);
           const day = toDate(d.date);
           return (
-            <li
-              key={d.date}
+            // The list item keeps its list role; the focusable, tooltip-bearing day sits inside it
+            // (the tooltip props set role="img", which on the <li> itself would break the list).
+            <li key={d.date} className="flex">
+              <div
               className={cx(
-                "flex min-h-20 flex-col rounded-lg border px-1.5 py-1.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus",
+                "flex min-h-20 w-full flex-col rounded-lg border px-1.5 py-1.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus",
                 i === 0 ? "border-primary-line bg-primary-soft/50" : "border-line bg-surface",
               )}
               {...mark({
@@ -696,6 +698,7 @@ export function CalendarStrip({ days, label }: { days: CalendarDay[]; label: str
               <span key={total} className={cx("mt-auto flex flex-wrap gap-0.5 pt-1", total > 0 && "animate-pop")} aria-hidden>
                 {d.parts.flatMap((p) => Array.from({ length: Math.min(p.value, 6) }, (_, k) => <span key={p.label + k} className={cx("h-2 w-2 rounded-full", FILL[p.tone])} />))}
               </span>
+              </div>
             </li>
           );
         })}
