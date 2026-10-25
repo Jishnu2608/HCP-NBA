@@ -339,7 +339,7 @@ From `backend`, using the virtual environment's Python.
 | `alembic upgrade head` | Apply database migrations |
 | `python loadtest/start_load_server.py --workers 4` then `python loadtest/run_load.py --label NAME` | Stepped load test on the throwaway PostgreSQL database `nba_load` (needs `pip install -e ".[load]"`). See [docs/monitoring-and-load-testing.md](docs/monitoring-and-load-testing.md) |
 
-From `frontend`: `npm run dev`, `npm run build`, `npm run typecheck`, `npm test` (component tests).
+From `frontend`: `npm run dev`, `npm run build`, `npm run typecheck`, `npm test` (component tests), `npm run e2e` (browser tests with Playwright against a throwaway server; run `npm run build` first; local only, not in CI).
 
 **Background work.** Engine cycles and play-outs run as jobs, not inside web requests: the Engine page queues them (202 with a job) and follows the job. A local run (`NBA_ENVIRONMENT=local`) hosts the worker inside the web process, so `.\scripts\run.ps1` alone is enough. Otherwise set `NBA_WORKER_MODE=external` (the default outside a local run) and start `.\scripts\worker.ps1` (or `python -m app.worker`) beside the server. SQLite files run in WAL mode with a 15-second busy timeout so the web server and the worker can share them.
 
@@ -350,10 +350,11 @@ One process and one deployable unit: the API also serves the built web applicati
 | Layer | Technology |
 |---|---|
 | API | FastAPI, Pydantic |
-| Database | SQLAlchemy, Alembic; SQLite locally, PostgreSQL-ready |
+| Database | SQLAlchemy, Alembic; SQLite for local runs, PostgreSQL (verified locally; see [docs/postgresql.md](docs/postgresql.md)) |
 | Features and models | pandas, scikit-learn |
 | Authentication | Server-side accounts and sessions, scrypt password hashes, HttpOnly session cookie with CSRF protection, invitation-only professional onboarding |
 | Frontend | React, TypeScript, Vite, Tailwind, TanStack Query, Recharts; one design system with light and dark themes ([docs/design-system.md](docs/design-system.md)) |
+| Operations | Redacted structured logs, Prometheus-format `/api/metrics`, Locust load test ([docs/monitoring-and-load-testing.md](docs/monitoring-and-load-testing.md)) |
 
 ```
 backend/app/core        configuration, database, permissions, data scope, today's date
@@ -366,12 +367,15 @@ backend/app/features    adherence arithmetic, engagement features
 backend/app/scoring     risk score, propensity models
 backend/app/nba         gates, engine, rationale
 backend/app/llm         drafting contract, providers, output validator
+backend/app/ai          shared AI context layer, safety checks, diagnostics (local model only)
 backend/app/engagement  delivery adapters, response capture, simulator
 backend/app/analytics   dashboard queries
 backend/app/insights    figures behind the role charts and streaks
 backend/app/api         routers
 backend/tests           test suite
+backend/loadtest        load test (Locust) on a throwaway PostgreSQL database
 frontend/src            web application
+frontend/e2e            browser tests (Playwright) on a throwaway server
 docs/                   demo walkthrough, access architecture, design system
 scripts/                setup and run
 ```
@@ -421,25 +425,31 @@ Each concern sits behind an interface, so each is a replacement rather than a re
 | Offline templates for drafting; local Ollama for the AI layer | A hosted model only after a separate, approved review (no code path exists today) |
 | Local run | Containers and cloud deployment |
 
-`Dockerfile` and `docker-compose.yml` are included but have not been built (Docker is not installed on the development machine). Migrations run as a separate step (`docker compose run --rm migrate`), never at container start; the image runs as an unprivileged user. `/api/health` is liveness, `/api/ready` checks the database and schema revision. CI is defined in `.github/workflows/ci.yml` (backend on SQLite and PostgreSQL, migrations up/down on PostgreSQL, frontend lint, types, tests and build, dependency audits).
+`Dockerfile` and `docker-compose.yml` are included but have not been built (Docker is not installed on the development machine). Migrations run as a separate step (`docker compose run --rm migrate`), never at container start; the image runs as an unprivileged user. `/api/health` is liveness, `/api/ready` checks the database and schema revision. CI is defined in `.github/workflows/ci.yml` (backend on SQLite and PostgreSQL, migrations up/down on PostgreSQL, frontend lint, types, tests and build, dependency audits). Browser tests run locally only.
 
 ## Known limits
 
-- Models are trained on synthetic behaviour; measured quality is modest by design and real-world results will differ.
-- Outreach delivery is simulated. No outreach message leaves the system. The CRM hand-off is an export, not a connection.
-- In the demo data each HCP has only a few attributed patients, so panel adherence is shown at state level; the HCP's own panel appears only with larger panels. The learning views show "too few" until enough engine messages have captured responses.
-- **Email verification codes and invitation emails:** both were checked end to end once with Gmail: a sign-up code, and an invitation that was accepted, verified with its emailed code and produced an active, verified HCP account. Real delivery has no automated test (tests use a fake mailbox), and the invitation email has not been checked in Outlook or Apple Mail. A personal Gmail account has daily sending limits and no domain authentication, so hosted use needs a transactional email service. Email is the only channel: no SMS or authenticator codes.
-- Forgot password works by emailed code for every role except the administrator (whose password is reset by the operator with `python -m app.auth.rotate`). No signed-in password change or MFA at sign-in yet. There is deliberately no permanent account lockout: repeated failures are slowed by time-limited rate limits instead, so nobody can lock another person out.
-- Measured capacity on one laptop (synthetic data, local PostgreSQL, four server processes): about 100 concurrent users with p50 32 ms and 0.6 % errors, degrading from about 200 (CPU-bound Python; overload is answered 503 with Retry-After). Details: [docs/monitoring-and-load-testing.md](docs/monitoring-and-load-testing.md).
-- Rate limits count by the client address the server sees; behind a reverse proxy, `NBA_TRUSTED_PROXIES` must list it or every request shares the proxy's address.
-- Unverified accounts: the correct password for an account that has not confirmed its email answers "verify your email" instead of the generic sign-in failure, so the owner can finish. Anyone holding that password can see the account exists.
-- A professional cannot be invited to an email that already has a patient account.
-- Only patient accounts can be deleted; professional accounts can only be disabled. Other privacy requests (correction, restriction) are still carried out by a person.
-- Demo HCPs are all in the US; invited HCPs carry their own country, and routing puts HCPs in the patient's country first.
-- MLR review is one reviewer's decision covering the medical, legal and regulatory perspectives (no separate sign-off per reviewer), approval validity is fixed at two years, and care managers cannot propose patient content (the MLR reviewer maintains it).
-- **Legal documents are drafts.** Legal bases, retention periods, HIPAA applicability, sub-processors, hosting region, transfer mechanisms, governing law and adult-age rules are marked to be confirmed. No retention periods are enforced except for expired security records (sessions, codes, rate-limit counters).
-- No guardian / parental-consent flow for minors, and no consent or opt-out model yet for content sent to healthcare professionals.
-- There is no hosted language-model provider: drafting uses offline templates and the AI layer only the local Ollama model.
-- No browser end-to-end tests yet; behaviour is covered by backend tests and manual checks, including a scripted layout check at phone, tablet and desktop widths. Real browser zoom and operating-system display scaling have not been tested.
-- Explanation texts from the engine format dates day-month-year, while the interface uses US dates.
-- The theme switch is per browser; it is not stored with the account.
+**Data and engine**
+- All data is synthetic. Models are trained on synthetic behaviour; measured quality is modest by design and real-world results will differ.
+- Outreach delivery is simulated: no message leaves the system, and the CRM hand-off is an export, not a connection.
+- Demo HCPs have only a few attributed patients, so panel adherence is shown at state level, and the learning views show "too few" until enough responses are captured. Demo HCPs are all in the US (invited HCPs carry their own country).
+- The engine's explanation texts write dates day-month-year; the interface uses US dates.
+
+**Accounts and privacy**
+- Email is the only channel for codes and invitations. Real delivery was checked once with Gmail (sign-up code and an accepted HCP invitation) and has no automated test; a personal mailbox has sending limits, so hosted use needs a transactional email service.
+- No MFA and no signed-in password change. Forgot password works by emailed code for every role except the administrator, whose password the operator resets (`python -m app.auth.rotate`). There is deliberately no permanent lockout: time-limited rate limits slow repeated failures.
+- Signing in to an unverified account with its correct password answers "verify your email", so anyone holding that password can tell the account exists.
+- A professional cannot be invited to an email that already has a patient account. Only patient accounts can be deleted; professional accounts can be disabled. Correction and restriction requests are handled by a person.
+- No guardian or parental-consent flow for minors, and no consent or opt-out model for content sent to healthcare professionals.
+- The light/dark theme is stored per browser, not with the account.
+
+**Compliance and legal**
+- The legal documents are drafts: legal bases, retention periods, HIPAA applicability, sub-processors, hosting region, transfers, governing law and adult-age rules are marked to be confirmed. Only expired security records (sessions, codes, rate-limit counters) are deleted automatically.
+- MLR review is one reviewer's decision covering medical, legal and regulatory review; approvals last a fixed two years; care managers cannot propose patient content.
+- No hosted language model: drafting uses offline templates, and the AI layer uses only a local Ollama model (template by default).
+
+**Operations and testing**
+- Measured on one laptop (synthetic data, local PostgreSQL, four server processes): about 100 concurrent users at p50 32 ms and 0.6 % errors, degrading from about 200; overload is answered 503 with Retry-After. Metrics are per process, with no alerting. Details: [docs/monitoring-and-load-testing.md](docs/monitoring-and-load-testing.md).
+- Behind a reverse proxy, `NBA_TRUSTED_PROXIES` must list it, or every client shares the proxy's address for rate limits.
+- Not yet done before hosting: least-privilege database roles (`scripts/postgres/create_roles.sql`) and a Docker build.
+- Browser tests cover Chromium only, run locally, and are not in CI; Firefox, Safari, real touch devices, browser zoom and display scaling are untested.
