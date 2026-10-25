@@ -33,7 +33,9 @@ def test_outside_a_local_run_sqlite_is_refused(environment):
     with pytest.raises(ValidationError, match="PostgreSQL"):
         settings(environment=environment)  # no URL: would have meant a local SQLite file
     with pytest.raises(ValidationError, match="PostgreSQL"):
-        settings(environment=environment, database_url="sqlite:///somewhere.db")
+        settings(
+            environment=environment, database_url="sqlite:///somewhere.db", database_profile=""
+        )
     with pytest.raises(ValidationError, match="PostgreSQL"):
         settings(environment=environment, database_profile="ai")
 
@@ -86,7 +88,11 @@ def client(db):
     app.dependency_overrides.clear()
 
 
-def test_ready_is_503_until_the_schema_is_at_this_code_s_revision(client, db):
+@pytest.mark.parametrize("profile", ["ai", "traditional"])
+def test_ready_is_503_until_the_schema_is_at_this_code_s_revision(client, db, profile, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "database_profile", profile)
     response = client.get("/api/ready")
     assert response.status_code == 503
     assert response.json()["database"] == "ok" and response.json()["schema"] == "unknown"
@@ -100,7 +106,14 @@ def test_ready_is_503_until_the_schema_is_at_this_code_s_revision(client, db):
     db.commit()
     ready = client.get("/api/ready").json()
     assert ready["ready"] is True and ready["schema"] == "current"
+    assert ready["profile"] == profile
     assert set(ready) == {"ready", "database", "schema", "backend", "profile"}  # no URL or host
+    # The traditional database's own revision counts as current for it, and only for it.
+    db.execute(text("UPDATE alembic_version SET version_num = :v"),
+               {"v": startup.TRADITIONAL_REVISION})  # fmt: skip
+    db.commit()
+    expected = 200 if profile == "traditional" else 503
+    assert client.get("/api/ready").status_code == expected
 
 
 def test_liveness_needs_no_database(client):

@@ -2,10 +2,9 @@
 
     python -m app.auth.bootstrap_compliance reviewer@example.org
 
-The administrator cannot invite Compliance reviewers (audit FULL_AUDIT_v1, P2-04): whoever could
-invite a mailbox they control as Compliance could approve their own content through it. Further
-reviewers are invited by Compliance itself. This command covers the one case nobody can: a
-deployment with no active reviewer. It needs shell access to the server, refuses while any active
+Reviewers are normally invited from the app, by the administrator or by another reviewer. This
+command is for the operator of a deployment with no active reviewer who prefers not to use the
+administrator account for it. It needs shell access to the server, refuses while any active
 reviewer exists, and is audited.
 """
 

@@ -58,9 +58,9 @@ def test_only_patients_self_register_and_professionals_need_an_invitation():
 
 # The onboarding authority matrix, spelled out once. Everything not listed is forbidden.
 AUTHORITY = {
-    # Not Compliance: an administrator who could invite a reviewer it controls could approve its
-    # own content (separation of duties, audit P2-04). Reviewers invite reviewers.
-    Role.ADMIN: {Role.HCP, Role.MEDICAL_REP, Role.CARE_MANAGER},
+    # Admin invites every professional role, reviewers included (owner decision 2026-10-25);
+    # reviewers may also invite reviewers. Inviting grants no content approval.
+    Role.ADMIN: {Role.HCP, Role.MEDICAL_REP, Role.CARE_MANAGER, Role.COMPLIANCE},
     Role.COMPLIANCE: {Role.COMPLIANCE},
     Role.HCP: {Role.MEDICAL_REP, Role.CARE_MANAGER},
     Role.CARE_MANAGER: {Role.PATIENT},
@@ -110,8 +110,6 @@ def test_admin_has_every_staff_permission_except_content_approval():
     # Content decisions belong to Compliance and proposals to representatives (separation of
     # duties: the administrator neither writes nor approves governed material).
     content = {P.CONTENT_APPROVE, P.CONTENT_PROPOSE}
-    # Nor can it onboard the reviewers who decide on content (audit P2-04).
-    content |= {P.INVITE_COMPLIANCE}
     assert set(P) - admin == self_scoped | narrower | care | content
     assert [r for r, perms in ROLE_PERMISSIONS.items() if P.CONTENT_APPROVE in perms] == [
         Role.COMPLIANCE

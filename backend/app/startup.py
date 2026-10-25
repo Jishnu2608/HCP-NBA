@@ -31,6 +31,9 @@ from app.pipeline import refresh_real_patients
 
 log = logging.getLogger("nba.startup")
 ALEMBIC_DIR = Path(__file__).resolve().parents[1] / "alembic"
+# The traditional database is deliberately kept at the revision before the AI tables
+# (Master_Build rule 68); it is current there, or at head if it was ever migrated on purpose.
+TRADITIONAL_REVISION = "a7d2e9c4b1f6"
 
 
 def run(db: Session) -> bool:
@@ -79,11 +82,13 @@ def readiness(db: Session) -> dict:
     except SQLAlchemyError:
         db.rollback()
         return out
+    accepted = set(expected_heads())
     if settings.database_label == "traditional":
-        # The traditional database is deliberately kept one revision before the AI tables.
-        out["schema"] = "current" if revision else "unknown"
+        accepted.add(TRADITIONAL_REVISION)
+    if revision is None:
+        out["schema"] = "unknown"
     else:
-        out["schema"] = "current" if revision in expected_heads() else "behind"
+        out["schema"] = "current" if revision in accepted else "behind"
     out["ready"] = out["schema"] == "current"
     return out
 

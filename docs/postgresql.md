@@ -24,7 +24,7 @@ checks listed at the end. That move has not been verified yet.
 
 ## Roles
 
-Use two roles (`scripts/postgres/create_roles.sql`, run once by a superuser):
+Use two roles (`scripts/postgres/create_roles.sql`, run once by a superuser; it creates them without passwords, set them with `\password` in the same psql session):
 
 - `nba_owner` owns the schema and runs migrations.
 - `nba_app` is what the web process and the worker use: row access and sequences only.

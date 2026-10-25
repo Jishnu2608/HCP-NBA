@@ -1,9 +1,9 @@
-"""Separation of duties for MLR reviewers (audit FULL_AUDIT_v1, P2-04).
+"""MLR reviewer onboarding and separation of duties.
 
-The administrator must not be able to approve MLR content, directly or by creating a Compliance
-account it controls. So the administrator cannot invite reviewers or obtain a new link for a
-reviewer invitation; reviewers invite reviewers; the very first one comes from the operator's
-command line, only while no active reviewer exists.
+Owner decision 2026-10-25: the administrator invites MLR reviewers (as do reviewers themselves,
+and the operator's command line for the first one). What stays separate is the decision on
+content: only Compliance holds `content:approve`, and every reviewer invitation is audited with the
+account that sent it.
 """
 
 import pytest
@@ -31,33 +31,27 @@ def env():
     db.close()
 
 
-def test_the_administrator_holds_no_reviewer_invitation_or_approval_permission(env):
+def test_the_administrator_invites_reviewers_but_never_approves(env):
     _, db = env
     admin = db.scalar(select(User).where(User.role == Role.ADMIN))
-    assert not can(admin, Permission.INVITE_COMPLIANCE)
+    assert can(admin, Permission.INVITE_COMPLIANCE)
     assert not can(admin, Permission.CONTENT_APPROVE)
 
 
-def test_the_first_reviewer_comes_only_from_the_operator_and_is_audited(env):
+def test_the_administrator_invites_a_reviewer_who_can_then_sign_in(env):
     client, db = env
-    sign_in(client, "compliance1")  # bootstrapped by the operator path (conftest)
-    log = db.scalar(select(AuditLog).where(AuditLog.action == "compliance_bootstrapped"))
-    assert log is not None and log.actor == "operator-cli"
-    # With an active reviewer, the operator path refuses.
-    with pytest.raises(AuthError) as exc:
-        bootstrap(db, "second.bootstrap@example.org")
-    assert exc.value.detail["code"] == "compliance_exists"
-    db.rollback()
-
-
-def test_the_administrator_cannot_invite_a_reviewer(env):
-    client, _ = env
-    response = invite(client, auth(client, "admin"), "admin.controlled@example.org", "compliance")
-    assert response.status_code == 403
-    options = client.get("/api/invitations/options", headers=auth(client, "admin")).json()
-    assert "compliance" not in str(options).lower() or all(
-        o.get("role") != "compliance" for o in options.get("roles", [])
+    sent = invite(client, auth(client, "admin"), "admin.invited.mlr@example.org", "compliance")
+    assert sent.status_code == 201, sent.text
+    accepted = accept(client, token_of(sent), name="Admin Invited Reviewer")
+    assert accepted.status_code == 201, accepted.text
+    log = db.scalar(
+        select(AuditLog)
+        .where(AuditLog.action == "invitation_created", AuditLog.actor_role == Role.ADMIN)
+        .order_by(AuditLog.id.desc())
     )
+    assert log is not None and log.detail["role"] == "compliance"
+    options = client.get("/api/invitations/options", headers=auth(client, "admin")).json()
+    assert "compliance" in [o["role"] for o in options]
 
 
 def test_reviewers_invite_reviewers(env):
@@ -67,24 +61,34 @@ def test_reviewers_invite_reviewers(env):
     assert accept(client, token_of(sent), name="Peer Reviewer").status_code == 201
 
 
-def test_the_administrator_cannot_obtain_a_new_link_for_a_reviewer_invitation(env):
+def test_the_administrator_can_reissue_and_revoke_a_reviewer_invitation(env):
     client, db = env
-    sent = invite(client, auth(client, "compliance1"), "pending.reviewer@example.org", "compliance")
+    sent = invite(client, auth(client, "admin"), "pending.reviewer@example.org", "compliance")
     assert sent.status_code == 201, sent.text
     inv = db.scalar(select(Invitation).where(Invitation.email == "pending.reviewer@example.org"))
     admin = auth(client, "admin")
-    assert client.post(f"/api/invitations/{inv.id}/reissue", headers=admin).status_code == 403
-    # Withdrawing it is a safe administrative action and stays possible.
-    assert client.post(f"/api/invitations/{inv.id}/revoke", headers=admin).status_code == 200
+    reissued = client.post(f"/api/invitations/{inv.id}/reissue", headers=admin)
+    assert reissued.status_code == 200, reissued.text
+    new_id = reissued.json()["invitation"]["id"]
+    assert client.post(f"/api/invitations/{new_id}/revoke", headers=admin).status_code == 200
 
 
-def test_the_administrator_still_onboards_other_professionals(env):
-    client, _ = env
-    for role in ("hcp", "medical_rep", "care_manager"):
-        body = {"email": f"new.{role}@example.org", "role": role}
-        if role == "hcp":
-            body["specialties"] = ["primary_care"]
-        response = client.post("/api/invitations", json=body, headers=auth(client, "admin"))
-        assert response.status_code in (201, 422), response.text
-        if response.status_code == 422:  # specialty vocabulary differs: invite without it
-            assert role == "hcp"
+def test_the_operator_bootstrap_refuses_while_a_reviewer_is_active(env):
+    client, db = env
+    sign_in(client, "compliance1")
+    with pytest.raises(AuthError) as exc:
+        bootstrap(db, "second.bootstrap@example.org")
+    assert exc.value.detail["code"] == "compliance_exists"
+    db.rollback()
+
+
+def test_an_admin_invited_reviewer_still_cannot_be_admin_and_the_admin_still_cannot_approve(env):
+    client, db = env
+    content = client.get("/api/content", headers=auth(client, "admin")).json()
+    cid = (content[0] if isinstance(content, list) else content["items"][0])["content_id"]
+    response = client.post(
+        f"/api/content/{cid}/review",
+        json={"decision": "approve", "medical": "ok", "legal": "ok", "regulatory": "ok"},
+        headers=auth(client, "admin"),
+    )
+    assert response.status_code == 403

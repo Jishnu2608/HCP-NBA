@@ -21,6 +21,8 @@ os.environ.update(
     # Tests never use the configured application database (a PostgreSQL URL in .env included):
     # each test builds its own (in-memory SQLite, or a schema in NBA_TEST_DATABASE_URL).
     NBA_DATABASE_URL="",
+    # The same profile everywhere (a local .env may say "ai"; CI has no .env).
+    NBA_DATABASE_PROFILE="traditional",
     # Cheaper password hashing keeps the suite fast; test_password_hashing.py covers the
     # production cost and the upgrade of older hashes.
     NBA_PASSWORD_HASH_LOG_N="12",

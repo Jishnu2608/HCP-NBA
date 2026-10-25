@@ -48,7 +48,7 @@ def test_profile_selects_one_of_two_files_and_defaults_to_traditional():
     assert _settings().database_url.endswith("/data/nba_demo.db")
     ai = _settings(database_profile="ai")
     assert ai.database_label == "ai" and ai.database_url.endswith("/data/nba_demodb_ai.db")
-    assert _settings(database_url="sqlite://").database_label == "custom"
+    assert _settings(database_url="sqlite://", database_profile="").database_label == "custom"
 
 
 @pytest.mark.parametrize(

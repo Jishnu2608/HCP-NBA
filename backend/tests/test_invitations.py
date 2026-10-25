@@ -36,11 +36,12 @@ SEEDED = {
     "compliance": "compliance1",
     "patient": "pat00001",
 }
-# Admin does not invite MLR reviewers (separation of duties, audit P2-04); reviewers invite
+# Admin invites every professional role (MLR reviewers included); reviewers may also invite
 # reviewers.
 ALLOWED = {
     ("admin", "hcp"), ("admin", "medical_rep"), ("admin", "care_manager"),
-    ("compliance", "compliance"), ("hcp", "medical_rep"), ("hcp", "care_manager"),
+    ("admin", "compliance"), ("compliance", "compliance"), ("hcp", "medical_rep"),
+    ("hcp", "care_manager"),
 }  # fmt: skip
 INVITABLE = ("hcp", "medical_rep", "care_manager", "compliance")
 
@@ -101,7 +102,7 @@ def test_options_mirror_the_authority(env):
     client, _ = env
     roles = lambda who: [o["role"] for o in client.get(  # noqa: E731
         "/api/invitations/options", headers=auth(client, who)).json()]  # fmt: skip
-    assert roles("admin") == ["hcp", "medical_rep", "care_manager"]
+    assert roles("admin") == ["hcp", "medical_rep", "care_manager", "compliance"]
     assert roles("hcp0001") == ["medical_rep", "care_manager"]
     assert roles("compliance1") == ["compliance"]
     for who in ("rep01", "cm01", "pat00001"):
