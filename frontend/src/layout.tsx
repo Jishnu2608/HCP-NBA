@@ -73,29 +73,101 @@ const SPLIT = {
   "8/4": ["xl:col-span-8", "xl:col-span-4"],
   "7/5": ["xl:col-span-7", "xl:col-span-5"],
   "6/6": ["xl:col-span-6", "xl:col-span-6"],
+  "4/8": ["xl:col-span-4", "xl:col-span-8"],
 } as const;
+
+// Two columns side by side never leave a hole under the shorter one (from 1280px):
+//   - a little shorter (up to STRETCH px): its last card grows to end level with the other;
+//   - much shorter supporting column: it stays in view while the long one scrolls (sticky);
+//   - much shorter main column: the long supporting column scrolls inside a panel as tall as
+//     the main column (at least MIN_PANEL px), and the main column's last card fills that;
+//     with `longAside="stick"` the main column stays in view instead (a form beside a list).
+const XL = "(min-width: 1280px)";
+const STRETCH = 360;
+const MIN_PANEL = 560;
+type Balance = "none" | "level" | "sticky" | "stick-main" | "scroll";
+
+/** Grows the last card of a stack by `extra` px (0 resets it to its natural height). A plain
+ * note after the cards stays as it is: the card above it grows. */
+function grow(stack: HTMLElement, extra: number) {
+  const children = Array.from(stack.children) as HTMLElement[];
+  const last = [...children].reverse().find((c) => parseFloat(getComputedStyle(c).borderTopWidth) > 0) ?? children[children.length - 1];
+  if (!last) return;
+  last.style.minHeight = "";
+  if (extra > 0) last.style.minHeight = `${last.offsetHeight + extra}px`;
+}
+
+function useBalance(
+  main: React.RefObject<HTMLDivElement | null>,
+  aside: React.RefObject<HTMLDivElement | null>,
+  longAside: "scroll" | "stick",
+): { mode: Balance; panel: number } {
+  const [state, setState] = useState<{ mode: Balance; panel: number }>({ mode: "none", panel: 0 });
+  useEffect(() => {
+    const m = main.current;
+    const a = aside.current;
+    if (!m || !a || typeof ResizeObserver === "undefined") return;
+    const wide = window.matchMedia(XL);
+    const measure = () => {
+      // Natural heights first: undo the growth applied last time.
+      grow(m, 0);
+      grow(a, 0);
+      const mh = m.offsetHeight;
+      const ah = a.offsetHeight;
+      let next: { mode: Balance; panel: number };
+      if (!wide.matches) next = { mode: "none", panel: 0 };
+      else if (Math.abs(mh - ah) <= STRETCH) next = { mode: "level", panel: 0 };
+      else if (mh > ah) next = { mode: "sticky", panel: 0 };
+      else if (longAside === "stick") next = { mode: "stick-main", panel: 0 };
+      else next = { mode: "scroll", panel: Math.max(mh, MIN_PANEL) };
+      grow(m, next.mode === "level" ? Math.max(ah - mh, 0) : next.mode === "scroll" ? next.panel - mh : 0);
+      grow(a, next.mode === "level" ? Math.max(mh - ah, 0) : 0);
+      setState((s) => (s.mode === next.mode && Math.abs(s.panel - next.panel) < 2 ? s : next));
+    };
+    const observer = new ResizeObserver(() => requestAnimationFrame(measure));
+    for (const stack of [m, a]) {
+      observer.observe(stack);
+      for (const child of Array.from(stack.children)) observer.observe(child);
+    }
+    wide.addEventListener("change", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      wide.removeEventListener("change", measure);
+      grow(m, 0);
+      grow(a, 0);
+    };
+  }, [main, aside, longAside]);
+  return state;
+}
 
 /**
  * Two independent columns on the 12-column grid: primary content and supporting cards.
- * Each column stacks its own cards at their natural height, so a long card never stretches
- * its neighbour and the next card fills the space under a short one. Below 1280px the main
- * column comes first at full width; the supporting cards pair two-up from 768px (a lone or
- * last odd card takes the whole row). Cards inside use `span="auto"`.
+ * Each column stacks its own cards, and the columns end level (see useBalance): no hole is
+ * left under the shorter one. Below 1280px the main column comes first at full width; the
+ * supporting cards pair two-up from 768px (a lone or last odd card takes the whole row).
+ * Cards inside use `span="auto"`.
  */
 export function BentoSplit({
   main,
   aside,
   ratio = "8/4",
+  longAside = "scroll",
   className,
 }: {
   main: ReactNode;
   aside: ReactNode;
   ratio?: keyof typeof SPLIT;
+  /** When the supporting column is much longer: scroll it in a panel, or keep the main one in view. */
+  longAside?: "scroll" | "stick";
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEntrance(ref, { delay: 0.1, selector: ":scope > div > *" });
+  const mainStack = useRef<HTMLDivElement>(null);
+  const asideStack = useRef<HTMLDivElement>(null);
+  useEntrance(ref, { delay: 0.1, selector: ":scope > div > div > *" });
   useSpotlightGrid(ref);
+  const { mode, panel } = useBalance(mainStack, asideStack, longAside);
   const [left, right] = SPLIT[ratio];
   // Nothing to put beside the main column: it takes the full width rather than leaving one empty.
   if (!aside)
@@ -104,17 +176,35 @@ export function BentoSplit({
         {main}
       </div>
     );
+  const scroll = mode === "scroll";
   return (
-    <div ref={ref} className={cx("grid grid-cols-1 items-start gap-4 xl:grid-cols-12", className)}>
-      <div className={cx("flex min-w-0 flex-col gap-4", left)}>{main}</div>
+    <div ref={ref} data-balance={mode} className={cx("grid grid-cols-1 items-start gap-4 xl:grid-cols-12", className)}>
+      <div className={cx("min-w-0", mode === "stick-main" && "xl:sticky xl:top-20", left)}>
+        <div ref={mainStack} className="flex min-w-0 flex-col gap-4">
+          {main}
+        </div>
+      </div>
       <div
         className={cx(
-          "grid min-w-0 content-start gap-4 md:grid-cols-2 xl:grid-cols-1",
-          "md:[&>*:last-child:nth-child(odd)]:col-span-2 xl:[&>*:last-child:nth-child(odd)]:col-span-1",
+          "min-w-0",
+          mode === "sticky" && "xl:sticky xl:top-20",
+          scroll && "scroll-quiet overflow-y-auto overscroll-contain rounded-xl",
           right,
         )}
+        style={scroll ? { maxHeight: panel } : undefined}
+        tabIndex={scroll ? 0 : undefined}
+        role={scroll ? "region" : undefined}
+        aria-label={scroll ? "Supporting panels, scroll for more" : undefined}
       >
-        {aside}
+        <div
+          ref={asideStack}
+          className={cx(
+            "grid min-w-0 content-start gap-4 md:grid-cols-2 xl:grid-cols-1",
+            "md:[&>*:last-child:nth-child(odd)]:col-span-2 xl:[&>*:last-child:nth-child(odd)]:col-span-1",
+          )}
+        >
+          {aside}
+        </div>
       </div>
     </div>
   );

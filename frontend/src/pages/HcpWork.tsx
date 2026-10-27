@@ -5,7 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, patch, post, query } from "../api";
 import type { Json } from "../api";
 import { BarList, CalendarStrip, ChartPanel, ChartTable, StackedBar, StackedColumns, StreakCard, ToneKey, WindowChart, useInsights } from "../charts";
-import { BentoGrid, SectionHeader } from "../layout";
+import { BentoGrid, BentoSplit, SectionHeader } from "../layout";
 import { useChangeHighlight } from "../motion";
 import { useToast } from "../toast";
 import {
@@ -497,7 +497,8 @@ function RepInsights({ onView }: { onView: (v: View) => void }) {
             />
           )}
         </ChartPanel>
-        <div className="flex min-w-0 flex-col gap-4 md:col-span-2 xl:col-span-4">
+        {/* The streak fills the cell beside the calendar, so the row ends level. */}
+        <div className="flex min-w-0 flex-col gap-4 md:col-span-2 xl:col-span-4 [&>*:last-child]:flex-1">
           {d && (
             <StreakCard
               streak={d.streak}
@@ -686,8 +687,10 @@ export default function HcpWork() {
           ]}
         />
       </Toolbar>
-      <div className="grid items-start gap-4 lg:grid-cols-12">
-        <Card className="lg:col-span-7" flush>
+      <BentoSplit
+        ratio="7/5"
+        main={
+        <Card flush>
           {!d.items.length ? (
             <EmptyState tone="ok" icon={<ClipboardList className="h-5 w-5" />} title={view === "done_today" ? "Nothing closed yet today" : "Nothing here"}>
               {view === "today" ? "No request, follow-up or meeting is due. New HCP requests appear here and in the menu count." : undefined}
@@ -700,7 +703,9 @@ export default function HcpWork() {
             </ul>
           )}
         </Card>
-        <Card className="lg:col-span-5" title="Your engagements today" description="Messages sent, visits, calls and meetings you logged today.">
+        }
+        aside={
+        <Card title="Your engagements today" description="Messages sent, visits, calls and meetings you logged today.">
           {!d.engagements_today.length ? (
             <p className="text-sm text-ink-subtle">None yet today.</p>
           ) : (
@@ -729,7 +734,8 @@ export default function HcpWork() {
             )}
           </p>
         </Card>
-      </div>
+        }
+      />
       <RepInsights onView={setView} />
     </>
   );

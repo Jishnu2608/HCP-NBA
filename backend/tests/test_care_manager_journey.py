@@ -618,3 +618,26 @@ def test_a_dismissed_condition_is_not_a_routing_reason(env):
         headers=cm,
     )
     assert refused.status_code == 409 and code_of(refused) == "condition_not_added"
+
+
+def test_a_condition_is_routed_to_one_hcp_only(env):
+    client, db = env
+    p = patient_with_medication(client, db, "onehcp.cm@example.org")
+    cm, pid, cond = p["cm"], p["pid"], p["condition"]
+    options = client.get(
+        f"/api/care/patients/{pid}/hcp-options?condition_id={cond}", headers=cm
+    ).json()["items"]
+    first, second = options[0]["hcp_id"], options[1]["hcp_id"]
+    assert "Â" not in options[0]["reason"]
+    url = f"/api/care/patients/{pid}/hcp"
+    routed = client.put(url, json={"hcp_id": first, "condition_id": cond}, headers=cm)
+    assert routed.status_code == 200, routed.text
+    [condition] = [c for c in routed.json()["conditions"] if c["id"] == cond]
+    assert condition["routed_hcp"] == options[0]["name"]
+    # The same HCP again, or another one, is refused while the first is on the care team.
+    for hcp_id in (first, second):
+        again = client.put(url, json={"hcp_id": hcp_id, "condition_id": cond}, headers=cm)
+        assert again.status_code == 409 and code_of(again) == "condition_has_hcp"
+    # The patient sees which HCP their condition went to.
+    [mine] = [c for c in health(client, p["session"])["conditions"] if c["id"] == cond]
+    assert mine["routed_hcp"] == options[0]["name"]

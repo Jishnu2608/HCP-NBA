@@ -61,6 +61,8 @@ LIMITS: dict[str, tuple[int, int]] = {
     "reset_request_ip": (10, 15 * MINUTE),
     # Wrong current passwords when changing the password while signed in, per account.
     "password_change_account": (5, 15 * MINUTE),
+    # Health report PDFs (GET /api/me/report): each one is built from the whole record.
+    "health_report_account": (10, 60 * MINUTE),
     "invite_accept_ip": (5, 15 * MINUTE),
     "invite_lookup_ip": (30, 10 * MINUTE),
     "invite_create": (30, 60 * MINUTE),

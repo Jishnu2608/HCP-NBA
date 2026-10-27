@@ -6,7 +6,7 @@ signed-in user, so there is no id to tamper with.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,7 +16,7 @@ from app.api.deps import get_current_user, require_permission
 from app.api.schemas import StrictBody
 from app.clinical import activity, care, records, vocabulary, workload
 from app.clinical import hcps as hcp_records
-from app.core import clock, rbac
+from app.core import clock, ratelimit, rbac
 from app.core.db import get_db
 from app.core.permissions import Permission
 from app.core.pii import PatientViewer
@@ -47,7 +47,7 @@ from app.models.enums import (
     TargetType,
 )
 from app.models.tables import utcnow
-from app.services import consultations, self_service
+from app.services import consultations, health_report, self_service
 from app.services import inbox as inbox_service
 from app.services import serializers as out
 from app.services.common import consent_out
@@ -60,6 +60,7 @@ consent_managers = require_permission(Permission.SELF_CONSENT_MANAGE)
 panel_readers = require_permission(Permission.SELF_PATIENTS_READ)
 portal_users = require_permission(Permission.SELF_INBOX)
 health_managers = require_permission(Permission.SELF_HEALTH_MANAGE)
+report_downloaders = require_permission(Permission.SELF_REPORT_DOWNLOAD)
 specialty_requesters = require_permission(Permission.SELF_SPECIALTY_REQUEST)
 
 
@@ -473,6 +474,31 @@ def my_health(user: User = Depends(health_managers), db: Session = Depends(get_d
     """Conditions, medications, care requests, instructions and care team. Nothing here is
     inferred: every entry was made by the patient or their care team."""
     return _health(db, user)
+
+
+@router.post("/report")
+def download_report(
+    user: User = Depends(report_downloaders), db: Session = Depends(get_db)
+) -> Response:
+    """The patient's own health report as a PDF, to share with any doctor. POST (with the CSRF
+    header) because each download is audited and the account holder is emailed a notice."""
+    ratelimit.consume(db, "health_report_account", str(user.id))
+    data = health_report.build(db, user)
+    pdf = health_report.render(data)
+    audit.record(
+        db, "health_report_downloaded", "patient", user.patient_id, actor=user.username,
+        actor_role=user.role, detail={"period_days": health_report.PERIOD_DAYS},
+    )  # fmt: skip
+    db.commit()
+    health_report.notify(user)
+    return Response(
+        pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{health_report.filename(data)}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("/conditions", status_code=201)

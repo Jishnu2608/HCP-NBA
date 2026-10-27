@@ -35,6 +35,7 @@ export const P = {
   SELF_CONSENT_MANAGE: "self:consent:manage",
   SELF_PATIENTS_READ: "self:patients:read",
   SELF_HEALTH_MANAGE: "self:health:manage",
+  SELF_REPORT_DOWNLOAD: "self:report:download",
   SELF_SPECIALTY_REQUEST: "self:specialty:request",
   SELF_CONSULTATIONS_MANAGE: "self:consultations:manage",
   INVITE_HCP: "invite:hcp",

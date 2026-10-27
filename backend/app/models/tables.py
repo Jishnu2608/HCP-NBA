@@ -433,6 +433,9 @@ class PatientCondition(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
     # Why the care manager did not add a reported condition (the patient reads it).
     dismissed_reason: Mapped[str | None] = mapped_column(String(300))
+    # The HCP the care manager found for this condition ("Find HCP"); routing it again is
+    # refused while that HCP is on the care team.
+    routed_hcp_id: Mapped[str | None] = mapped_column(ForeignKey("hcp.hcp_id"))
 
 
 class CareRequest(Base):

@@ -61,6 +61,7 @@ export function HandoffPage() {
       />
       <BentoSplit
         ratio="8/4"
+        className="mb-6"
         main={
           <>
             <Card title="Export" description="Recommendations approved in the date range, within your own scope.">
@@ -106,41 +107,6 @@ export function HandoffPage() {
                 </a>
               </div>
             </Card>
-            {requested && (
-              <Card
-                className="mt-6"
-                title="Preview"
-                description={
-                  d ? `${d.count} record${d.count === 1 ? "" : "s"}${d.count > PREVIEW_ROWS ? `, first ${PREVIEW_ROWS} shown` : ""}${d.truncated ? " (limit reached: narrow the range)" : ""}.` : undefined
-                }
-              >
-                {preview.isLoading ? (
-                  <LoadingRows rows={5} />
-                ) : preview.error ? (
-                  <ErrorNote error={preview.error} />
-                ) : d.count === 0 ? (
-                  <EmptyState title="No approved recommendations in this range" icon={<Table2 className="h-5 w-5" />}>
-                    Only recommendations a person approved are handed off.
-                  </EmptyState>
-                ) : (
-                  <DataTable
-                    columns={[
-                      { key: "id", header: "Record", primary: true, cell: (r: Json) => <span className="tabular">{r.record_id}</span> },
-                      { key: "t", header: "Target", cell: (r: Json) => <span className="tabular">{r.target_id}</span> },
-                      { key: "a", header: "Action", cell: (r: Json) => `${r.action_label} · ${r.channel}` },
-                      { key: "c", header: "Content", cell: (r: Json) => <span className="tabular">{r.content_id} v{r.content_version}</span> },
-                      { key: "s", header: "Status", cell: (r: Json) => <StatusBadge status={r.status} /> },
-                      { key: "d", header: "Approved", cell: (r: Json) => fmtDateTime(r.approved_at) },
-                      { key: "o", header: "Outcome", cell: (r: Json) => r.outcome ?? "—" },
-                      { key: "x", header: "Data", cell: (r: Json) => (r.synthetic ? <Badge>Synthetic</Badge> : <Badge tone="info">Real</Badge>) },
-                    ]}
-                    rows={d.records.slice(0, PREVIEW_ROWS)}
-                    rowKey={(r) => r.record_id}
-                    caption="Hand-off records preview"
-                  />
-                )}
-              </Card>
-            )}
           </>
         }
         aside={
@@ -150,36 +116,71 @@ export function HandoffPage() {
               delivered wording. A patient's response is reduced to engaged, no response or declined; patients appear only
               under their pseudonymous id.
             </Alert>
-            <Card title="Field map" description="The contract a CRM connector would implement.">
-              {fieldMap.isLoading ? (
-                <LoadingRows rows={6} />
-              ) : fieldMap.error ? (
-                <ErrorState error={fieldMap.error} retry={() => void fieldMap.refetch()} title="The field map could not be loaded" />
-              ) : (
-                <ul className="divide-y divide-line">
-                  {fieldMap.data.fields.map((f: Json) => (
-                    <li key={f.name} className="py-2.5 first:pt-0 last:pb-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <code className="text-[13px] font-semibold text-ink">{f.name}</code>
-                        <span className="text-xs text-ink-subtle">{f.type}</span>
-                        {f.hcp_only && <Badge>HCP only</Badge>}
-                      </div>
-                      <div className="mt-0.5 text-[13px] text-ink-muted">{f.description}</div>
-                      <div className="text-xs text-ink-subtle">Typical CRM use: {f.crm_use}</div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {fieldMap.data && (
-                <p className="mt-4 text-xs text-ink-subtle">
-                  Up to {fieldMap.data.max_rows} records and {fieldMap.data.max_range_days} days per request. Times are UTC.
-                  Today: {fmtDate(today)}.
-                </p>
-              )}
-            </Card>
           </>
         }
       />
+      {requested && (
+        <Card
+          className="mb-6"
+          title="Preview"
+          description={
+            d ? `${d.count} record${d.count === 1 ? "" : "s"}${d.count > PREVIEW_ROWS ? `, first ${PREVIEW_ROWS} shown` : ""}${d.truncated ? " (limit reached: narrow the range)" : ""}.` : undefined
+          }
+        >
+          {preview.isLoading ? (
+            <LoadingRows rows={5} />
+          ) : preview.error ? (
+            <ErrorNote error={preview.error} />
+          ) : d.count === 0 ? (
+            <EmptyState title="No approved recommendations in this range" icon={<Table2 className="h-5 w-5" />}>
+              Only recommendations a person approved are handed off.
+            </EmptyState>
+          ) : (
+            <DataTable
+              columns={[
+                { key: "id", header: "Record", primary: true, cell: (r: Json) => <span className="tabular">{r.record_id}</span> },
+                { key: "t", header: "Target", cell: (r: Json) => <span className="tabular">{r.target_id}</span> },
+                { key: "a", header: "Action", cell: (r: Json) => `${r.action_label} · ${r.channel}` },
+                { key: "c", header: "Content", cell: (r: Json) => <span className="tabular">{r.content_id} v{r.content_version}</span> },
+                { key: "s", header: "Status", cell: (r: Json) => <StatusBadge status={r.status} /> },
+                { key: "d", header: "Approved", cell: (r: Json) => fmtDateTime(r.approved_at) },
+                { key: "o", header: "Outcome", cell: (r: Json) => r.outcome ?? "—" },
+                { key: "x", header: "Data", cell: (r: Json) => (r.synthetic ? <Badge>Synthetic</Badge> : <Badge tone="info">Real</Badge>) },
+              ]}
+              rows={d.records.slice(0, PREVIEW_ROWS)}
+              rowKey={(r) => r.record_id}
+              caption="Hand-off records preview"
+            />
+          )}
+        </Card>
+      )}
+      <Card title="Field map" description="The contract a CRM connector would implement: one tile per field.">
+        {fieldMap.isLoading ? (
+          <LoadingRows rows={6} />
+        ) : fieldMap.error ? (
+          <ErrorState error={fieldMap.error} retry={() => void fieldMap.refetch()} title="The field map could not be loaded" />
+        ) : (
+          <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {fieldMap.data.fields.map((f: Json) => (
+              <li key={f.name} className="min-w-0 rounded-lg border border-line bg-subtle/40 px-3.5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="text-[13px] font-semibold text-ink">{f.name}</code>
+                  <span className="text-xs text-ink-subtle">{f.type}</span>
+                  {f.hcp_only && <Badge>HCP only</Badge>}
+                </div>
+                <div className="mt-0.5 text-[13px] text-ink-muted">{f.description}</div>
+                <div className="mt-1 text-xs text-ink-subtle">Typical CRM use: {f.crm_use}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {fieldMap.data && (
+          <p className="mt-4 text-xs text-ink-subtle">
+            Up to {fieldMap.data.max_rows} records and {fieldMap.data.max_range_days} days per request. Times are UTC.
+            Today: {fmtDate(today)}.
+          </p>
+        )}
+      </Card>
     </>
   );
 }

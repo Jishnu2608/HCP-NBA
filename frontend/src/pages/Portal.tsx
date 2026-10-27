@@ -36,6 +36,7 @@ import {
 } from "../charts";
 import { BentoGrid, BentoSplit } from "../layout";
 import { HealthPlanSection } from "./HealthPlan";
+import { HealthReportButtons } from "./HealthReport";
 import { useChangeHighlight } from "../motion";
 import { useAuth } from "../auth";
 import { P } from "../permissions";
@@ -289,10 +290,15 @@ export function MyMedications() {
           )
         }
         action={
-          editable && (
-            <Button variant="primary" onClick={() => setPanel("consult")}>
-              <Stethoscope className="h-4 w-4" aria-hidden /> Consult a HCP
-            </Button>
+          (editable || can(P.SELF_REPORT_DOWNLOAD)) && (
+            <div className="flex flex-wrap items-start justify-end gap-2">
+              {can(P.SELF_REPORT_DOWNLOAD) && <HealthReportButtons />}
+              {editable && (
+                <Button variant="primary" onClick={() => setPanel("consult")}>
+                  <Stethoscope className="h-4 w-4" aria-hidden /> Consult a HCP
+                </Button>
+              )}
+            </div>
           )
         }
       />
@@ -940,13 +946,13 @@ export function MyConsents() {
             </ul>
           </Card>
         )}
-        <p className="flex items-start gap-2 text-[13px] text-ink-subtle">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          Every change is recorded with the date. Your care team cannot change these settings for you.
-        </p>
           </>
         }
       />
+      <p className="mt-4 flex items-start gap-2 text-[13px] text-ink-subtle">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+        Every change is recorded with the date. Your care team cannot change these settings for you.
+      </p>
     </>
   );
 }

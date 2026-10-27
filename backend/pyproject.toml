@@ -19,6 +19,8 @@ dependencies = [
     "joblib>=1.4",
     "pyjwt>=2.8",
     "python-multipart>=0.0.9",
+    # Patient health report PDF (services/health_report.py). BSD licence.
+    "reportlab>=4.2",
 ]
 
 [project.optional-dependencies]

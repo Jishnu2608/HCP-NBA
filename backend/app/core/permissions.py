@@ -61,6 +61,9 @@ class Permission(StrEnum):
     # A patient's own health profile: report conditions and medications, log refills of
     # confirmed medications, ask to consult an HCP.
     SELF_HEALTH_MANAGE = "self:health:manage"
+    # A patient downloading their own health report as a PDF, to share with any doctor
+    # (services/health_report.py). Patients only: staff never download someone's report.
+    SELF_REPORT_DOWNLOAD = "self:report:download"
     # An HCP asking for their specialties to change (an administrator decides).
     SELF_SPECIALTY_REQUEST = "self:specialty:request"
     # An HCP seeing and answering the consultations care managers routed to them.
@@ -225,6 +228,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.SELF_INBOX,
             P.SELF_CONSENT_MANAGE,
             P.SELF_HEALTH_MANAGE,
+            P.SELF_REPORT_DOWNLOAD,
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,

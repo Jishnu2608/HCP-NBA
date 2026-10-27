@@ -54,7 +54,7 @@ export const setAcceptanceRequiredHandler = (handler: () => void) => {
 
 export async function api<T = Json>(
   path: string,
-  options: { method?: string; body?: unknown } = {},
+  options: { method?: string; body?: unknown; blob?: boolean } = {},
 ): Promise<T> {
   const method = (options.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = {};
@@ -85,9 +85,13 @@ export async function api<T = Json>(
     if (response.status === 403 && error.code === "acceptance_required") onAcceptanceRequired();
     throw error;
   }
+  // A file (a PDF, for example): the caller saves or shares it. Errors above are still JSON.
+  if (options.blob) return (await response.blob()) as T;
   return payload as T;
 }
 
+/** POST that answers with a file. */
+export const postForFile = (path: string) => api<Blob>(path, { method: "POST", blob: true });
 export const post = <T = Json>(path: string, body: unknown = {}) =>
   api<T>(path, { method: "POST", body });
 export const put = <T = Json>(path: string, body: unknown) => api<T>(path, { method: "PUT", body });

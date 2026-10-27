@@ -298,7 +298,7 @@ Set through `NBA_`-prefixed environment variables or `.env`. Names only; see [.e
 | `NBA_ADMIN_EMAIL`, `NBA_ADMIN_PASSWORD` | The administrator account. Password required. |
 | `NBA_SEED_DEMO_ACCOUNTS`, `NBA_DEMO_PASSWORD` | Whether demo accounts are created with the synthetic data, and their password |
 | `NBA_DEMO_MODE` | Allows on-screen codes and invitation links in a local run without a mail server |
-| `NBA_SMTP_*`, `NBA_SUPPORT_EMAIL` | Mail server for codes and invitations; contact shown in emails |
+| `NBA_SMTP_*` | Mail server for codes and invitations (emails point people to their administrator; no contact address is shown) |
 | `NBA_PUBLIC_BASE_URL`, `NBA_INVITATION_TTL_HOURS` | Start of links in emails; invitation lifetime |
 | `NBA_ENVIRONMENT` | `local` by default. Anything else turns on Secure cookies and HSTS and turns off the API reference and on-screen codes |
 | `NBA_SESSION_IDLE_MINUTES`, `NBA_ACCESS_TOKEN_MINUTES` | Session idle timeout and absolute lifetime |

@@ -42,8 +42,3 @@ class SmtpTransport:
 def get_mailer(settings: Settings | None = None) -> Mailer | None:
     settings = settings or get_settings()
     return SmtpTransport(settings) if settings.smtp_host else None
-
-
-def support_contact(settings: Settings | None = None) -> str:
-    settings = settings or get_settings()
-    return settings.support_email or settings.smtp_from or settings.smtp_user or ""

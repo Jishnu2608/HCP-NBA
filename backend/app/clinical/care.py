@@ -271,6 +271,23 @@ def note_out(db: Session, n: CareNote) -> dict:
     }
 
 
+def routed_hcp(db: Session, condition: PatientCondition) -> Hcp | None:
+    """The HCP found for this condition, while they are still on the patient's care team."""
+    if not condition.routed_hcp_id:
+        return None
+    if db.get(PatientHcp, (condition.patient_id, condition.routed_hcp_id)) is None:
+        return None
+    return db.get(Hcp, condition.routed_hcp_id)
+
+
+def _conditions_with_hcp(db: Session, patient_id: str) -> list[dict]:
+    items = []
+    for c in _rows(db, PatientCondition, patient_id, PatientCondition.id):
+        hcp = routed_hcp(db, c)
+        items.append(condition_out(c) | {"routed_hcp": out.hcp_name(hcp) if hcp else None})
+    return items
+
+
 def care_team(db: Session, patient_id: str) -> dict:
     hcps = db.execute(
         select(Hcp, PatientHcp.is_primary)
@@ -305,9 +322,7 @@ def health_record(
         "patient_id": pid,
         "origin": patient.origin,
         "editable": records.is_real(patient),
-        "conditions": [
-            condition_out(c) for c in _rows(db, PatientCondition, pid, PatientCondition.id)
-        ],
+        "conditions": _conditions_with_hcp(db, pid),
         "medications": [
             medication_out(db, t, today, with_risk=not for_patient, refresh=refresh)
             for t in _rows(db, PatientTherapy, pid, PatientTherapy.id)
@@ -939,7 +954,7 @@ def hcp_options(
                 "country_label": jurisdiction.label(country, None) if country else None,
                 "location": out.hcp_location_label(h),
                 "same_country": country is not None and country == patient.country,
-                "reason": f"{matched} Â· {label}" if condition else matched,
+                "reason": f"{matched} · {label}" if condition else matched,
                 # Already said they cannot take this consultation, and why.
                 "declined_this_request": h.hcp_id in declined,
                 "decline_reason": declined.get(h.hcp_id),
@@ -993,6 +1008,14 @@ def assign_hcp(
         raise AuthError(
             422, "specialty_mismatch", "None of this HCP's specialties suits the condition."
         )
+    if condition is not None and request is None:
+        current = routed_hcp(db, condition)
+        if current is not None:
+            raise AuthError(
+                409,
+                "condition_has_hcp",
+                f"{out.hcp_name(current)} is already the HCP for this condition.",
+            )
     link = db.get(PatientHcp, (patient.patient_id, hcp.hcp_id))
     if link is None:
         has_primary = db.scalar(
@@ -1003,6 +1026,8 @@ def assign_hcp(
         db.add(
             PatientHcp(patient_id=patient.patient_id, hcp_id=hcp.hcp_id, is_primary=not has_primary)
         )
+    if condition is not None and request is None:
+        condition.routed_hcp_id = hcp.hcp_id
     # Routing makes the HCP part of the care team for this consultation. It never makes them
     # anyone's prescriber: that is recorded only when the care team says so (Confirm or Record
     # a medication).
@@ -1118,7 +1143,12 @@ def _release_care_team_link(db: Session, patient_id: str, hcp_id: str) -> None:
             CareNote.kind != CareNoteKind.HCP_DECLINE,
         )
     )
-    if prescribes or other_work or advised:
+    condition = db.scalar(
+        select(PatientCondition.id).where(
+            PatientCondition.patient_id == patient_id, PatientCondition.routed_hcp_id == hcp_id
+        )
+    )
+    if prescribes or other_work or advised or condition:
         return
     was_primary = link.is_primary
     db.delete(link)

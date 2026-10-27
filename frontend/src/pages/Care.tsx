@@ -581,8 +581,13 @@ export function CarePanel({ patientId }: { patientId: string }) {
                   </>
                 )}
                 {(c.status === "reported" || c.status === "confirmed") && (
-                  <Button size="sm" onClick={() => setSheet({ kind: "hcp", conditionId: c.id })}>
-                    Find HCP
+                  <Button
+                    size="sm"
+                    disabled={!!c.routed_hcp}
+                    title={c.routed_hcp ? `${c.routed_hcp} is the HCP for this condition` : undefined}
+                    onClick={() => setSheet({ kind: "hcp", conditionId: c.id })}
+                  >
+                    {c.routed_hcp ? `HCP: ${c.routed_hcp}` : "Find HCP"}
                   </Button>
                 )}
                 {c.status === "confirmed" && (

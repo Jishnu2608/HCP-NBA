@@ -167,8 +167,6 @@ class Settings(BaseSettings):
     invitation_ttl_hours: int = 72
     # Base of links in emails (set to a LAN address to open them on a phone).
     public_base_url: str = "http://localhost:8000"
-    # Shown in emails as the contact for questions; falls back to the sender address.
-    support_email: str | None = None
 
     # Default age of adulthood. Jurisdictions with a different age override it in
     # core/jurisdiction.py. Invited professionals must be adults where they live; patients

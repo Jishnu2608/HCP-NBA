@@ -52,7 +52,7 @@ GLOBAL_PROHIBITED = frozenset(
         "name", "patient_name", "hcp_name", "target_name", "display_name", "username", "email",
         "phone", "npi", "birth_date", "date_of_birth", "patient_id", "hcp_id", "target_id",
         "prescriber_hcp_id", "user_id", "actor", "actor_user_id", "author", "owner",
-        "handled_by", "sent_by", "hcp", "prescriber", "care_managers", "care_team",
+        "handled_by", "sent_by", "hcp", "prescriber", "routed_hcp", "care_managers", "care_team",
         "city", "state", "country", "region", "location", "patient_location", "address",
         "zip", "organization", "entity_id", "account_ref",
         # text typed by people, or internal narrative
@@ -120,6 +120,7 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "dismissed_reason": D.READER_ONLY,
         "reported_at": D.MODEL,
         "confirmed_at": D.MODEL,
+        "routed_hcp": D.RESTRICTED,  # an HCP's name
     },
     "medication": {
         "therapy_id": D.DETERMINISTIC_ONLY,

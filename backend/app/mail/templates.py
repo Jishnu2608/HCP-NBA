@@ -14,7 +14,6 @@ from email.message import EmailMessage
 from html import escape
 
 from app.core.config import get_settings
-from app.mail.transport import support_contact
 
 # Brand colours from the design system (light theme), hard-coded because email clients
 # do not support CSS variables.
@@ -33,13 +32,6 @@ def _when(moment: datetime) -> str:
 
 
 def _frame(title: str, body_html: str) -> str:
-    support = support_contact()
-    contact = (
-        f'Questions? Contact <a href="mailto:{escape(support)}" style="color:{PRIMARY};">'
-        f"{escape(support)}</a>.<br>"
-        if support
-        else ""
-    )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -57,7 +49,7 @@ def _frame(title: str, body_html: str) -> str:
 </td></tr>
 <tr><td style="padding:16px 28px;border-top:1px solid {LINE};font-family:{FONT};
  font-size:12px;line-height:1.5;color:{MUTED};">
-{contact}This is a proof of concept that uses synthetic data only.
+Questions? Contact your administrator.<br>This is a proof of concept that uses synthetic data only.
 </td></tr></table></td></tr></table></body></html>"""
 
 
@@ -233,15 +225,13 @@ def password_changed_email(
     holder while signed in. Either way every session has ended."""
     base = get_settings().public_base_url.rstrip("/")
     how = "using a password reset code" if by_reset_code else "from your signed-in account"
-    support = support_contact()
-    contact = f"the administrator at {support}" if support else "your administrator"
     text = (
         f"Hello {name},\n\n"
         f"The password for your {_product()} account was changed on {_when(when)} {how}. "
         "Every signed-in session has been signed out.\n\n"
         f"Sign in with your new password: {base}/login\n\n"
         "If you did not make this change, reset your password straight away with "
-        f'"Forgot password?" on the sign-in page ({base}/login) and contact {contact}.\n'
+        f'"Forgot password?" on the sign-in page ({base}/login) and contact your administrator.\n'
     )
     html = _frame(
         "Your password was changed",
@@ -252,6 +242,37 @@ def password_changed_email(
 your new password</a></p>
 <p style="margin:0;color:{MUTED};">If you did not make this change, reset your password straight
 away with &ldquo;Forgot password?&rdquo; on the <a href="{escape(base)}/login"
-style="color:{PRIMARY};">sign-in page</a> and contact {escape(contact)}.</p>""",
+style="color:{PRIMARY};">sign-in page</a> and contact your administrator.</p>""",
     )
     return _message(to, f"Your {_product()} password was changed", text, html)
+
+
+# --- Health report downloaded ------------------------------------------------------------
+
+
+def report_downloaded_email(to: str, name: str, when: datetime) -> EmailMessage:
+    """Notice after the account holder downloaded their health report. Names no condition or
+    medicine: the report itself is the only place those appear."""
+    base = get_settings().public_base_url.rstrip("/")
+    text = (
+        f"Hello {name},\n\n"
+        f"Your {_product()} health report was downloaded on {_when(when)}.\n\n"
+        "The report contains your health information. Share it only with people you trust, "
+        "such as your own doctor.\n\n"
+        "If you did not download it, change your password straight away (account menu, "
+        f'"Change password", or "Forgot password?" on the sign-in page: {base}/login) and '
+        "contact your administrator.\n"
+    )
+    html = _frame(
+        "Your health report was downloaded",
+        f"""<p style="margin:0 0 16px;">Hello {escape(name)},</p>
+<p style="margin:0 0 16px;">Your {escape(_product())} health report was downloaded on
+{escape(_when(when))}.</p>
+<p style="margin:0 0 16px;">The report contains your health information. Share it only with
+people you trust, such as your own doctor.</p>
+<p style="margin:0;color:{MUTED};">If you did not download it, change your password straight
+away (account menu, &ldquo;Change password&rdquo;, or &ldquo;Forgot password?&rdquo; on the
+<a href="{escape(base)}/login" style="color:{PRIMARY};">sign-in page</a>) and contact
+your administrator.</p>""",
+    )
+    return _message(to, f"Your {_product()} health report was downloaded", text, html)

@@ -3,6 +3,7 @@
 // invite representatives and care managers. The role choices come from the server, and the
 // server checks every action again: hiding an option here is presentation, not security.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BentoSplit } from "../layout";
 import { Ban, CheckCircle2, Clock3, MailCheck, MailPlus, MailX, RefreshCw, Send, TerminalSquare, UserPlus } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
@@ -336,8 +337,12 @@ export default function Invitations() {
       {devLink && <DevLink link={devLink} onClose={() => setDevLink(null)} />}
       <ErrorNote error={act.error} className="mb-4" />
 
-      <div className="grid items-start gap-6 xl:grid-cols-12">
-        <Card title="Send an invitation" description="Links work once and expire after 72 hours." className="xl:col-span-4">
+      {/* The form stays in view beside a long list; a short list grows to end level with it. */}
+      <BentoSplit
+        ratio="4/8"
+        longAside="stick"
+        main={
+        <Card title="Send an invitation" description="Links work once and expire after 72 hours.">
           {options.isLoading ? (
             <LoadingRows rows={3} label="Loading roles" />
           ) : options.error ? (
@@ -350,10 +355,10 @@ export default function Invitations() {
             </EmptyState>
           )}
         </Card>
-
+        }
+        aside={
         <Card
           flush
-          className="xl:col-span-8"
           title={seesAll ? "All invitations" : "Invitations you sent"}
         >
           {/* In the body rather than the card header, so it can scroll on narrow screens. */}
@@ -393,7 +398,8 @@ export default function Invitations() {
             />
           )}
         </Card>
-      </div>
+        }
+      />
     </>
   );
 }
