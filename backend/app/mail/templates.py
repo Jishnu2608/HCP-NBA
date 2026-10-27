@@ -226,23 +226,32 @@ message: your password has not been changed.</p>""",
     return _message(to, f"{code} is your {_product()} password reset code", text, html)
 
 
-def password_changed_email(to: str, name: str, when: datetime) -> EmailMessage:
+def password_changed_email(
+    to: str, name: str, when: datetime, *, by_reset_code: bool = True
+) -> EmailMessage:
+    """Notice after a password change: by a reset code (forgot password) or by the account
+    holder while signed in. Either way every session has ended."""
     base = get_settings().public_base_url.rstrip("/")
+    how = "using a password reset code" if by_reset_code else "from your signed-in account"
+    support = support_contact()
+    contact = f"the administrator at {support}" if support else "your administrator"
     text = (
         f"Hello {name},\n\n"
-        f"The password for your {_product()} account was changed on {_when(when)} using a "
-        "password reset code. Every signed-in session has been signed out.\n\n"
+        f"The password for your {_product()} account was changed on {_when(when)} {how}. "
+        "Every signed-in session has been signed out.\n\n"
         f"Sign in with your new password: {base}/login\n\n"
-        "If you did not do this, contact support straight away.\n"
+        "If you did not make this change, reset your password straight away with "
+        f'"Forgot password?" on the sign-in page ({base}/login) and contact {contact}.\n'
     )
     html = _frame(
         "Your password was changed",
         f"""<p style="margin:0 0 16px;">Hello {escape(name)},</p>
 <p style="margin:0 0 16px;">The password for your {escape(_product())} account was changed on
-{escape(_when(when))} using a password reset code. Every signed-in session has been signed
-out.</p>
+{escape(_when(when))} {escape(how)}. Every signed-in session has been signed out.</p>
 <p style="margin:0 0 16px;"><a href="{escape(base)}/login" style="color:{PRIMARY};">Sign in with
 your new password</a></p>
-<p style="margin:0;color:{MUTED};">If you did not do this, contact support straight away.</p>""",
+<p style="margin:0;color:{MUTED};">If you did not make this change, reset your password straight
+away with &ldquo;Forgot password?&rdquo; on the <a href="{escape(base)}/login"
+style="color:{PRIMARY};">sign-in page</a> and contact {escape(contact)}.</p>""",
     )
     return _message(to, f"Your {_product()} password was changed", text, html)

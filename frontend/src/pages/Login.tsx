@@ -6,6 +6,7 @@ import { mayOpen } from "../routes";
 import { Alert, Button, ErrorNote, PasswordField, TextField } from "../ui";
 import AuthLayout from "./AuthLayout";
 import { ForgotPasswordDialog } from "./ForgotPassword";
+import { emailHint } from "../emailSuggest";
 
 export default function Login() {
   const { login } = useAuth();
@@ -20,6 +21,8 @@ export default function Login() {
   const [recovered, setRecovered] = useState(false);
   // Set when a signed-out visitor opened an app page (or a session ended): a 401.
   const signinRequired = (location.state as { reason?: string } | null)?.reason === "signin_required";
+  // After a signed-in password change, which ends every session.
+  const passwordChanged = (location.state as { reason?: string } | null)?.reason === "password_changed";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -60,6 +63,11 @@ export default function Login() {
           <span className="text-ok">Sign in with your new password.</span>
         </Alert>
       )}
+      {passwordChanged && (
+        <Alert tone="ok" title="Password changed" className="mb-6">
+          You have been signed out everywhere. Sign in with your new password.
+        </Alert>
+      )}
       {signinRequired && (
         <Alert tone="info" title="Please sign in to continue" className="mb-6">
           <span className="text-info">
@@ -75,6 +83,7 @@ export default function Login() {
           inputMode="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
+          hint={emailHint(email, setEmail)}
           required
           autoFocus
         />

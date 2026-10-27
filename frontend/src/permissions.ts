@@ -48,6 +48,7 @@ export const P = {
   PRIVACY_MANAGE: "privacy:manage",
   HANDOFF_EXPORT: "handoff:export",
   SELF_ACCOUNT_RECOVERY: "self:account:recover",
+  SELF_CREDENTIAL_CHANGE: "self:password:change",
   AI_CASE_BRIEF: "ai:case_brief",
   AI_DECISION_TRACE: "ai:decision_trace",
   AI_ENGAGEMENT_BRIEF: "ai:engagement_brief",

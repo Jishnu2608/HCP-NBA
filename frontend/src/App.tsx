@@ -2,6 +2,7 @@ import {
   ChevronDown,
   ChevronsLeft,
   ChevronsRight,
+  KeyRound,
   LogOut,
   Menu,
   ShieldCheck,
@@ -21,6 +22,8 @@ import Reaccept from "./pages/Reaccept";
 
 const RestrictedPrivacy = lazy(() => import("./pages/Privacy"));
 import Login from "./pages/Login";
+import { ChangePasswordDialog } from "./pages/ChangePassword";
+import { P } from "./permissions";
 import Signup from "./pages/Signup";
 import VerifyOtp from "./pages/VerifyOtp";
 import type { Permission } from "./permissions";
@@ -210,9 +213,10 @@ function SidebarBrand({ collapsed }: { collapsed: boolean }) {
 
 /** Account menu in the top bar: who is signed in, with which role, and sign-out. */
 function AccountMenu() {
-  const { user, logout } = useAuth();
+  const { user, logout, can } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [changing, setChanging] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const hide = () => playExit([menu.current], () => setOpen(false), { y: -4 });
@@ -270,6 +274,19 @@ function AccountMenu() {
               {user.professionally_verified && " · Verified"}
             </div>
           </div>
+          {can(P.SELF_CREDENTIAL_CHANGE) && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                setChanging(true);
+              }}
+              className="flex w-full items-center gap-2.5 border-b border-line px-4 py-3 text-sm font-medium text-ink hover:bg-subtle"
+            >
+              <KeyRound className="h-4 w-4 text-ink-subtle" aria-hidden /> Change password
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -279,6 +296,15 @@ function AccountMenu() {
             <LogOut className="h-4 w-4 text-ink-subtle" aria-hidden /> Sign out
           </button>
         </div>
+      )}
+      {changing && (
+        <ChangePasswordDialog
+          onClose={() => setChanging(false)}
+          onChanged={() =>
+            // The server has already ended every session; this clears the local account.
+            void logout().then(() => navigate("/login", { replace: true, state: { reason: "password_changed" } }))
+          }
+        />
       )}
     </div>
   );

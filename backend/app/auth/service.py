@@ -29,7 +29,7 @@ from app.core.config import get_settings
 from app.core.permissions import PUBLIC_SIGNUP_ROLE, ROLE_HOME, permissions_for
 from app.core.security import fingerprint, hash_password, needs_rehash, verify_password
 from app.legal import consents
-from app.mail.templates import account_exists_email
+from app.mail.templates import account_exists_email, password_changed_email
 from app.mail.transport import get_mailer
 from app.maintenance import purge_expired
 from app.models import User
@@ -463,6 +463,57 @@ def login(
     ratelimit.clear(db, "login_fail_email", email_key(email))
     purge_expired(db)
     return _signed_in(db, user, user_agent)
+
+
+def change_password(db: Session, user: User, current: str, password: str, confirm: str) -> None:
+    """A signed-in account holder changes their own password (the caller has checked
+    `self:password:change`). The current password must be right; wrong ones count towards a
+    per-account limit, counted before the slow check (as at sign-in) and taken back on
+    success. On success every session of the account ends, this one included, and the
+    owner is told by email. Passwords are never logged, audited or returned."""
+    key = str(user.id)
+    ratelimit.check(db, "password_change_account", key)
+    validate_password(password, confirm)
+    if password == current:
+        raise AuthError(
+            422, "password_reused", "Choose a password different from your current one."
+        )
+    stored_hash = user.password_hash
+    attempt = ratelimit.record(db, "password_change_account", key)
+    db.commit()  # the connection goes back to the pool while the hashes are computed
+    current_ok = verify_password(current, stored_hash)
+    new_hash = hash_password(password) if current_ok else None
+    # Read again after the wait: a password changed or an account disabled meanwhile counts.
+    user = db.get(User, user.id, populate_existing=True)
+    if user is None or user.status != AccountStatus.ACTIVE:
+        raise AuthError(403, "forbidden", "Your account is not permitted to do this.")
+    if not current_ok or new_hash is None or user.password_hash != stored_hash:
+        audit.record(
+            db, "password_change_failed", "user", user.id, actor=user.username,
+            actor_role=user.role, detail={"reason": "wrong_current_password"},
+        )  # fmt: skip
+        raise AuthError(400, "wrong_password", "Your current password is incorrect.")
+    ratelimit.forget(db, [attempt])
+    user.password_hash = new_hash
+    # Outstanding tokens stop working and every session ends, this browser's too.
+    user.token_version += 1
+    sessions.revoke_all(db, user)
+    now = utcnow()
+    audit.record(
+        db, "password_changed", "user", user.id, actor=user.username, actor_role=user.role,
+        detail={"sessions_ended": True},
+    )  # fmt: skip
+    db.flush()
+    mailer = get_mailer()
+    if mailer is not None:
+        try:
+            mailer.deliver(
+                password_changed_email(user.email, user.display_name, now, by_reset_code=False)
+            )
+        except Exception as exc:  # noqa: BLE001 - the password change itself has succeeded
+            log.error(
+                "Could not send password-changed notice to user %s: %s", user.id, type(exc).__name__
+            )
 
 
 def logout(db: Session, user: User, session_token: str | None) -> None:

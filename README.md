@@ -437,7 +437,7 @@ Each concern sits behind an interface, so each is a replacement rather than a re
 
 **Accounts and privacy**
 - Email is the only channel for codes and invitations. Real delivery was checked once with Gmail (sign-up code and an accepted HCP invitation) and has no automated test; a personal mailbox has sending limits, so hosted use needs a transactional email service.
-- No MFA and no signed-in password change. Forgot password works by emailed code for every role except the administrator, whose password the operator resets (`python -m app.auth.rotate`). There is deliberately no permanent lockout: time-limited rate limits slow repeated failures.
+- No MFA. Every role except the administrator can change its password while signed in (account menu, **Change password**; the current password is required and every session ends) or reset it by emailed code; the operator resets the administrator's password (`python -m app.auth.rotate`). There is deliberately no permanent lockout: time-limited rate limits slow repeated failures.
 - Signing in to an unverified account with its correct password answers "verify your email", so anyone holding that password can tell the account exists.
 - A professional cannot be invited to an email that already has a patient account. Only patient accounts can be deleted; professional accounts can be disabled. Correction and restriction requests are handled by a person.
 - No guardian or parental-consent flow for minors, and no consent or opt-out model for content sent to healthcare professionals.

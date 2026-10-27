@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ApiError } from "../api";
 import { ResidenceFields } from "../legal";
 import { PasswordField, TextField } from "../ui";
+import { emailHint } from "../emailSuggest";
 
 export interface AccountValues {
   name: string;
@@ -135,7 +136,7 @@ export function AccountFields({
         hint={
           emailFixed
             ? "Set by your invitation. The verification code is sent here."
-            : "We send a verification code to this address."
+            : emailHint(values.email, (email) => setValues({ ...values, email }), "We send a verification code to this address.")
         }
       />
       <div className="hidden sm:block" aria-hidden />

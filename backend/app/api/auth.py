@@ -13,7 +13,7 @@ from pydantic import Field
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.background import BackgroundTask
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permission
 from app.api.schemas import StrictBody
 from app.auth import recovery, service
 from app.auth.errors import AuthError
@@ -23,6 +23,7 @@ from app.auth.sessions import SESSION_COOKIE, VERIFY_COOKIE, Decoy, sessions
 from app.core import ratelimit
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.core.permissions import Permission
 from app.core.security import token_hash
 from app.models import User
 
@@ -218,6 +219,33 @@ def login(body: LoginBody, request: Request, db: Session = Depends(get_db)) -> J
     ratelimit.check(db, "login_fail_email", service.email_key(body.email))
     sessions.revoke(db, request.cookies.get(SESSION_COOKIE))
     return run(db, lambda: service.login(db, body.email, body.password, _agent(request), ip))
+
+
+class PasswordChangeBody(StrictBody):
+    current_password: str = Field(max_length=128)
+    password: str = Field(max_length=128)
+    confirm_password: str = Field(max_length=128)
+
+
+@router.post("/password")
+def change_password(
+    body: PasswordChangeBody,
+    user: User = Depends(require_permission(Permission.SELF_CREDENTIAL_CHANGE)),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    """Change one's own password while signed in. Ends every session, this one included:
+    the answer clears the session cookie, and the next request needs the new password."""
+    try:
+        service.change_password(
+            db, user, body.current_password, body.password, body.confirm_password
+        )
+    except AuthError:
+        db.commit()  # a wrong current password still counts, and is audited
+        raise
+    db.commit()
+    response = JSONResponse({"changed": True, "signed_out": True})
+    clear_session_cookie(response)
+    return response
 
 
 @router.post("/logout")

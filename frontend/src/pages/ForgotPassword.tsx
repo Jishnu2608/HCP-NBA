@@ -14,6 +14,7 @@ import { ApiError, post } from "../api";
 import type { Json } from "../api";
 import { Alert, Button, ErrorNote, PasswordField, TextField, cx, keepFocusInside } from "../ui";
 import { CodeInput } from "./VerifyOtp";
+import { emailHint } from "../emailSuggest";
 
 type Step = "email" | "code" | "password" | "done";
 
@@ -28,7 +29,7 @@ export const passwordRules = (password: string) => [
 
 /** A centred modal: focus moves in, stays in (Tab), Escape and the backdrop close it, and
  *  focus returns to whatever opened it. */
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const closeRef = useRef(onClose);
@@ -234,6 +235,7 @@ export function ForgotPasswordDialog({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             error={emailError ?? undefined}
+            hint={emailHint(email, setEmail)}
             required
             autoFocus
           />

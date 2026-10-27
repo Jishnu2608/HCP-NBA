@@ -33,6 +33,7 @@ import {
 } from "../ui";
 import type { Column, Tone } from "../ui";
 import { SpecialtyPicker, specialtyText } from "./HealthForms";
+import { emailHint } from "../emailSuggest";
 
 interface RoleOption {
   role: string;
@@ -174,7 +175,11 @@ function InviteForm({ roles, onSent }: { roles: RoleOption[]; onSent: (devLink?:
         onChange={(e) => setEmail(e.target.value)}
         onBlur={() => setTouched(true)}
         error={touched && emailProblem}
-        hint="The invitation, and later the verification code, go only to this address. The role cannot be changed by the recipient."
+        hint={emailHint(
+          email,
+          setEmail,
+          "The invitation, and later the verification code, go only to this address. The role cannot be changed by the recipient.",
+        )}
         required
       />
       <ErrorNote error={send.error} />

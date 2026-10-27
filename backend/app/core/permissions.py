@@ -85,6 +85,9 @@ class Permission(StrEnum):
     # Recover one's own password by email code (auth/recovery.py). Every role except the
     # administrator, whose recovery is a separate, operator procedure (app.auth.rotate).
     SELF_ACCOUNT_RECOVERY = "self:account:recover"
+    # Change one's own password while signed in, proving the current one (auth/service.py).
+    # Every role except the administrator, whose password the operator rotates (app.auth.rotate).
+    SELF_CREDENTIAL_CHANGE = "self:password:change"
     # Export approved recommendations and their delivery outcomes for a CRM or automation
     # system (integration/crm.py), within the reader's own recommendation scope.
     HANDOFF_EXPORT = "handoff:export"
@@ -159,6 +162,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,
+            P.SELF_CREDENTIAL_CHANGE,
             P.AI_COMPLIANCE_SUMMARY,
         }
     ),
@@ -174,6 +178,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,
+            P.SELF_CREDENTIAL_CHANGE,
         }
     ),
     Role.CARE_MANAGER: frozenset(
@@ -193,6 +198,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,
+            P.SELF_CREDENTIAL_CHANGE,
         }
     ),
     # An HCP may bring in the representative and care manager they work with. Never an MLR
@@ -210,6 +216,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,
+            P.SELF_CREDENTIAL_CHANGE,
         }
     ),
     Role.PATIENT: frozenset(
@@ -221,6 +228,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,
+            P.SELF_CREDENTIAL_CHANGE,
         }
     ),
 }

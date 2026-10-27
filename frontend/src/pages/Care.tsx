@@ -53,6 +53,7 @@ import {
   CopyButton,
 } from "../ui";
 import type { Column } from "../ui";
+import { emailHint } from "../emailSuggest";
 import {
   CareTeam,
   ConditionForm,
@@ -1236,6 +1237,7 @@ function PortalAccess({ patientId, portal, onInvited }: { patientId: string; por
             autoComplete="off"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            hint={emailHint(email, setEmail)}
             className="min-w-0 flex-1"
           />
           <Button type="submit" variant="primary" busy={invite.isPending} className="h-11 w-full shrink-0 sm:w-auto">
