@@ -179,3 +179,36 @@ def test_demo_patient_account_is_unlinked_but_the_demo_record_stays(env):
     assert db.scalar(
         select(func.count()).select_from(PatientTherapy).where(PatientTherapy.patient_id == pid)
     )
+
+
+def test_deleting_a_patient_with_a_health_goal_plan_removes_it_all(env):
+    """Plan, tracked measures, readings, check-ins, coins and the board opt-in all reference
+    the patient record: deletion must remove them too, not fail and keep everything."""
+    from test_hcp_journey import cm_headers
+
+    from app.models import (
+        CarePlan,
+        CarePlanMeasure,
+        CheckIn,
+        CoinLedger,
+        HealthReading,
+        LeaderboardProfile,
+    )
+
+    client, db = env
+    session = join(client, "plan.erase@example.org")
+    me, pid = as_user(session), session["user"]["patient_id"]
+    plan = {"measures": [{"key": "blood_pressure"}], "medication_check": True, "checkin_quota": 1}
+    made = client.put(
+        f"/api/care/patients/{pid}/plan", json=plan, headers=cm_headers(client, db, pid)
+    )
+    assert made.status_code == 200, made.text
+    reading = {"measure": "blood_pressure", "values": {"systolic": 121, "diastolic": 79}}
+    assert client.post("/api/me/readings", json=reading, headers=me).status_code == 201
+    assert client.put("/api/me/board", json={"opted_in": True}, headers=me).status_code == 200
+    models = (CarePlan, CarePlanMeasure, HealthReading, CheckIn, CoinLedger, LeaderboardProfile)
+    assert all(db.scalar(select(m).where(m.patient_id == pid)) for m in models)
+    deleted = delete(client, session["user"]["id"], "plan.erase@example.org")
+    assert deleted.status_code == 200, deleted.text
+    assert db.get(Patient, pid) is None
+    assert not any(db.scalar(select(m).where(m.patient_id == pid)) for m in models)

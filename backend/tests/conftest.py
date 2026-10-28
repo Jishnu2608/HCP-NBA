@@ -52,6 +52,8 @@ class ApiClient(TestClient):
 
     def __init__(self, application, **kwargs):
         self.csrf = new_csrf_token()
+        # A browser on this computer, as in a local run (on-screen codes are shown only there).
+        kwargs.setdefault("client", ("127.0.0.1", 50000))
         super().__init__(application, **kwargs)
 
     def request(self, method, url, **kwargs):

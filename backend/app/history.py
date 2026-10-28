@@ -8,7 +8,9 @@ rebuild never silently drops history.
 
 `archived_entries` is the read side for auditors: structural fields always, free text only where
 the row does not concern a patient (patient PII rules, Master_Build rule 69, apply to archived
-rows too; the archived patient record may no longer exist to decide who may see it).
+rows too; the archived patient record may no longer exist to decide who may see it). Readers
+without `audit:read:identified` get the same masking as the live audit (`serializers.redact`:
+emails and patient / HCP ids masked anywhere in the entity id, actor, reason and detail).
 """
 
 import uuid
@@ -22,6 +24,7 @@ from app.core.db import has_table, present_tables
 from app.core.permissions import Permission, can
 from app.models import AiGeneration, AuditLog, HistoryArchive, Job, User
 from app.services.errors import Forbidden
+from app.services.serializers import redact
 
 # Tables whose rows are history, never demo data. Order: audit first.
 PROTECTED = (AuditLog, AiGeneration, Job)
@@ -135,6 +138,10 @@ def archived_entries(
                 item["withheld"] = True
             else:
                 item |= {"reason": data.get("reason"), "detail": data.get("detail")}
+            if not identified:
+                for key in ("actor", "reason", "detail"):
+                    if key in item:
+                        item[key] = redact(item[key])
         else:
             keep = ("operation", "status", "failure", "mode", "kind", "requested_at",
                     "finished_at", "started_at", "duration_ms", "provider", "model")  # fmt: skip

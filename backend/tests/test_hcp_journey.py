@@ -388,3 +388,76 @@ def test_audit_rows_name_the_account_not_just_the_email(env, mira):
     assert rows and all(r.actor_user_id == mira["session"]["user"]["id"] for r in rows)
     audit = client.get("/api/audit", params={"limit": 5}, headers=auth(client, "admin")).json()
     assert "actor_user_id" in audit["items"][0]
+
+
+# --- Security review: hcp-options request binding and care-team lifecycle -----------------
+
+
+def _cm_id(db, pid) -> int:
+    return db.scalar(
+        select(CareManagerPatient.care_manager_user_id).where(CareManagerPatient.patient_id == pid)
+    )
+
+
+def test_hcp_options_never_show_decline_reasons_of_another_patients_consultation(env, mira):
+    client, db = env
+    other = patient_with_diabetes(client, db, "decline.other@example.org")
+    assert route(client, other, mira["hcp_id"]).status_code == 200
+    client.post(
+        f"/api/me/consultations/{other['request']}/respond",
+        json={"response": "decline", "note_to_care_team": "MARKER-DECLINE-5150"},
+        headers=mira["h"],
+    )
+    # A patient of the other care manager.
+    mine = next(
+        p
+        for p in (
+            patient_with_diabetes(client, db, f"decline.mine{n}@example.org") for n in range(6)
+        )
+        if _cm_id(db, p["pid"]) != _cm_id(db, other["pid"])
+    )
+    response = client.get(
+        f"/api/care/patients/{mine['pid']}/hcp-options",
+        params={"condition_id": mine["condition"], "request_id": other["request"]},
+        headers=mine["cm"],
+    )
+    assert response.status_code == 404
+    assert "MARKER-DECLINE-5150" not in response.text
+
+
+def _sees_unmasked(db, hcp_id, pid) -> bool:
+    from app.core.pii import PatientViewer
+
+    return PatientViewer(db, db.scalar(select(User).where(User.hcp_id == hcp_id))).sees(pid)
+
+
+@pytest.mark.parametrize("how", ["withdraw", "reroute", "specialty"])
+def test_a_consultation_taken_from_the_hcp_leaves_no_care_team_link(env, mira, how):
+    client, db = env
+    p = patient_with_diabetes(client, db, f"unroute.{how}@example.org")
+    hcp_id = mira["hcp_id"]
+    if how == "specialty":
+        hcp_id = onboard_hcp(client, "unroute.spec@example.org", [ENDO])["user"]["hcp_id"]
+    assert route(client, p, hcp_id).status_code == 200
+    assert db.get(PatientHcp, (p["pid"], hcp_id)) is not None
+    assert _sees_unmasked(db, hcp_id, p["pid"])
+    if how == "withdraw":
+        done = client.patch(
+            f"/api/care/requests/{p['request']}",
+            json={"status": "closed", "resolution": "Seen in person instead."},
+            headers=p["cm"],
+        )
+    elif how == "reroute":
+        other = onboard_hcp(client, "unroute.next@example.org", [ENDO], name="Noor Shah")
+        done = route(client, p, other["user"]["hcp_id"])
+    else:
+        hcp_user = db.scalar(select(User).where(User.hcp_id == hcp_id))
+        done = client.put(
+            f"/api/admin/users/{hcp_user.id}/specialties",
+            json={"specialties": [CARDIO]},
+            headers=auth(client, "admin"),
+        )
+        assert done.json()["consultations_returned"] == 1
+    assert done.status_code == 200, done.text
+    assert db.get(PatientHcp, (p["pid"], hcp_id)) is None
+    assert not _sees_unmasked(db, hcp_id, p["pid"])

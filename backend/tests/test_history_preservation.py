@@ -234,6 +234,25 @@ def test_postgres_refuses_to_change_or_delete_archived_history():
 
 
 @pg
+def test_postgres_lets_only_erasure_anonymise_archived_rows():
+    from app.core import history_guard
+
+    db = new_session()
+    db.add(HistoryArchive(reset_id="r", table_name="audit_log", original_id=1, row={"a": 1}))
+    db.commit()
+    history_guard.allow_erasure(db)
+    db.execute(text("""UPDATE history_archive SET row = '{"a": 2}'"""))
+    with pytest.raises(Exception, match="append-only"):
+        db.execute(text("DELETE FROM history_archive"))
+    db.rollback()
+    # The flag is transaction-local: the next transaction is strict again.
+    with pytest.raises(Exception, match="append-only"):
+        db.execute(text("UPDATE history_archive SET row = '{}'"))
+    db.rollback()
+    db.close()
+
+
+@pg
 def test_postgres_refuses_to_delete_audit_rows_that_were_not_archived():
     db = new_session()
     db.add(AuditLog(ts=utcnow(), entity_type="user", entity_id="1", action="x", actor="a",
@@ -256,3 +275,64 @@ def test_postgres_refuses_to_delete_audit_rows_that_were_not_archived():
     assert db.scalar(select(func.count()).select_from(AuditLog)) == 0
     assert db.scalar(select(func.count()).select_from(HistoryArchive)) == 1
     db.close()
+
+
+# --- Archived audit rows: masking for non-identified readers, and erasure -------------------
+
+SYNTHETIC_EMAIL = "erin.archive@example.org"
+
+
+def _identifying_row(db, email=SYNTHETIC_EMAIL, patient_id="PAT_R009901", user_id="9901"):
+    """Shaped like an administrator's `assignments_changed` row on a patient account."""
+    db.add(
+        AuditLog(ts=utcnow(), entity_type="user", entity_id=user_id, action="assignments_changed",
+                 actor="admin@admin.com", actor_role="admin", reason=f"Reassigned {email}",
+                 detail={"account": email, "before": {"id": patient_id}, "hcp_id": "HCP_000001"})
+    )  # fmt: skip
+    db.commit()
+
+
+def test_archived_audit_is_masked_like_the_live_audit_for_non_identified_readers(env):
+    client, db = env
+    _identifying_row(db)
+    live = client.get("/api/audit", headers=auth(client, "compliance1")).text
+    assert SYNTHETIC_EMAIL not in live and "PAT_R009901" not in live  # the live audit masks
+    history.archive_history(db, "masking")
+    db.commit()
+    archived = client.get("/api/audit/archive", headers=auth(client, "compliance1"))
+    assert archived.status_code == 200
+    for value in (SYNTHETIC_EMAIL, "PAT_R009901", "HCP_000001"):
+        assert value not in archived.text
+    row = next(i for i in archived.json()["items"] if i["action"] == "assignments_changed")
+    assert row["detail"]["account"] == "[email]" and "[email]" in row["reason"]
+    # Readers allowed to identify still see the archived row as it was.
+    admin = client.get("/api/audit/archive", headers=auth(client, "admin")).text
+    assert SYNTHETIC_EMAIL in admin
+
+
+def test_erasure_also_anonymises_the_archived_copies_of_audit_rows(env):
+    from conftest import ADULT_DOB, PASSWORD, PATIENT_AGREEMENTS, challenge_of, signed_in, verify
+
+    client, db = env
+    email = "archived.erase@example.org"
+    body = {
+        "name": "Archie Erased", "email": email, "date_of_birth": ADULT_DOB, "password": PASSWORD,
+        "confirm_password": PASSWORD, **PATIENT_AGREEMENTS,
+    }  # fmt: skip
+    session = signed_in(verify(client, challenge_of(client.post("/api/auth/signup", json=body))))
+    uid, pid = session["user"]["id"], session["user"]["patient_id"]
+    _identifying_row(db, email=email, patient_id=pid, user_id=str(uid))
+    history.archive_history(db, "before-erasure")
+    db.commit()
+    deleted = client.request(
+        "DELETE", f"/api/admin/users/{uid}", json={"confirm_email": email},
+        headers=auth(client, "admin"),
+    )  # fmt: skip
+    assert deleted.status_code == 200, deleted.text
+    archived = client.get("/api/audit/archive", headers=auth(client, "admin")).text
+    assert email not in archived and pid not in archived
+    stored = [r.row for r in db.scalars(select(HistoryArchive))]
+    assert not any(email in str(r) or pid in str(r) for r in stored)
+    row = next(r for r in stored if r.get("action") == "assignments_changed" and
+               r.get("actor") == "admin@admin.com" and "deleted patient" in str(r))  # fmt: skip
+    assert row["entity_id"] == f"deleted patient #{uid}"

@@ -4,6 +4,7 @@ Professional accounts are created through invitations here (see test_invitations
 invitation rules themselves).
 """
 
+import secrets
 from datetime import timedelta
 
 import pytest
@@ -657,3 +658,23 @@ def test_registered_accounts_survive_a_demo_reset(env):
     uid = account_id(db, "new.cm@example.org")
     detail = client.get(f"/api/admin/users/{uid}", headers=auth(client, "admin")).json()
     assert [p["role"] for p in detail["lineage"]] == ["admin", "care_manager"]
+
+
+# Generated per run, like PASSWORD (no credential-like literal in the repository).
+OTHER_PASSWORD = f"Ot-{secrets.token_urlsafe(10)}7"
+
+
+def test_restarting_someone_elses_pending_signup_cannot_take_the_account(env):
+    """A second sign-up for an unverified address may restart it, but the first
+    registrant's verification is then void: no one ends up holding both the newest code
+    (sent to the mailbox) and a token that accepts it with someone else's password."""
+    client, db = env
+    email = "pending.victim@example.org"
+    victim = challenge_of(register(client, email, name="Real Owner"))
+    attacker = challenge_of(register(ApiClient(app), email, password=OTHER_PASSWORD))
+    # The owner enters the newest code from their inbox in their own (older) session.
+    stale = verify(client, victim, attacker["dev_otp"])
+    assert stale.status_code == 401 and code_of(stale) == "verification_expired"
+    user = db.scalar(select(User).where(User.email == email))
+    assert not user.verified
+    assert login_as(ApiClient(app), email, OTHER_PASSWORD).status_code != 200

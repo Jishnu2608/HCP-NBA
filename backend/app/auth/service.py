@@ -238,7 +238,10 @@ def signup(
             hash_password(password)
             return _decoy(db, email)
         # An unfinished sign-up for this address: start it again with the new details.
-        # Nothing is activated until the code sent to the inbox is entered.
+        # Nothing is activated until the code sent to the inbox is entered, and only through
+        # this request's verification: earlier verification tokens stop working, so whoever
+        # started it before cannot activate the account under these new credentials.
+        existing.token_version += 1
         existing.display_name = name
         existing.date_of_birth = dob
         existing.country, existing.region = country, region

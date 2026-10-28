@@ -11,6 +11,7 @@ browser sends an Origin (or Referer) it must be this site or an allowed origin.
 import base64
 import hashlib
 import hmac
+import ipaddress
 import logging
 import re
 import secrets
@@ -21,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.gzip import GZipMiddleware
 
-from app.core.config import get_settings
+from app.core.config import get_settings, request_from_this_computer
 from app.core.security import derived_key
 
 CSRF_COOKIE = "nba_csrf"
@@ -67,6 +68,21 @@ def origin_allowed(request: Request) -> bool:
         return True
     allowed = {_host_of(o.strip()) for o in get_settings().allowed_origins.split(",") if o.strip()}
     return host in allowed
+
+
+# Set by proxies and tunnels: a loopback peer that sends one is relaying someone else.
+FORWARDING_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
+
+
+def from_this_computer(request: Request) -> bool:
+    """The peer is a loopback address and nothing relayed the request. Uses the socket peer
+    only, never a forwarded address."""
+    host = request.client.host if request.client else ""
+    try:
+        loopback = ipaddress.ip_address(host.split("%")[0]).is_loopback
+    except ValueError:
+        return False
+    return loopback and not any(h in request.headers for h in FORWARDING_HEADERS)
 
 
 def _refuse(message: str) -> JSONResponse:
@@ -233,7 +249,11 @@ def install(app: FastAPI, index_html: Path) -> None:
                 and hmac.compare_digest(header, csrf_cookie or "")
             ):
                 return _refuse("Your session security check failed. Reload the page and try again.")
-        response = await call_next(request)
+        local = request_from_this_computer.set(from_this_computer(request))
+        try:
+            response = await call_next(request)
+        finally:
+            request_from_this_computer.reset(local)
         for name, value in headers.items():
             response.headers.setdefault(name, value)
         if not settings.is_local:

@@ -515,3 +515,20 @@ def test_requests_are_rate_limited(env, mailbox, monkeypatch):
     finally:
         ratelimit.reset(db)
         db.commit()
+
+
+@pytest.mark.parametrize(
+    "peer, headers",
+    [
+        (("192.168.1.50", 50000), {}),  # another device on the network
+        (("127.0.0.1", 50000), {"X-Forwarded-For": "203.0.113.9"}),  # a local tunnel or proxy
+    ],
+)
+def test_development_code_is_never_shown_to_a_remote_client(env, peer, headers):
+    """A local run without a mail server shows codes on screen, but only to a browser on this
+    computer: a request from the network, directly or through a local tunnel, never gets one."""
+    client, db = env
+    email = email_of(db, "cm02")
+    remote = ApiClient(app, client=peer)
+    response = remote.post(f"{BASE}/request", json={"email": email}, headers=headers)
+    assert "dev_otp" not in response.text

@@ -343,6 +343,8 @@ def answer_content(
         or i.target_type != TargetType.HCP
         or i.target_id != user.hcp_id
         or i.source != "nba"
+        # Visits and calls are the representative's record, not inbox material.
+        or i.channel not in INBOX_CHANNELS
     ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
     if i.intent is not None and i.intent == body.intent:

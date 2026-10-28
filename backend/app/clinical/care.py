@@ -940,7 +940,9 @@ def hcp_options(
         .limit(limit)
     ).all()
     label = vocabulary.condition_label(code, condition.other_text if condition else None)
-    declined = declines(db, request_id) if request_id else {}
+    # The consultation must be this patient's: its decline reasons are care-team notes.
+    request = _patient_request(db, patient, request_id)
+    declined = declines(db, request.id) if request else {}
     items = []
     for h, best in rows:
         matched = vocabulary.specialty_label(specialties[best])
@@ -1031,6 +1033,7 @@ def assign_hcp(
     # Routing makes the HCP part of the care team for this consultation. It never makes them
     # anyone's prescriber: that is recorded only when the care team says so (Confirm or Record
     # a medication).
+    previous = request.assigned_hcp_id if request is not None else None
     if request is not None:
         request.assigned_hcp_id = hcp.hcp_id
         request.handled_by_user_id = cm.id
@@ -1046,6 +1049,9 @@ def assign_hcp(
             set_status(request, CareRequestStatus.CLOSED)
             request.resolution = request.resolution or f"Routed to {out.hcp_name(hcp)}."
     db.flush()
+    if previous and previous != hcp.hcp_id:
+        # Re-routed before the first HCP answered: the consultation is no longer theirs.
+        _release_care_team_link(db, patient.patient_id, previous)
     _audit(
         db, cm, "hcp_assigned", patient.patient_id, hcp=hcp.hcp_id, specialties=sorted(held),
         condition=condition.condition if condition else None,
@@ -1121,8 +1127,9 @@ def respond_consultation(
 
 
 def _release_care_team_link(db: Session, patient_id: str, hcp_id: str) -> None:
-    """An HCP added to the care team only by a consultation they declined leaves it again:
-    no prescription, no other consultation, no advice of theirs ties them to the patient."""
+    """An HCP added to the care team only by a consultation that is no longer theirs
+    (declined, withdrawn, re-routed or returned) leaves it again, unless a prescription,
+    another open consultation or advice of theirs ties them to the patient."""
     link = db.get(PatientHcp, (patient_id, hcp_id))
     if link is None:
         return
@@ -1133,7 +1140,9 @@ def _release_care_team_link(db: Session, patient_id: str, hcp_id: str) -> None:
     )
     other_work = db.scalar(
         select(CareRequest.id).where(
-            CareRequest.patient_id == patient_id, CareRequest.assigned_hcp_id == hcp_id
+            CareRequest.patient_id == patient_id,
+            CareRequest.assigned_hcp_id == hcp_id,
+            CareRequest.status != CareRequestStatus.CLOSED,
         )
     )
     advised = db.scalar(
@@ -1203,6 +1212,8 @@ def return_unsuited_consultations(
         )  # fmt: skip
         _audit(db, actor, "consultation_returned", r.patient_id, request=r.id, hcp=hcp_id,
                why="specialty_changed")  # fmt: skip
+        db.flush()
+        _release_care_team_link(db, r.patient_id, hcp_id)
         count += 1
     return count
 
@@ -1223,6 +1234,8 @@ def return_consultations(db: Session, actor: User, hcp_id: str) -> int:
         r.resolution = (
             f"{out.hcp_name(hcp)} is no longer available; your care manager will arrange another."
         )
+        # The HCP stays on the care team, shown as unavailable (a disabled account cannot sign
+        # in); the patient and care manager still see who they were.
         _audit(db, actor, "consultation_returned", r.patient_id, request=r.id, hcp=hcp_id)
         count += 1
     return count
@@ -1282,9 +1295,13 @@ def update_request(
             request.resolution = outcome
     elif resolution is not None:
         request.resolution = _text(resolution, "resolution", 500)
+    withdrawn = request.status == CareRequestStatus.AWAITING_HCP and request.assigned_hcp_id
     set_status(request, status)
     request.handled_by_user_id = cm.id
     request.updated_at = utcnow()
+    if withdrawn:
+        db.flush()
+        _release_care_team_link(db, request.patient_id, request.assigned_hcp_id)
     _audit(db, cm, "care_request_updated", request.patient_id, request=request.id, status=status)
 
 

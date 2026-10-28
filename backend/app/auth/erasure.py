@@ -2,13 +2,15 @@
 
 Removes the account and, for a real patient, the patient record with everything recorded
 for it: medications, refills, conditions, care requests and notes, outreach consent,
-recommendations, messages and engine snapshots. A demo account on a generated record is
+recommendations, messages, engine snapshots, and the health goal plan with its readings,
+check-ins, coins and board opt-in. A demo account on a generated record is
 only unlinked: the record is demo data, not the person's.
 
 The audit trail keeps its rows (what happened, when, which member of staff acted), but
 the deleted person's email, name, account handle and patient id inside them are replaced
-by a neutral label. This is the one place application code changes audit rows; the change
-itself is recorded as `account_deleted` without any identifying value.
+by a neutral label, in the live audit log and in its copies in `history_archive` alike.
+This is the one place application code changes audit or archived rows; the change itself
+is recorded as `account_deleted` without any identifying value.
 
 Afterwards the same email can register again and gets a new account id and a new patient
 id (neither is ever reused), starting empty.
@@ -20,6 +22,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.auth.errors import AuthError
 from app.clinical import records
+from app.core import history_guard
 from app.core.db import has_table, present_tables
 from app.core.permissions import Permission, can
 from app.models import (
@@ -28,12 +31,19 @@ from app.models import (
     AuditLog,
     CareManagerPatient,
     CareNote,
+    CarePlan,
+    CarePlanMeasure,
     CareRequest,
+    CheckIn,
+    CoinLedger,
     Consent,
     ConsentRecord,
     FeatureSnapshot,
+    HealthReading,
+    HistoryArchive,
     Interaction,
     Invitation,
+    LeaderboardProfile,
     MedicationFill,
     MessageDraft,
     Nba,
@@ -110,6 +120,10 @@ def _delete_patient_data(db: Session, patient_id: str) -> dict:
         )
     for model in (AdherenceSnapshot, MedicationFill, PatientCondition, Consent):
         db.execute(delete(model).where(model.patient_id == patient_id))
+    # The health goal plan: check-ins point at readings, so they go first.
+    plan = (CheckIn, HealthReading, CoinLedger, LeaderboardProfile, CarePlanMeasure, CarePlan)
+    for model in plan:
+        db.execute(delete(model).where(model.patient_id == patient_id))
     db.execute(delete(PatientTherapy).where(PatientTherapy.patient_id == patient_id))
     db.execute(delete(PatientHcp).where(PatientHcp.patient_id == patient_id))
     db.execute(delete(CareManagerPatient).where(CareManagerPatient.patient_id == patient_id))
@@ -159,7 +173,37 @@ def _redact_audit(db: Session, user: User, patient_id: str | None, label: str) -
         row.actor = _redact(row.actor, secrets)[:64]
         row.reason = _redact(row.reason, secrets)
         row.detail = _redact(row.detail, secrets)
-    return len(rows)
+    return len(rows) + _redact_archive(db, user, secrets, label)
+
+
+def _redact_archive(db: Session, user: User, secrets: dict[str, str], label: str) -> int:
+    """The same replacement in archived copies (a demo rebuild copies audit, AI generation
+    and job rows unchanged). The archive stays append-only otherwise: rows are anonymised in
+    place, never removed, and only inside this transaction (`history_guard.allow_erasure`)."""
+    if not has_table(db, HistoryArchive.__tablename__):
+        return 0
+    text = cast(HistoryArchive.row, String)
+    matches = [text.contains(secret) for secret in secrets]
+    # Archived audit rows about the account itself carry only its number.
+    about_account = (HistoryArchive.table_name == AuditLog.__tablename__) & text.contains(
+        str(user.id)
+    )
+    changed = 0
+    for archived in db.scalars(select(HistoryArchive).where(or_(about_account, *matches))):
+        row = dict(archived.row or {})
+        if (
+            archived.table_name == AuditLog.__tablename__
+            and row.get("entity_type") == "user"
+            and row.get("entity_id") == str(user.id)
+        ):
+            row["entity_id"] = label[:32]
+        row = _redact(row, secrets)
+        if row != archived.row:
+            if not changed:
+                history_guard.allow_erasure(db)
+            archived.row = row
+            changed += 1
+    return changed
 
 
 def erase_patient(

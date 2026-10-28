@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
@@ -14,6 +15,12 @@ DATABASE_FILES = {
     "ai": DATA_DIR / "nba_demodb_ai.db",
 }
 
+
+# Whether the request being handled came straight from this computer (set per request by
+# http_security). Work outside a request, such as an operator command, runs on this computer.
+request_from_this_computer: ContextVar[bool] = ContextVar(
+    "request_from_this_computer", default=True
+)
 
 # The only model providers a process may be configured with (local inference, or none).
 AI_PROVIDERS = frozenset({"ollama", "off"})
@@ -297,8 +304,15 @@ class Settings(BaseSettings):
 
     @property
     def show_development_codes(self) -> bool:
-        """An on-screen one-time code is allowed only for a local run without a mail server."""
-        return self.demo_mode and self.is_local and not self.smtp_host
+        """An on-screen one-time code is allowed only for a local run without a mail server, and
+        only to a browser on this computer: never to another device on the network or to a
+        request relayed by a proxy or tunnel, whatever the environment variables say."""
+        return (
+            self.demo_mode
+            and self.is_local
+            and not self.smtp_host
+            and request_from_this_computer.get()
+        )
 
     def secret(self, name: str) -> str:
         """A required secret, or a clear error naming the variable that is missing."""

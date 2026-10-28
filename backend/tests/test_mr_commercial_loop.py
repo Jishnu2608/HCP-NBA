@@ -355,3 +355,30 @@ def test_demo_population_unaffected():
     db = new_session()
     generate(db, GenConfig(seed=3, n_patients=60, n_hcps=12, n_reps=2, n_care_managers=1))
     assert db.scalar(select(HcpTask)) is None
+
+
+def test_hcp_cannot_answer_a_representatives_visit_as_inbox_material(env):
+    """A visit or call is the representative's record, never an inbox item: the HCP's
+    intent route refuses it like any message that is not theirs, so the representative's
+    outcome and note stay as logged."""
+    _, db, _ = env
+    hcp_id = db.scalar(select(User.hcp_id).where(User.username == "hcp0002"))
+    # As delivery.send records an approved visit recommendation: addressed to the HCP, from
+    # the engine, waiting for the representative to log the outcome.
+    visit = Interaction(
+        target_type="HCP", target_id=hcp_id, channel="rep_visit", type="detail",
+        int_ts=datetime.combine(clock.today(), time(10)), outcome="pending", source="nba",
+        note="Rep note: asked for dosing data",
+    )  # fmt: skip
+    db.add(visit)
+    db.commit()
+    inbox = call(env, "hcp", "GET", "/api/me/inbox").json()
+    assert visit.id not in [m["id"] for m in inbox]
+    r = call(
+        env, "hcp", "POST", f"/api/me/inbox/{visit.id}/intent",
+        json={"intent": "not_now", "note": "overwritten"},
+    )  # fmt: skip
+    assert r.status_code == 404
+    db.refresh(visit)
+    assert visit.note == "Rep note: asked for dosing data"
+    assert visit.outcome == "pending" and visit.intent is None

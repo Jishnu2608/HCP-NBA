@@ -255,7 +255,7 @@ cd ../backend && .venv/bin/python -m app.bootstrap && .venv/bin/alembic upgrade 
 
 ### Viewing it on a phone
 
-The server listens only on this computer by default. To open it from a phone on the same, trusted Wi-Fi, start it with `--host 0.0.0.0`, allow port 8000 for private networks in the firewall, and open `http://<computer's IPv4 address>:8000` on the phone. Stop it when done; anyone on that network can reach the sign-in page while it runs.
+The server listens only on this computer by default. To open it from a phone on the same, trusted Wi-Fi, start it with `--host 0.0.0.0`, allow port 8000 for private networks in the firewall, and open `http://<computer's IPv4 address>:8000` on the phone. Stop it when done; anyone on that network can reach the sign-in page while it runs. On-screen codes and invitation links are shown only to a browser on the computer itself, never to another device or through a proxy or tunnel: to sign up or reset a password from the phone, configure the mail server (`NBA_SMTP_*`).
 
 ### Client addresses behind a proxy
 
@@ -297,7 +297,7 @@ Set through `NBA_`-prefixed environment variables or `.env`. Names only; see [.e
 | `NBA_JWT_SECRET` | Master signing secret (verification step, CSRF, code hashing). Required. |
 | `NBA_ADMIN_EMAIL`, `NBA_ADMIN_PASSWORD` | The administrator account. Password required. |
 | `NBA_SEED_DEMO_ACCOUNTS`, `NBA_DEMO_PASSWORD` | Whether demo accounts are created with the synthetic data, and their password |
-| `NBA_DEMO_MODE` | Allows on-screen codes and invitation links in a local run without a mail server |
+| `NBA_DEMO_MODE` | Allows on-screen codes and invitation links in a local run without a mail server, to a browser on this computer only (never to another device, or to a request relayed by a proxy or tunnel) |
 | `NBA_SMTP_*` | Mail server for codes and invitations (emails point people to their administrator; no contact address is shown) |
 | `NBA_PUBLIC_BASE_URL`, `NBA_INVITATION_TTL_HOURS` | Start of links in emails; invitation lifetime |
 | `NBA_ENVIRONMENT` | `local` by default. Anything else turns on Secure cookies and HSTS and turns off the API reference and on-screen codes |

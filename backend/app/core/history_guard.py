@@ -1,6 +1,9 @@
 """Database-level protection of history (audit FULL_AUDIT_v1, P1-02). PostgreSQL only.
 
-- `history_archive`: no UPDATE, DELETE or TRUNCATE, ever.
+- `history_archive`: no DELETE or TRUNCATE, ever, and no UPDATE except inside a transaction
+  that erases a patient account (`allow_erasure` sets the transaction-local flag
+  `nba.erasure`): erasure anonymises the deleted person's identifiers in archived copies the
+  same way it does in `audit_log` (Master_Build section 8).
 - `audit_log`: no TRUNCATE; DELETE only inside a transaction that first archived the rows
   (`archive_history` sets the transaction-local flag `nba.history_archived`). UPDATE stays allowed:
   account erasure anonymises a deleted patient's rows in place (Master_Build section 8).
@@ -15,15 +18,31 @@ from sqlalchemy import event, text
 from app.core.db import Base
 
 ARCHIVED_FLAG = "nba.history_archived"
+ERASURE_FLAG = "nba.erasure"
 
-STATEMENTS = (
+# The archive trigger function. The migration that introduced the erasure exception replaces
+# the function in place with this text; the triggers themselves stay as they are.
+ARCHIVE_FUNCTION = """
+    CREATE OR REPLACE FUNCTION nba_history_archive_immutable() RETURNS trigger AS $$
+    BEGIN
+        IF TG_OP = 'UPDATE' AND coalesce(current_setting('nba.erasure', true), '') = 'yes' THEN
+            RETURN NEW;
+        END IF;
+        RAISE EXCEPTION USING MESSAGE = 'history_archive is append-only (' || TG_OP || ' refused)';
+    END;
+    $$ LANGUAGE plpgsql
     """
+# The function before the erasure exception (the downgrade of that migration).
+STRICT_ARCHIVE_FUNCTION = """
     CREATE OR REPLACE FUNCTION nba_history_archive_immutable() RETURNS trigger AS $$
     BEGIN
         RAISE EXCEPTION USING MESSAGE = 'history_archive is append-only (' || TG_OP || ' refused)';
     END;
     $$ LANGUAGE plpgsql
-    """,
+    """
+
+STATEMENTS = (
+    ARCHIVE_FUNCTION,
     """
     CREATE OR REPLACE FUNCTION nba_audit_log_protected() RETURNS trigger AS $$
     BEGIN
@@ -84,6 +103,13 @@ def _after_create(target, connection, **_):
 
 
 event.listen(Base.metadata, "after_create", _after_create)
+
+
+def allow_erasure(db) -> None:
+    """Lets this transaction anonymise archived rows in place (PostgreSQL). Only account
+    erasure calls it; deleting archived rows stays impossible."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text(f"SET LOCAL {ERASURE_FLAG} = 'yes'"))
 
 
 def mark_archived(db) -> None:
