@@ -110,3 +110,53 @@ def test_an_operator_invitation_reads_in_plain_words_never_an_internal_code(env)
     listing = client.get("/api/invitations", headers=auth(client, "admin"))
     assert "operator_bootstrap" not in listing.text
     assert "System setup" in listing.text  # the conftest reviewer came from the operator path
+
+
+# --- Security audit 1: reviewers seeded before Compliance became invitation-only ----------
+
+
+def test_seeded_reviewer_accounts_are_retired_and_never_get_the_demo_password(env):
+    """Databases seeded before rule 49 hold `source=seed` Compliance accounts on the shared
+    demo password. Start-up retires them (disabled, sessions ended, history kept), password
+    rotation skips them, and they cannot be switched back on: reviewers exist only by
+    invitation."""
+    from conftest import DEMO_PASSWORD, login
+
+    from app import startup
+    from app.auth.rotate import apply_passwords
+    from app.core.security import hash_password
+    from app.models.enums import AccountSource, AccountStatus
+
+    client, db = env
+    legacy = User(
+        username="compliance9@nba.demo", email="compliance9@nba.demo",
+        display_name="Legacy Reviewer", password_hash=hash_password(DEMO_PASSWORD),
+        role=Role.COMPLIANCE, source=AccountSource.SEED, status=AccountStatus.ACTIVE,
+        verified=True, professionally_verified=True,
+    )  # fmt: skip
+    db.add(legacy)
+    db.commit()
+    assert startup.run(db)
+    apply_passwords(db)
+    db.commit()
+    db.refresh(legacy)
+    assert legacy.status == AccountStatus.DISABLED
+    assert login(client, "compliance9@nba.demo", DEMO_PASSWORD).status_code != 200
+    assert db.scalar(
+        select(AuditLog).where(
+            AuditLog.action == "seeded_reviewer_retired", AuditLog.entity_id == str(legacy.id)
+        )
+    )
+    client.__dict__.get("_tokens", {}).pop("admin", None)  # rotation ended admin's sessions
+    turned_on = client.patch(
+        f"/api/admin/users/{legacy.id}/status",
+        json={"status": "active"},
+        headers=auth(client, "admin"),
+    )
+    assert turned_on.status_code == 409
+    assert turned_on.json()["detail"]["code"] == "reviewer_by_invitation_only"
+    # Invited reviewers are untouched by start-up and rotation.
+    invited = db.scalars(
+        select(User).where(User.role == Role.COMPLIANCE, User.source == AccountSource.INVITATION)
+    ).all()
+    assert all(u.status != AccountStatus.DISABLED for u in invited)

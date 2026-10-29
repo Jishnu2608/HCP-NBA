@@ -6,6 +6,8 @@ Editing NBA_ADMIN_PASSWORD or NBA_DEMO_PASSWORD in .env does not change existing
 by itself, because the database stores hashes. This command re-hashes the administrator
 and the seeded demo accounts from the current settings and ends every session they had
 open, without touching demo data. Registered (sign-up) accounts keep their own passwords.
+Seeded accounts that could approve MLR content never get the shared demo password: reviewers
+exist only by invitation, and start-up retires such leftovers.
 """
 
 import sys
@@ -14,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit
+from app.auth.service import seeded_reviewer
 from app.auth.sessions import sessions
 from app.core.config import get_settings
 from app.core.db import SessionLocal
@@ -27,7 +30,11 @@ def apply_passwords(db: Session) -> dict[str, int]:
     settings = get_settings()
     counts = {AccountSource.SYSTEM.value: 0, AccountSource.SEED.value: 0}
     hashes = {AccountSource.SYSTEM: hash_password(settings.secret("admin_password"))}
-    seeded = db.scalars(select(User).where(User.source == AccountSource.SEED)).all()
+    seeded = [
+        u
+        for u in db.scalars(select(User).where(User.source == AccountSource.SEED))
+        if not seeded_reviewer(u)
+    ]
     if seeded:
         hashes[AccountSource.SEED] = hash_password(settings.secret("demo_password"))
     system = db.scalars(select(User).where(User.source == AccountSource.SYSTEM)).all()

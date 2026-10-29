@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.auth.service import ensure_system_admin
+from app.auth.service import ensure_system_admin, retire_seeded_reviewers
 from app.clinical import activity
 from app.clinical.hcps import separate_real_hcps
 from app.clinical.records import adopt_unassigned, separate_real_patients
@@ -41,6 +41,8 @@ def run(db: Session) -> bool:
     if not startup_lock(db):
         return False
     ensure_system_admin(db)
+    # Seeded reviewer accounts from before Compliance became invitation-only (rule 49).
+    retire_seeded_reviewers(db)
     purge_expired(db)
     # Accounts that registered before patient records were separated from the demo population
     # get their own empty record (idempotent).

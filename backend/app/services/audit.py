@@ -116,14 +116,23 @@ def _masked(db: Session, viewer: pii.PatientViewer, a: AuditLog, row: dict) -> d
     patient_id = account.patient_id if account is not None else None
     if a.entity_type == "patient" and a.entity_id:
         patient_id = a.entity_id
+    names: list[str] = []
+    values: list[str] = []
+    if a.entity_type == "user" and a.entity_id and a.entity_id.isdigit():
+        # A change to a patient's account (status, assignments): its detail names the account.
+        target = db.get(User, int(a.entity_id))
+        if target is not None and pii.is_patient_account(target):
+            if not viewer.sees(target.patient_id):
+                names, values = [target.display_name], [target.email, target.username]
+            patient_id = patient_id or target.patient_id
     if patient_id and not viewer.sees(patient_id):
         p = db.get(Patient, patient_id)
         if p is not None:
-            names, values = viewer.identity(p)
-            for key in ("reason", "detail"):
-                row[key] = pii.mask_tree(
-                    row.get(key), lambda s: pii.mask_in_text(s, names, values)
-                )
+            more_names, more_values = viewer.identity(p)
+            names, values = names + more_names, values + more_values
+    if names or values:
+        for key in ("reason", "detail"):
+            row[key] = pii.mask_tree(row.get(key), lambda s: pii.mask_in_text(s, names, values))
     return row
 
 

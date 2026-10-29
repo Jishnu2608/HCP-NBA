@@ -351,3 +351,22 @@ def test_no_response_carries_secrets_or_stored_hashes(world):
             if SECRET_KEYS.search(body) or "scrypt$" in body or any(s in body for s in secrets_):
                 found.append(f"{role} {path}")
     assert not found, "\n" + "\n".join(sorted(set(found)))
+
+
+def test_audit_rows_about_a_patient_account_mask_its_email_for_admin(world):
+    """Security audit 4: status and assignment changes on a patient account are `user` rows
+    whose detail names the account's email. The administrator sees that email masked, as in
+    every other admin view. Runs last in this module: it signs the patient out."""
+    client, uid = world["client"], world["g_user"]
+    admin = auth(client, "admin")
+    for status in ("disabled", "active"):
+        r = client.patch(f"/api/admin/users/{uid}/status", json={"status": status}, headers=admin)
+        assert r.status_code == 200, r.text
+    client.__dict__.get("_tokens", {}).pop("pat00001", None)
+    rows = client.get("/api/audit?action=account_status_changed", headers=admin)
+    assert rows.status_code == 200
+    assert "pat00001@nba.demo" not in rows.text
+    assert "p*******@n**.demo" in rows.text
+    # The same masked form as the admin user view.
+    detail = client.get(f"/api/admin/users/{uid}", headers=admin).json()
+    assert "pat00001@nba.demo" not in str(detail) and "p*******@n**.demo" in str(detail)

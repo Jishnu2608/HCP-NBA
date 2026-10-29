@@ -26,7 +26,7 @@ from app.auth.sessions import Decoy, sessions
 from app.clinical import activity
 from app.core import age, jurisdiction, ratelimit
 from app.core.config import get_settings
-from app.core.permissions import PUBLIC_SIGNUP_ROLE, ROLE_HOME, permissions_for
+from app.core.permissions import PUBLIC_SIGNUP_ROLE, ROLE_HOME, Permission, can, permissions_for
 from app.core.security import fingerprint, hash_password, needs_rehash, verify_password
 from app.legal import consents
 from app.mail.templates import account_exists_email, password_changed_email
@@ -543,3 +543,28 @@ def ensure_system_admin(db: Session) -> User:
         db.add(user)
         db.flush()
     return user
+
+
+def seeded_reviewer(user: User) -> bool:
+    """A seeded demo account that could approve MLR content. Reviewers exist only by
+    invitation (Master_Build rule 49); databases seeded before that rule still hold some."""
+    return user.source == AccountSource.SEED and can(user, Permission.CONTENT_APPROVE)
+
+
+def retire_seeded_reviewers(db: Session) -> int:
+    """Disables seeded reviewer accounts left from before rule 49 and ends their sessions.
+    The rows stay, so audit history and decisions keep their attribution. Idempotent."""
+    retired = 0
+    for user in db.scalars(
+        select(User).where(User.source == AccountSource.SEED, User.status != AccountStatus.DISABLED)
+    ):
+        if not seeded_reviewer(user):
+            continue
+        user.status = AccountStatus.DISABLED
+        sessions.revoke_all(db, user)
+        audit.record(
+            db, "seeded_reviewer_retired", "user", user.id, actor="system", actor_role="system",
+            detail={"why": "reviewers_by_invitation_only"},
+        )  # fmt: skip
+        retired += 1
+    return retired

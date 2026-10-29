@@ -18,6 +18,7 @@ from app.api.schemas import StrictBody
 from app.auth import erasure, invitations
 from app.auth.errors import AuthError
 from app.auth.provisioning import HCPS, OWN_HCP, OWN_PATIENT, PATIENTS, assignments
+from app.auth.service import seeded_reviewer
 from app.auth.sessions import sessions
 from app.clinical import activity, care, records
 from app.clinical import hcps as hcp_records
@@ -219,6 +220,12 @@ def set_status(
         raise AuthError(409, "system_account", "The system administrator cannot be disabled.")
     if body.status == AccountStatus.ACTIVE and not user.verified:
         raise AuthError(409, "not_verified", "This account has not verified its email yet.")
+    if body.status == AccountStatus.ACTIVE and seeded_reviewer(user):
+        raise AuthError(
+            409,
+            "reviewer_by_invitation_only",
+            "MLR reviewers exist only by invitation. Invite this person instead.",
+        )
     previous = user.status
     moved = returned = links_ended = 0
     if body.status == AccountStatus.DISABLED and can(user, Permission.PATIENT_CARE_MANAGE):
