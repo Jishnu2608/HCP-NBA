@@ -1159,13 +1159,32 @@ def _release_care_team_link(db: Session, patient_id: str, hcp_id: str) -> None:
     )
     if prescribes or other_work or advised or condition:
         return
-    was_primary = link.is_primary
+    _drop_link(db, link)
+
+
+def _drop_link(db: Session, link: PatientHcp) -> None:
+    """Removes one care-team link; another HCP on the team becomes primary if this one was."""
+    patient_id, was_primary = link.patient_id, link.is_primary
     db.delete(link)
     db.flush()
     if was_primary:
         successor = db.scalar(select(PatientHcp).where(PatientHcp.patient_id == patient_id))
         if successor is not None:
             successor.is_primary = True
+
+
+def end_care_team(db: Session, actor: User, hcp_id: str) -> int:
+    """A disabled HCP leaves every patient's care team, whatever tied them to it, so no
+    current patient data stays reachable through the account (owner decision 2026-10-29).
+    History is kept: consultations, notes, prescriber and routing attribution, visit records
+    and audit rows still name the HCP. Reactivating the account restores nothing; the care
+    team adds the HCP again by routing a consultation or recording them as prescriber."""
+    links = list(db.scalars(select(PatientHcp).where(PatientHcp.hcp_id == hcp_id)))
+    for link in links:
+        patient_id = link.patient_id
+        _drop_link(db, link)
+        _audit(db, actor, "care_team_link_ended", patient_id, hcp=hcp_id, why="hcp_disabled")
+    return len(links)
 
 
 def unsuited_consultations(db: Session, hcp_id: str, specialties: list[str]) -> list[CareRequest]:
@@ -1234,8 +1253,6 @@ def return_consultations(db: Session, actor: User, hcp_id: str) -> int:
         r.resolution = (
             f"{out.hcp_name(hcp)} is no longer available; your care manager will arrange another."
         )
-        # The HCP stays on the care team, shown as unavailable (a disabled account cannot sign
-        # in); the patient and care manager still see who they were.
         _audit(db, actor, "consultation_returned", r.patient_id, request=r.id, hcp=hcp_id)
         count += 1
     return count

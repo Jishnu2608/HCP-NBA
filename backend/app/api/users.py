@@ -24,7 +24,7 @@ from app.clinical import hcps as hcp_records
 from app.core import age, jurisdiction, pii
 from app.core.db import get_db
 from app.core.permissions import Permission, can, permissions_for
-from app.models import CareRequest, Hcp, Patient, SpecialtyChangeRequest, User
+from app.models import CareRequest, Hcp, Patient, PatientHcp, SpecialtyChangeRequest, User
 from app.models.enums import AccountSource, AccountStatus, CareRequestStatus
 from app.services import serializers as out
 
@@ -220,7 +220,7 @@ def set_status(
     if body.status == AccountStatus.ACTIVE and not user.verified:
         raise AuthError(409, "not_verified", "This account has not verified its email yet.")
     previous = user.status
-    moved = returned = 0
+    moved = returned = links_ended = 0
     if body.status == AccountStatus.DISABLED and can(user, Permission.PATIENT_CARE_MANAGE):
         # A care manager's real patients are never left without one: refuse when nobody
         # could take them, otherwise move them (with their open work) before disabling.
@@ -242,6 +242,9 @@ def set_status(
         if user.hcp_id:
             # Consultations waiting for this HCP go back to their care managers.
             returned = care.return_consultations(db, admin, user.hcp_id)
+            # And they leave every care team: no current patient data stays reachable.
+            # Reactivation does not bring the links back.
+            links_ended = care.end_care_team(db, admin, user.hcp_id)
         if can(user, Permission.HCP_READ_ASSIGNED):
             # Its open HCP work goes to another representative assigned to the same HCP.
             from app.commercial import tasks as hcp_tasks
@@ -263,6 +266,7 @@ def set_status(
             "invitations_revoked": revoked,
             "patients_moved": moved,
             "consultations_returned": returned,
+            "care_team_links_ended": links_ended,
         },
     )
     db.commit()
@@ -273,7 +277,10 @@ def set_status(
 def disable_impact(user_id: int, _: User = Depends(manager), db: Session = Depends(get_db)) -> dict:
     """What disabling this account would change, shown before the administrator confirms."""
     user = _get(db, user_id)
-    result: dict = {"real_patients": 0, "open_requests": 0, "to": None, "consultations": 0}
+    result: dict = {
+        "real_patients": 0, "open_requests": 0, "to": None, "consultations": 0,
+        "care_team_patients": 0,
+    }  # fmt: skip
     if can(user, Permission.PATIENT_CARE_MANAGE):
         result |= records.transfer_impact(db, user)
     if user.hcp_id:
@@ -284,6 +291,9 @@ def disable_impact(user_id: int, _: User = Depends(manager), db: Session = Depen
                 CareRequest.assigned_hcp_id == user.hcp_id,
                 CareRequest.status == CareRequestStatus.AWAITING_HCP,
             )
+        )
+        result["care_team_patients"] = db.scalar(
+            select(func.count()).select_from(PatientHcp).where(PatientHcp.hcp_id == user.hcp_id)
         )
     return result
 

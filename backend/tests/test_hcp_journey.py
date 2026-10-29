@@ -461,3 +461,63 @@ def test_a_consultation_taken_from_the_hcp_leaves_no_care_team_link(env, mira, h
     assert done.status_code == 200, done.text
     assert db.get(PatientHcp, (p["pid"], hcp_id)) is None
     assert not _sees_unmasked(db, hcp_id, p["pid"])
+
+
+def test_disabling_an_hcp_ends_their_care_team_links_but_keeps_history(env):
+    """Owner decision 2026-10-29: a disabled HCP leaves every care team, even one their
+    advice and a prescription tied them to, so no current patient data stays reachable.
+    Consultations, notes, prescriber attribution and audit rows keep naming them, and
+    reactivation brings no link back."""
+    client, db = env
+    hcp = onboard_hcp(client, "disable.links@example.org", [ENDO], name="Ivo Lind")
+    hcp_id, hcp_h = hcp["user"]["hcp_id"], as_user(hcp)
+    p = patient_with_diabetes(client, db, "disable.links.patient@example.org")
+    assert route(client, p, hcp_id).status_code == 200
+    answered = client.post(
+        f"/api/me/consultations/{p['request']}/respond",
+        json={"response": "advice", "message": "Keep the current dose."},
+        headers=hcp_h,
+    )
+    assert answered.status_code == 200, answered.text
+    db.get(PatientTherapy, p["therapy"]).prescriber_hcp_id = hcp_id
+    db.commit()
+    assert db.get(PatientHcp, (p["pid"], hcp_id)) is not None
+    assert _sees_unmasked(db, hcp_id, p["pid"])
+
+    account = db.scalar(select(User).where(User.hcp_id == hcp_id))
+    admin = auth(client, "admin")
+    url = f"/api/admin/users/{account.id}/status"
+    impact = client.get(f"/api/admin/users/{account.id}/impact", headers=admin).json()
+    assert impact["care_team_patients"] == 1
+    assert client.patch(url, json={"status": "disabled"}, headers=admin).status_code == 200
+    assert db.get(PatientHcp, (p["pid"], hcp_id)) is None
+    db.refresh(account)
+    assert not _sees_unmasked(db, hcp_id, p["pid"])  # even with its answer still open
+    # The care manager closes the answered consultation.
+    closed = client.patch(
+        f"/api/care/requests/{p['request']}",
+        json={"status": "closed", "resolution": "Dose kept as advised."},
+        headers=p["cm"],
+    )
+    assert closed.status_code == 200, closed.text
+    # History stays attributed to the HCP.
+    request = db.get(CareRequest, p["request"])
+    assert request.assigned_hcp_id == hcp_id and request.status == "closed"
+    assert db.get(PatientTherapy, p["therapy"]).prescriber_hcp_id == hcp_id
+    assert db.scalar(
+        select(AuditLog).where(
+            AuditLog.action == "care_team_link_ended", AuditLog.entity_id == p["pid"]
+        )
+    )
+
+    assert client.patch(url, json={"status": "active"}, headers=admin).status_code == 200
+    db.refresh(account)
+    assert db.get(PatientHcp, (p["pid"], hcp_id)) is None
+    assert not _sees_unmasked(db, hcp_id, p["pid"])
+    again = signed_in(login(client, "disable.links@example.org", PASSWORD))
+    mine = client.get("/api/me/patients", headers=as_user(again)).text
+    assert p["pid"] not in mine
+    # The consultation stays in their history, without clinical data.
+    items = client.get("/api/me/consultations", headers=as_user(again)).json()["items"]
+    line = next(i for i in items if i["id"] == p["request"])
+    assert line["conditions"] == [] and line["medications"] == []

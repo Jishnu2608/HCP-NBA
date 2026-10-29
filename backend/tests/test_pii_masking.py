@@ -74,7 +74,8 @@ def world():
     db.add(request)
     db.flush()
     db.add(CareNote(patient_id=g.patient_id, author_user_id=cm1.id, kind=CareNoteKind.FOLLOW_UP,
-                    text="Spoke with Gayatri; Saikia family prefers mornings.",
+                    text="Spoke with Gayatri; Saikia family prefers mornings. Gaya asked "
+                         "again (born 14/03/1987, ZIP 78245, reach pat00001@nba.demo).",
                     visible_to_patient=False, request_id=request.id, created_at=now))  # fmt: skip
     db.commit()
     assert h2 != h1 and cm2.id != cm1.id
@@ -115,7 +116,9 @@ def _paths(world) -> list[str]:
 
 
 def _canaries(world) -> list[tuple[str, set[str], list[str]]]:
-    g = [GAYATRI["first"], GAYATRI["last"], GAYATRI["dob"], GAYATRI["zip"], "pat00001@nba.demo"]
+    # Free-text forms too: a short form of the name and a written birth date (note above).
+    g = [GAYATRI["first"], GAYATRI["last"], GAYATRI["dob"], GAYATRI["zip"], "pat00001@nba.demo",
+         "Gaya", "14/03/1987"]  # fmt: skip
     z = [ZORAWAR["first"], ZORAWAR["last"], ZORAWAR["dob"], ZORAWAR["zip"]]
     return [("Gayatri", GAYATRI_ALLOWED, g), ("Zorawar", set(), z)]
 
@@ -224,6 +227,35 @@ def test_mask_email_and_text():
     assert mask_email("gayatri.s@mail.example.com") == "g********@m***.e******.com"
     assert mask_in_text("GAYATRI called; saikia later. Gay", ["Gayatri Saikia"]) == (
         "G****** called; s***** later. Gay"
+    )
+
+
+@pytest.mark.parametrize(
+    "text, masked",
+    [
+        ("Gaya called", "G*** called"),  # a short form of a name part of 5+ letters
+        ("Gayatry Saikya wrote", "G****** S***** wrote"),  # one letter off
+        ("Saikia-Rao family", "S*****-Rao family"),
+        ("The gay day, Gay", "The gay day, Gay"),  # lower case, or under 4 letters: left alone
+        ("born 14/03/1987, or March 14, 1987", "born 1*********, or M**** 1** 1***"),
+        ("ZIP 78245, ref 1782450", "ZIP 7****, ref 1782450"),
+        ("mail pat00001@nba.demo now", "mail p*******@n**.demo now"),
+    ],
+)
+def test_free_text_masks_name_forms_and_identifiers(text, masked):
+    from datetime import date
+
+    from app.core.pii import birth_date_forms, mask_in_text
+
+    values = birth_date_forms(date(1987, 3, 14)) + ["78245", "pat00001@nba.demo"]
+    assert mask_in_text(text, ["Gayatri", "Saikia"], values) == masked
+
+
+def test_short_and_hyphenated_name_parts():
+    from app.core.pii import mask_in_text
+
+    assert mask_in_text("Li came; li is a word. Mary stayed", ["Li", "Mary-Jane Ng"]) == (
+        "L* came; li is a word. M*** stayed"
     )
 
 

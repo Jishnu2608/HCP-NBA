@@ -18,7 +18,12 @@ Masked forms:
 - email: the local part and every domain label but the last masked the same way
   (`pat00001@nba.demo` -> `p*******@n**.demo`);
 - birth date: withheld (age only); ZIP: withheld;
-- free text: the patient's own first and last name masked wherever they appear.
+- free text: the patient's own name and identifiers masked wherever they appear
+  (`mask_in_text`): each name part (whitespace, hyphen and apostrophe separate parts) in any
+  case; a two-letter part only where written capitalised; a capitalised word of 4+ letters
+  that starts a name part of 5+ letters (`Gaya` for Gayatri) or is one edit away from one
+  (`Gayatry`); and the patient's birth date in common written forms, ZIP and account emails.
+  Nicknames that share no prefix with the name (`Bob` for Robert) are not caught.
 """
 
 import re
@@ -29,6 +34,7 @@ from sqlalchemy.orm import Session
 from app.core.permissions import Permission as P
 from app.core.permissions import can
 from app.models import CareManagerPatient, CareRequest, Patient, PatientHcp, User
+from app.models.enums import AccountStatus
 
 MASK = "*"
 
@@ -54,15 +60,91 @@ def mask_email(email: str | None) -> str | None:
     return f"{mask_word(local)}@{'.'.join(masked)}"
 
 
-def mask_in_text(text: str | None, names: list[str]) -> str | None:
-    """Masks each given name part (three letters or more, whole words, any case) in text."""
+_WORD = re.compile(r"[^\W\d_]+")
+_PART_SEPARATORS = re.compile(r"[\s\-'\u2019]+")
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
+          "September", "October", "November", "December")  # fmt: skip
+
+
+def _one_edit(a: str, b: str) -> bool:
+    """True when a and b differ by exactly one substitution, insertion, deletion or swap of
+    two neighbouring letters (both lower case)."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        if len(diff) == 1:
+            return True
+        i, j = (diff + [0, 0])[:2]
+        return len(diff) == 2 and j == i + 1 and a[i] == b[j] and a[j] == b[i]
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+def _name_word(word: str, parts: list[str]) -> bool:
+    """Whether a word of free text is one of the patient's name parts, or close enough to
+    one to be the name (see the module docstring)."""
+    lower, capital = word.lower(), word[:1].isupper()
+    for part in parts:
+        if lower == part:
+            if len(part) >= 3 or capital:
+                return True
+        elif capital and len(part) >= 5:
+            if len(word) >= 4 and len(word) < len(part) and part.startswith(lower):
+                return True
+            if len(word) >= 5 and _one_edit(lower, part):
+                return True
+    return False
+
+
+def birth_date_forms(born) -> list[str]:
+    """How a birth date is commonly written: ISO, day/month/year and month/day/year with
+    `/`, `-` or `.`, with or without leading zeros, and with the month written out."""
+    if born is None:
+        return []
+    d, m, y = born.day, born.month, born.year
+    forms = {born.isoformat()}
+    for sep in "/-.":
+        for day in {f"{d:02d}", str(d)}:
+            for month in {f"{m:02d}", str(m)}:
+                forms |= {f"{day}{sep}{month}{sep}{y}", f"{month}{sep}{day}{sep}{y}"}
+    for month in (MONTHS[m - 1], MONTHS[m - 1][:3]):
+        forms |= {f"{d} {month} {y}", f"{month} {d}, {y}", f"{month} {d} {y}"}
+    return sorted(forms, key=len, reverse=True)
+
+
+def mask_in_text(text: str | None, names: list[str], values: list[str] = ()) -> str | None:
+    """Masks the patient's identifying values (exact, any case: emails, birth date forms,
+    ZIP) and name parts (see the module docstring) wherever they appear in text."""
     if not text:
         return text
-    parts = sorted({p for n in names if n for p in n.split() if len(p) >= 3}, key=len, reverse=True)
-    for part in parts:
-        text = re.sub(rf"(?<!\w){re.escape(part)}(?!\w)", lambda m: mask_word(m.group()), text,
+    for value in sorted({v for v in values if v}, key=len, reverse=True):
+        masked = mask_email(value) if "@" in value else mask_name(value)
+        text = re.sub(rf"(?<![\w@.]){re.escape(value)}(?![\w@])", masked, text,
                       flags=re.IGNORECASE)  # fmt: skip
-    return text
+    parts = sorted(
+        {p.lower() for n in names if n for p in _PART_SEPARATORS.split(n) if len(p) >= 2},
+        key=len,
+        reverse=True,
+    )
+    if not parts:
+        return text
+    return _WORD.sub(
+        lambda m: mask_word(m.group()) if _name_word(m.group(), parts) else m.group(), text
+    )
+
+
+def patient_identity(db: Session, p: Patient) -> tuple[list[str], list[str]]:
+    """A patient's names and identifying values to mask inside free text: first and last
+    name, the display names and emails of the patient's accounts, birth date forms and ZIP."""
+    names = [p.first_name, p.last_name]
+    values = birth_date_forms(p.birth_date)
+    if p.zip:
+        values += [p.zip, p.zip[:5]]
+    for account in db.scalars(select(User).where(User.patient_id == p.patient_id)):
+        names.append(account.display_name)
+        values += [account.email, account.username]
+    return names, values
 
 
 # A consultation stops linking the HCP to the patient once it is closed (or withdrawn, which
@@ -110,6 +192,7 @@ class PatientViewer:
         self.user = user
         self._cm: set[str] | None = None
         self._hcp: set[str] | None = None
+        self._identity: dict[str, tuple[list[str], list[str]]] = {}
 
     def _cm_patients(self) -> set[str]:
         if self._cm is None:
@@ -128,7 +211,9 @@ class PatientViewer:
         if self._hcp is None:
             self._hcp = set()
             hcp_id = getattr(self.user, "hcp_id", None)
-            if hcp_id and can(self.user, P.SELF_PATIENTS_READ):
+            # A disabled HCP account unmasks nobody (owner decision 2026-10-29).
+            disabled = getattr(self.user, "status", None) == AccountStatus.DISABLED
+            if hcp_id and not disabled and can(self.user, P.SELF_PATIENTS_READ):
                 team = self.db.scalars(
                     select(PatientHcp.patient_id).where(PatientHcp.hcp_id == hcp_id)
                 )
@@ -175,7 +260,13 @@ class PatientViewer:
         """Free text about a patient: their own name masked unless this reader sees it."""
         if p is None or text is None or self.sees(p.patient_id):
             return text
-        return mask_in_text(text, [p.first_name, p.last_name])
+        return mask_in_text(text, *self.identity(p))
+
+    def identity(self, p: Patient) -> tuple[list[str], list[str]]:
+        """`patient_identity`, read once per patient for this reader."""
+        if p.patient_id not in self._identity:
+            self._identity[p.patient_id] = patient_identity(self.db, p)
+        return self._identity[p.patient_id]
 
     def text_for(self, patient_id: str | None, text: str | None) -> str | None:
         if not patient_id or text is None or self.sees(patient_id):
@@ -187,11 +278,11 @@ class PatientViewer:
         unless this reader sees it. Pydantic models are rebuilt from the masked values."""
         if p is None or self.sees(p.patient_id):
             return value
-        names = [p.first_name, p.last_name]
+        names, values = self.identity(p)
         if hasattr(value, "model_dump"):
-            data = mask_tree(value.model_dump(), lambda s: mask_in_text(s, names))
+            data = mask_tree(value.model_dump(), lambda s: mask_in_text(s, names, values))
             return type(value).model_validate(data)
-        return mask_tree(value, lambda s: mask_in_text(s, names))
+        return mask_tree(value, lambda s: mask_in_text(s, names, values))
 
     def can_search_names(self) -> bool:
         """Name search runs only over patients this reader sees unmasked (see `name_filter`)."""

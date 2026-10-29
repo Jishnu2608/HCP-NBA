@@ -119,11 +119,11 @@ def _masked(db: Session, viewer: pii.PatientViewer, a: AuditLog, row: dict) -> d
     if patient_id and not viewer.sees(patient_id):
         p = db.get(Patient, patient_id)
         if p is not None:
-            names = [p.first_name, p.last_name]
-            if account is not None:
-                names.append(account.display_name)
+            names, values = viewer.identity(p)
             for key in ("reason", "detail"):
-                row[key] = pii.mask_tree(row.get(key), lambda s: pii.mask_in_text(s, names))
+                row[key] = pii.mask_tree(
+                    row.get(key), lambda s: pii.mask_in_text(s, names, values)
+                )
     return row
 
 

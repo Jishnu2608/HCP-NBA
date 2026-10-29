@@ -563,7 +563,7 @@ def test_disabled_hcp_is_not_routable_and_work_returns(env):
     )
     admin = auth(client, "admin")
     impact = client.get(f"/api/admin/users/{hcp_user.id}/impact", headers=admin).json()
-    assert impact["consultations"] == 1
+    assert impact["consultations"] == 1 and impact["care_team_patients"] >= 1
     client.patch(
         f"/api/admin/users/{hcp_user.id}/status", json={"status": "disabled"}, headers=admin
     )
@@ -571,13 +571,17 @@ def test_disabled_hcp_is_not_routable_and_work_returns(env):
     assert back["status"] == "open" and "no longer available" in back["resolution"]
     options = client.get(f"/api/care/patients/{pid}/hcp-options", headers=cm).json()
     assert all(o["hcp_id"] != hcp_user.hcp_id for o in options["items"])
+    # A disabled HCP leaves the care team (owner decision 2026-10-29).
     team = health(client, s)["care_team"]["hcps"]
-    assert any(h["hcp_id"] == hcp_user.hcp_id and h["available"] is False for h in team)
+    assert all(h["hcp_id"] != hcp_user.hcp_id for h in team)
     refused = client.put(
         f"/api/care/patients/{pid}/hcp", json={"hcp_id": hcp_user.hcp_id}, headers=cm
     )
     assert refused.status_code == 409 and code_of(refused) == "hcp_unavailable"
     client.patch(f"/api/admin/users/{hcp_user.id}/status", json={"status": "active"}, headers=admin)
+    # Reactivation restores nothing: the care team adds the HCP again explicitly.
+    team = health(client, s)["care_team"]["hcps"]
+    assert all(h["hcp_id"] != hcp_user.hcp_id for h in team)
 
 
 # --- B16 / B7: what staff see is what is true ------------------------------------------------

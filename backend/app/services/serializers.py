@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app import pipeline
 from app.core import jurisdiction
-from app.core.pii import PatientViewer, mask_in_text, mask_name, mask_tree
+from app.core.pii import PatientViewer, mask_in_text, mask_name, mask_tree, patient_identity
 from app.models import (
     AdherenceSnapshot,
     AuditLog,
@@ -326,8 +326,8 @@ def nba_detail(
         if person is None:
             return value
         if viewer is None:
-            return mask_tree(value, lambda s: mask_in_text(s, [person.first_name,
-                                                               person.last_name]))  # fmt: skip
+            names, values = patient_identity(db, person)
+            return mask_tree(value, lambda s: mask_in_text(s, names, values))
         return mask_tree(value, lambda s: viewer.text(person, s))
 
     content = db.get(Content, nba.content_id)
