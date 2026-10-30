@@ -24,6 +24,7 @@ import {
   TextField,
 } from "../ui";
 import type { Column } from "../ui";
+import { SimulationCharts } from "./SimulationCharts";
 
 const CONFIG_HELP: Record<string, string> = {
   pdc_window_days: "Rolling window, in days, for proportion of days covered.",
@@ -459,6 +460,10 @@ export default function Admin() {
           </ul>
         )}
       </Card>
+
+      <div className="mt-8">
+        <SimulationCharts />
+      </div>
 
       <Card
         flush

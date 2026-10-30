@@ -37,7 +37,7 @@ import { EmptyState, ErrorState, LoadingRows, cx, fmtDate, num, toDate } from ".
 
 /* ------------------------------------------------------------------ data */
 
-export type InsightArea = "patient" | "hcp" | "care" | "content" | "rep" | "operations";
+export type InsightArea = "patient" | "hcp" | "care" | "content" | "rep" | "operations" | "simulation";
 
 /**
  * Figures for one working area. Refreshed every minute and when the window regains focus

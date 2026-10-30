@@ -16,11 +16,11 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChartFrame, ChartPanel, ChartTable, Scatter, Sparkline, ToneKey, shortDate, useInsights } from "../charts";
 import type { ChartTone } from "../charts";
 import { BentoCard, BentoCell, BentoGrid, SectionNav } from "../layout";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, query } from "../api";
 import { CaseBriefPanel } from "./CaseBrief";
 import type { Json } from "../api";
@@ -181,7 +181,15 @@ const PATIENT_PAGE = 100;
 export function PatientList() {
   const navigate = useNavigate();
   const { can } = useAuth();
-  const [risk, setRisk] = useState<RiskFilter>("");
+  // The risk filter lives in the address (?risk=high), so a Dashboard card opens it filtered.
+  const [params, setParams] = useSearchParams();
+  const [risk, setRisk] = useState<RiskFilter>(() => {
+    const asked = params.get("risk") ?? "";
+    return (["high", "medium", "low"].includes(asked) ? asked : "") as RiskFilter;
+  });
+  useEffect(() => {
+    setParams(risk ? { risk } : {}, { replace: true });
+  }, [risk, setParams]);
   const [q, setQ] = useState("");
   // Pages of PATIENT_PAGE patients, scoped on the server; a new filter or search starts again.
   const [page, setPage] = useState(0);

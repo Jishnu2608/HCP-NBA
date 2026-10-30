@@ -16,7 +16,7 @@ from app.api.deps import get_current_user, require_permission
 from app.api.schemas import StrictBody
 from app.clinical import activity, care, records, vocabulary, workload
 from app.clinical import hcps as hcp_records
-from app.commercial import hcp_contact
+from app.commercial import hcp_contact, tasks
 from app.core import clock, ratelimit, rbac
 from app.core.db import get_db
 from app.core.permissions import Permission
@@ -30,6 +30,7 @@ from app.models import (
     Hcp,
     Interaction,
     Patient,
+    PatientCondition,
     PatientHcp,
     PatientTherapy,
     PrivacyRequest,
@@ -127,6 +128,54 @@ def set_my_contact_preference(
     )  # fmt: skip
     db.commit()
     return result
+
+
+meeting_holders = require_permission(Permission.SELF_MEETINGS)
+
+
+class MeetingAnswer(StrictBody):
+    response: Literal["accept", "decline"]
+    # A reason, or a better time: with a decline it becomes a follow-up for the representative.
+    note: str | None = Field(default=None, max_length=500)
+
+
+def _calendar(text: str, task_id: int) -> Response:
+    return Response(
+        text,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="meeting-{task_id}.ics"'},
+    )
+
+
+@router.get("/meetings")
+def my_meetings(user: User = Depends(meeting_holders), db: Session = Depends(get_db)) -> dict:
+    """The meetings an HCP's representative booked with them (BIZ-01): upcoming, and recent."""
+    if user.hcp_id is None:
+        raise no_assignment()
+    return {"items": [tasks.hcp_meeting_out(db, t) for t in tasks.hcp_meetings(db, user)]}
+
+
+@router.post("/meetings/{task_id}/respond")
+def answer_meeting(
+    task_id: int,
+    body: MeetingAnswer,
+    user: User = Depends(meeting_holders),
+    db: Session = Depends(get_db),
+) -> dict:
+    if user.hcp_id is None:
+        raise no_assignment()
+    task = tasks.respond(db, user, tasks.own_meeting(db, user, task_id), body.response, body.note)
+    db.commit()
+    return tasks.hcp_meeting_out(db, task)
+
+
+@router.get("/meetings/{task_id}/calendar")
+def meeting_calendar(
+    task_id: int, user: User = Depends(meeting_holders), db: Session = Depends(get_db)
+) -> Response:
+    if user.hcp_id is None:
+        raise no_assignment()
+    return _calendar(tasks.hcp_calendar(db, tasks.own_meeting(db, user, task_id)), task_id)
 
 
 @router.get("/profile")
@@ -557,6 +606,63 @@ def report_medication(
     return _health(db, user)
 
 
+def _own_entry(db: Session, user: User, model, entry_id: int):
+    entry = db.get(model, entry_id)
+    if entry is None or entry.patient_id != own_patient_id(user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+    return entry
+
+
+@router.patch("/conditions/{condition_id}")
+def correct_condition(
+    condition_id: int,
+    body: ConditionReport,
+    user: User = Depends(health_managers),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The patient corrects a condition they reported, until their care team reviews it."""
+    condition = _own_entry(db, user, PatientCondition, condition_id)
+    care.correct_reported_condition(
+        db, user, _own_patient(db, user), condition, body.condition, body.other_text
+    )
+    db.commit()
+    return _health(db, user)
+
+
+@router.post("/conditions/{condition_id}/withdraw")
+def withdraw_condition(
+    condition_id: int, user: User = Depends(health_managers), db: Session = Depends(get_db)
+) -> dict:
+    condition = _own_entry(db, user, PatientCondition, condition_id)
+    care.withdraw_reported_condition(db, user, _own_patient(db, user), condition)
+    db.commit()
+    return _health(db, user)
+
+
+@router.patch("/medications/{therapy_id}")
+def correct_medication(
+    therapy_id: int,
+    body: MedicationReport,
+    user: User = Depends(health_managers),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The patient corrects a medication they reported, until their care team reviews it."""
+    therapy = _own_entry(db, user, PatientTherapy, therapy_id)
+    care.correct_reported_medication(db, user, _own_patient(db, user), therapy, **body.model_dump())
+    db.commit()
+    return _health(db, user)
+
+
+@router.post("/medications/{therapy_id}/withdraw")
+def withdraw_medication(
+    therapy_id: int, user: User = Depends(health_managers), db: Session = Depends(get_db)
+) -> dict:
+    therapy = _own_entry(db, user, PatientTherapy, therapy_id)
+    care.withdraw_reported_medication(db, user, _own_patient(db, user), therapy)
+    db.commit()
+    return _health(db, user)
+
+
 @router.post("/medications/{therapy_id}/refill", status_code=201)
 def log_refill(
     therapy_id: int,
@@ -791,6 +897,9 @@ def attention(user: User = Depends(get_current_user), db: Session = Depends(get_
         elif user.hcp_id and "rep_messages" in counts:
             # Replies from MLR about delivered material belong with the representative tab.
             counts["rep_messages"] += unread
+    if user.hcp_id and "rep_messages" in counts and can(user, Permission.SELF_MEETINGS):
+        # Meetings waiting for the HCP's answer are shown on the representative tab too.
+        counts["rep_messages"] += tasks.meetings_waiting(db, user.hcp_id)
     if can(user, Permission.NBA_REVIEW_HCP) and can(user, Permission.HCP_READ_ASSIGNED):
         # A representative: recommendations to review or send and visits awaiting an outcome
         # (the queue), and the HCP work owed (requests, follow-ups and meetings due).

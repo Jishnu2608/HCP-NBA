@@ -4,13 +4,18 @@ Visibility follows the assignment (`rep_hcp`): every representative currently as
 HCP sees its open work, and the owner is re-resolved whenever the assignment changes, so nothing
 stays with a representative who was moved, disabled or deleted. Completing a meeting or a call
 records an interaction, which then counts for the contact limits and for learning like any other.
+
+The HCP sees the meetings booked with them, accepts or declines each, and can save one to their
+calendar (BIZ-01). A decline cancels the meeting (with a note, the representative gets a
+follow-up to offer another time); moving a meeting asks the HCP again; an opt-out cancels the
+future meetings on that channel.
 """
 
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -43,6 +48,11 @@ OUTCOME_REASONS = {
 # Reasons that leave work to do.
 FOLLOW_UP_REASONS = ("interested", "need_info", "another_meeting", "follow_up", "not_now")
 MODES = {"in_person": Channel.REP_VISIT, "phone": "phone", "video": Channel.REP_VISIT}
+MODE_LABELS = {"in_person": "In person", "phone": "Phone call", "video": "Video call"}
+# How far back an HCP's meeting history goes.
+HCP_MEETING_HISTORY_DAYS = 90
+# Length of the calendar entry: a meeting is booked as a time, without a duration.
+CALENDAR_MINUTES = 30
 NOT_NOW_DAYS = 30
 # How long an open HCP meeting request can exempt a meeting from the contact limits.
 REQUEST_EXEMPT_DAYS = 30
@@ -273,8 +283,10 @@ def create(db: Session, user: User, body: dict) -> HcpTask:
         if mode not in MODES:
             raise error("invalid_field", "Choose in person, phone or video.", 422)
         requested = _exempting_request(source)
-        # An opted-out HCP is not approached; a meeting they asked for themselves is theirs.
-        if not requested and hcp_contact.opted_out(db, hcp, MODES[mode]):
+        # An opted-out HCP is not approached. A meeting they asked for is theirs, unless they
+        # opted out after asking: the latest choice wins.
+        out_since = hcp_contact.opted_out_since(db, hcp, MODES[mode])
+        if out_since is not None and not (requested and source.created_at > out_since):
             raise error("hcp_opted_out", gates.GATE_TEXT[gates.HCP_OPTED_OUT] + ".")
         if not requested:
             ok, first = meeting_window(db, hcp, at.date())
@@ -301,6 +313,8 @@ def create(db: Session, user: User, body: dict) -> HcpTask:
 def update(db: Session, user: User, task: HcpTask, body: dict) -> HcpTask:
     """Complete, reschedule or cancel."""
     action = body.get("action")
+    # The HCP may be answering the same meeting: one decision at a time.
+    db.refresh(task, with_for_update=True)
     if task.status not in OPEN:
         raise error("not_open", "This item is already closed.")
     if action == "cancel":
@@ -308,6 +322,7 @@ def update(db: Session, user: User, task: HcpTask, body: dict) -> HcpTask:
         if not reason:
             raise error("invalid_field", "Say why it is cancelled.", 422)
         task.status, task.note, task.completed_at = "cancelled", reason[:500], utcnow()
+        task.outcome = "cancelled"
         _audit(db, user, "hcp_task_cancelled", task, reason=reason)
         return task
     if action == "reschedule":
@@ -317,6 +332,14 @@ def update(db: Session, user: User, task: HcpTask, body: dict) -> HcpTask:
             )
             if at <= utcnow():
                 raise error("invalid_field", "A meeting must be in the future.", 422)
+            from app.commercial import hcp_contact
+
+            hcp = db.get(Hcp, task.hcp_id)
+            out_since = hcp_contact.opted_out_since(db, hcp, MODES[task.mode or "in_person"])
+            if out_since is not None and not (
+                task.requested_by_hcp and task.created_at > out_since
+            ):
+                raise error("hcp_opted_out", gates.GATE_TEXT[gates.HCP_OPTED_OUT] + ".")
             if not task.requested_by_hcp:
                 from app.commercial.contact import meeting_window
 
@@ -327,6 +350,8 @@ def update(db: Session, user: User, task: HcpTask, body: dict) -> HcpTask:
                     raise _contact_gap(first)
             previous = task.scheduled_at
             task.scheduled_at, task.timezone, task.due_date = at, tz, at.date()
+            # A new time is a new question for the HCP.
+            task.hcp_response = task.hcp_responded_at = task.hcp_response_note = None
             _audit(db, user, "hcp_task_rescheduled", task, previous=str(previous), new=str(at))
         else:
             try:
@@ -376,6 +401,200 @@ def update(db: Session, user: User, task: HcpTask, body: dict) -> HcpTask:
     return task
 
 
+def cancel_for_opt_out(db: Session, user: User, hcp: Hcp, channel: str | None) -> int:
+    """Future meetings on a channel the HCP just opted out of (None: all promotional contact)
+    are cancelled, asked-for ones included: the latest choice wins (owner decision
+    2026-10-31). A meeting already past stays for its outcome."""
+    cancelled = 0
+    for task in db.scalars(
+        select(HcpTask).where(
+            HcpTask.hcp_id == hcp.hcp_id,
+            HcpTask.kind == "meeting",
+            HcpTask.status == "scheduled",
+            HcpTask.scheduled_at > utcnow(),
+        )
+    ):
+        if channel is not None and MODES.get(task.mode or "in_person") != channel:
+            continue
+        task.status, task.outcome, task.completed_at = "cancelled", "hcp_opted_out", utcnow()
+        _audit(db, user, "hcp_meeting_cancelled_opt_out", task, channel=channel)
+        cancelled += 1
+    return cancelled
+
+
+# --- The HCP's side of a meeting -------------------------------------------------------------
+
+
+def hcp_meetings(db: Session, hcp_user: User) -> list[HcpTask]:
+    """Meetings booked with this HCP: every open one, and the last
+    `HCP_MEETING_HISTORY_DAYS` days of the rest."""
+    since = utcnow() - timedelta(days=HCP_MEETING_HISTORY_DAYS)
+    return list(
+        db.scalars(
+            select(HcpTask)
+            .where(
+                HcpTask.hcp_id == hcp_user.hcp_id,
+                HcpTask.kind == "meeting",
+                or_(HcpTask.status.in_(OPEN), HcpTask.scheduled_at >= since),
+            )
+            .order_by(HcpTask.scheduled_at, HcpTask.id)
+        )
+    )
+
+
+def meetings_waiting(db: Session, hcp_id: str) -> int:
+    """Upcoming meetings the HCP has not answered yet."""
+    return db.scalar(
+        select(func.count())
+        .select_from(HcpTask)
+        .where(
+            HcpTask.hcp_id == hcp_id,
+            HcpTask.kind == "meeting",
+            HcpTask.status == "scheduled",
+            HcpTask.scheduled_at > utcnow(),
+            HcpTask.hcp_response.is_(None),
+        )
+    )
+
+
+def own_meeting(db: Session, hcp_user: User, task_id: int) -> HcpTask:
+    task = db.get(HcpTask, task_id)
+    if task is None or task.kind != "meeting" or task.hcp_id != hcp_user.hcp_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Meeting not found")
+    return task
+
+
+def respond(db: Session, hcp_user: User, task: HcpTask, response: str, note: str | None) -> HcpTask:
+    """The HCP accepts or declines an upcoming meeting. A decline cancels it; with a note (a
+    reason or a better time) the representative gets a follow-up to offer another time."""
+    if response not in ("accept", "decline"):
+        raise error("invalid_field", "Accept or decline the meeting.", 422)
+    # The representative may be moving or cancelling it: one decision at a time.
+    db.refresh(task, with_for_update=True)
+    if task.status != "scheduled":
+        raise error("not_open", "This meeting is no longer scheduled.")
+    if task.scheduled_at <= utcnow():
+        raise error("meeting_started", "This meeting has already started.")
+    note = (note or "").strip()[:500] or None
+    task.hcp_response = "accepted" if response == "accept" else "declined"
+    task.hcp_responded_at, task.hcp_response_note = utcnow(), note
+    if response == "accept":
+        _audit(db, hcp_user, "hcp_meeting_accepted", task, note_given=note is not None)
+        return task
+    task.status, task.outcome, task.completed_at = "cancelled", "declined_by_hcp", utcnow()
+    follow_up = None
+    if note:
+        follow_up = HcpTask(
+            hcp_id=task.hcp_id,
+            kind="follow_up",
+            status="open",
+            reason="Declined a meeting: offer another time",
+            note=note,
+            content_id=task.content_id,
+            interaction_id=task.interaction_id,
+            nba_id=task.nba_id,
+            owner_user_id=owner_for(db, task.hcp_id, task.owner_user_id),
+            created_by_user_id=hcp_user.id,
+            created_by_role=hcp_user.role,
+            due_date=clock.get_today(db),
+        )
+        db.add(follow_up)
+        db.flush()
+    _audit(
+        db,
+        hcp_user,
+        "hcp_meeting_declined",
+        task,
+        note_given=note is not None,
+        follow_up_task_id=follow_up.id if follow_up else None,
+    )
+    return task
+
+
+def _hcp_state(t: HcpTask) -> str:
+    if t.status == "done":
+        return "held"
+    if t.status == "cancelled":
+        return {"declined_by_hcp": "declined", "hcp_opted_out": "cancelled_opt_out"}.get(
+            t.outcome or "", "cancelled"
+        )
+    if t.scheduled_at is not None and t.scheduled_at <= utcnow():
+        return "past"
+    return t.hcp_response or "waiting"
+
+
+def hcp_meeting_out(db: Session, t: HcpTask) -> dict:
+    """A meeting as the HCP sees it: when, how, with whom, about what, and where it stands.
+    The representative's own reason and notes stay with the representative."""
+    owner = db.get(User, t.owner_user_id) if t.owner_user_id else None
+    content = db.get(Content, t.content_id) if t.content_id else None
+    state = _hcp_state(t)
+    return {
+        "id": t.id,
+        "scheduled_at": t.scheduled_at,
+        "timezone": t.timezone,
+        "mode": t.mode,
+        "mode_label": MODE_LABELS.get(t.mode or "in_person"),
+        "representative": owner.display_name if owner else None,
+        "content": {"content_id": content.content_id, "title": content.title} if content else None,
+        "requested_by_hcp": t.requested_by_hcp,
+        "state": state,
+        "response": t.hcp_response,
+        "responded_at": t.hcp_responded_at,
+        "response_note": t.hcp_response_note,
+        "can_respond": state in ("waiting", "accepted"),
+    }
+
+
+def _ics_text(value: str) -> str:
+    return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def calendar_file(t: HcpTask, summary: str, description: str) -> str:
+    """One meeting as an iCalendar (RFC 5545) file, in UTC. Nothing is sent: the person saves
+    it to their own calendar."""
+    if t.kind != "meeting" or t.status != "scheduled" or t.scheduled_at is None:
+        raise error("not_open", "Only a scheduled meeting can be saved to a calendar.")
+    stamp = "%Y%m%dT%H%M%SZ"
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//NBA POC//HCP meetings//EN",
+        "METHOD:PUBLISH",
+        "BEGIN:VEVENT",
+        f"UID:hcp-task-{t.id}@nba-poc",
+        f"DTSTAMP:{utcnow().strftime(stamp)}",
+        f"DTSTART:{t.scheduled_at.strftime(stamp)}",
+        f"DURATION:PT{CALENDAR_MINUTES}M",
+        f"SUMMARY:{_ics_text(summary)}",
+        f"DESCRIPTION:{_ics_text(description)}",
+        f"LOCATION:{_ics_text(MODE_LABELS.get(t.mode or 'in_person', ''))}",
+        "END:VEVENT",
+        "END:VCALENDAR",
+    ]
+    return "\r\n".join(lines) + "\r\n"
+
+
+def hcp_calendar(db: Session, t: HcpTask) -> str:
+    owner = db.get(User, t.owner_user_id) if t.owner_user_id else None
+    rep = owner.display_name if owner else "your medical representative"
+    return calendar_file(
+        t,
+        f"Meeting with {rep}",
+        f"{MODE_LABELS.get(t.mode or 'in_person')} with your medical representative, {rep}. "
+        f"Booked in the {t.timezone or 'UTC'} time zone.",
+    )
+
+
+def rep_calendar(db: Session, t: HcpTask) -> str:
+    name = _hcp_name(db.get(Hcp, t.hcp_id)) or t.hcp_id
+    return calendar_file(
+        t,
+        f"Meeting with {name}",
+        f"{MODE_LABELS.get(t.mode or 'in_person')}. {t.reason or ''}".strip(),
+    )
+
+
 def task_out(db: Session, user: User, t: HcpTask, names: dict[int, str] | None = None) -> dict:
     hcp = db.get(Hcp, t.hcp_id)
     content = db.get(Content, t.content_id) if t.content_id else None
@@ -408,7 +627,11 @@ def task_out(db: Session, user: User, t: HcpTask, names: dict[int, str] | None =
         "scheduled_at": t.scheduled_at,
         "timezone": t.timezone,
         "mode": t.mode,
+        "mode_label": MODE_LABELS.get(t.mode) if t.mode else None,
         "requested_by_hcp": t.requested_by_hcp,
+        "hcp_response": t.hcp_response,
+        "hcp_responded_at": t.hcp_responded_at,
+        "hcp_response_note": t.hcp_response_note,
         "overdue": overdue,
         "due_today": t.status in OPEN and t.due_date == today,
         "outcome": t.outcome,

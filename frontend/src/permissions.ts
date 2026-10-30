@@ -39,6 +39,7 @@ export const P = {
   SELF_SPECIALTY_REQUEST: "self:specialty:request",
   SELF_CONSULTATIONS_MANAGE: "self:consultations:manage",
   SELF_CONTACT_PREFERENCES: "self:contact_preferences:manage",
+  SELF_MEETINGS: "self:meetings:manage",
   HCP_CONTACT_RECORD: "hcp:contact_preferences:record",
   INVITE_HCP: "invite:hcp",
   INVITE_MEDICAL_REP: "invite:medical_rep",

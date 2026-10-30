@@ -17,8 +17,9 @@ import {
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { api, post, put } from "../api";
+import { api, patch, post, put } from "../api";
 import type { Json } from "../api";
 import { useAttention } from "../attention";
 import {
@@ -38,6 +39,7 @@ import { BentoGrid, BentoSplit } from "../layout";
 import { HealthPlanSection } from "./HealthPlan";
 import { ContactPreferencesPanel } from "./ContactPreferences";
 import { HealthReportButtons } from "./HealthReport";
+import { MyMeetings } from "./MyMeetings";
 import { useChangeHighlight } from "../motion";
 import { useAuth } from "../auth";
 import { P } from "../permissions";
@@ -141,12 +143,15 @@ function MedicationCard({
   onRefill,
   refilling,
   refilled,
+  actions,
 }: {
   m: Json;
   coverage?: Json;
   onRefill?: () => void;
   refilling?: boolean;
   refilled?: boolean;
+  /** Correct or withdraw: only for the patient's own entry before the care team reviews it. */
+  actions?: ReactNode;
 }) {
   const confirmed = m.review_status === "confirmed";
   return (
@@ -202,9 +207,12 @@ function MedicationCard({
             ? "Your care team will review this medication and add the supply details."
             : m.review_status === "dismissed"
               ? `Not added to your medications by your care team${m.dismissed_reason ? `: ${m.dismissed_reason}` : "."}`
-              : `Stopped${m.end_date ? ` on ${fmtDate(m.end_date)}` : ""}.`}
+              : m.review_status === "withdrawn"
+                ? "You withdrew this medication before your care team reviewed it."
+                : `Stopped${m.end_date ? ` on ${fmtDate(m.end_date)}` : ""}.`}
         </p>
       )}
+      {actions && <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">{actions}</div>}
       {onRefill && confirmed && (
         <div className="mt-4 border-t border-line pt-4">
           <Button size="sm" busy={refilling} done={refilled} onClick={onRefill}>
@@ -257,6 +265,21 @@ export function MyMedications() {
     mutationFn: (id: number) => post(`/me/medications/${id}/refill`, {}),
     onSuccess: saved("Refill recorded. Your days covered are updated."),
   });
+  // The patient's own entries can be corrected or withdrawn until the care team reviews them.
+  const [correcting, setCorrecting] = useState<{ kind: "condition"; c: Json } | { kind: "medication"; m: Json } | null>(null);
+  const stopCorrecting = useCallback(() => setCorrecting(null), []);
+  const correct = useMutation({
+    mutationFn: (v: { path: string; body: Json }) => patch(v.path, v.body),
+    onSuccess: (data: Json) => {
+      setCorrecting(null);
+      saved("Corrected. Your care team sees the new details.")(data);
+    },
+  });
+  const withdraw = useMutation({
+    mutationFn: (path: string) => post(path, {}),
+    onSuccess: saved("Withdrawn. Your care team no longer needs to review it."),
+  });
+  const ownPending = (e: Json, status: string) => editable && e.origin === "patient_reported" && status === "reported";
 
   if (profile.isLoading || health.isLoading) return <Loading label="Loading your health profile" />;
   const failed = profile.error ?? health.error;
@@ -364,7 +387,22 @@ export function MyMedications() {
             )
           }
         >
-          <ConditionList items={h.conditions} />
+          <ErrorNote error={withdraw.error} className="mb-3" />
+          <ConditionList
+            items={h.conditions}
+            actions={(c) =>
+              ownPending(c, c.status) && (
+                <>
+                  <Button size="sm" variant="ghost" onClick={() => setCorrecting({ kind: "condition", c })}>
+                    Edit
+                  </Button>
+                  <Button size="sm" variant="ghost" busy={withdraw.isPending && withdraw.variables === `/me/conditions/${c.id}/withdraw`} onClick={() => withdraw.mutate(`/me/conditions/${c.id}/withdraw`)}>
+                    Withdraw
+                  </Button>
+                </>
+              )
+            }
+          />
         </Card>
         <Card title="Your care team">
           <CareTeam team={h.care_team} />
@@ -406,6 +444,23 @@ export function MyMedications() {
                 onRefill={editable ? () => refill.mutate(m.therapy_id) : undefined}
                 refilling={refill.isPending && refill.variables === m.therapy_id}
                 refilled={refill.isSuccess && refill.variables === m.therapy_id}
+                actions={
+                  ownPending(m, m.review_status) && (
+                    <>
+                      <Button size="sm" variant="ghost" onClick={() => setCorrecting({ kind: "medication", m })}>
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        busy={withdraw.isPending && withdraw.variables === `/me/medications/${m.therapy_id}/withdraw`}
+                        onClick={() => withdraw.mutate(`/me/medications/${m.therapy_id}/withdraw`)}
+                      >
+                        Withdraw
+                      </Button>
+                    </>
+                  )
+                }
               />
             ))}
           </div>
@@ -429,6 +484,27 @@ export function MyMedications() {
         <RequestList items={h.requests} tiles closedLimit={2} />
       </Card>
 
+      {correcting && (
+        <Drawer title={correcting.kind === "condition" ? "Correct your condition" : "Correct your medication"} onClose={stopCorrecting}>
+          {correcting.kind === "condition" ? (
+            <ConditionForm
+              initial={correcting.c}
+              submitLabel="Save correction"
+              busy={correct.isPending}
+              error={correct.error}
+              onSubmit={(b) => correct.mutate({ path: `/me/conditions/${correcting.c.id}`, body: b })}
+            />
+          ) : (
+            <MedicationForm
+              initial={correcting.m}
+              submitLabel="Save correction"
+              busy={correct.isPending}
+              error={correct.error}
+              onSubmit={(b) => correct.mutate({ path: `/me/medications/${correcting.m.therapy_id}`, body: { ...b } })}
+            />
+          )}
+        </Drawer>
+      )}
       {panel && (
         <Drawer
           title={
@@ -699,6 +775,7 @@ function MessageInbox() {
         }
       />
       <ErrorNote error={respond.error} className="mb-4" />
+      {!isPatient && can(P.SELF_MEETINGS) && <MyMeetings />}
       {!isPatient && can(P.SELF_CONSULTATIONS_MANAGE) && <ReachedByProduct />}
       {waitingConsultations > 0 && (
         <Alert tone="warn" title="Patients are waiting for you" className="mb-4">

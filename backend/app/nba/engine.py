@@ -458,6 +458,22 @@ def decide(candidates: list[Candidate], settings: dict, min_score: float = 0.0) 
 # --- Persistence -------------------------------------------------------------
 
 
+def model_drivers(db: Session, c: "Candidate") -> dict | None:
+    """What moved the model's estimates for the chosen option (recommendation page). The
+    estimates rank eligible options only; they never decide eligibility."""
+    specs = (
+        (("refill", pipeline.PATIENT_FILL), ("response", pipeline.PATIENT_ENGAGE))
+        if c.target_type == TargetType.PATIENT
+        else (("response", pipeline.HCP_ENGAGE),)
+    )
+    found = {}
+    for key, spec in specs:
+        model = propensity.load_active(db, spec.name)
+        if model is not None and c.features:
+            found[key] = propensity.drivers(model, spec, c.features)
+    return found or None
+
+
 def _persist(
     db: Session,
     cycle: EngineCycle,
@@ -487,7 +503,11 @@ def _persist(
         content_id=c.content.content_id,
         score=c.score,
         priority=round(priority, 2),
-        predicted={"p_engage": round(c.p_engage, 4), "p_outcome": round(c.p_outcome, 4)},
+        predicted={
+            "p_engage": round(c.p_engage, 4),
+            "p_outcome": round(c.p_outcome, 4),
+            "drivers": model_drivers(db, c),
+        },
         withheld=decision.withheld,
         status=decision.status,
         block_reason=block_reason,

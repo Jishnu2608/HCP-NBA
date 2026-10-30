@@ -60,6 +60,7 @@ class ReviewStatus(StrEnum):
     CONFIRMED = "confirmed"
     STOPPED = "stopped"
     DISMISSED = "dismissed"  # not added: the care team decided it does not belong
+    WITHDRAWN = "withdrawn"  # taken back by the patient before the care team reviewed it
 
 
 class ConditionStatus(StrEnum):
@@ -68,6 +69,8 @@ class ConditionStatus(StrEnum):
     RESOLVED = "resolved"
     # Not added: the care manager decided it does not belong (a duplicate, for example).
     DISMISSED = "dismissed"
+    # Taken back by the patient before the care team reviewed it.
+    WITHDRAWN = "withdrawn"
 
 
 class FillSource(StrEnum):

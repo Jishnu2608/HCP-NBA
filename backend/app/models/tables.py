@@ -808,6 +808,11 @@ class HcpTask(Base):
     timezone: Mapped[str | None] = mapped_column(String(64))
     mode: Mapped[str | None] = mapped_column(String(16))
     requested_by_hcp: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # A meeting: the HCP's answer ("accepted", "declined"; None while waiting), reset when the
+    # representative moves it, and the HCP's optional note (BIZ-01).
+    hcp_response: Mapped[str | None] = mapped_column(String(16))
+    hcp_responded_at: Mapped[datetime | None] = mapped_column(DateTime)
+    hcp_response_note: Mapped[str | None] = mapped_column(String(500))
     outcome: Mapped[str | None] = mapped_column(String(16))
     outcome_reason: Mapped[str | None] = mapped_column(String(24))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime)

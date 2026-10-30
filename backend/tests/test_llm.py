@@ -65,6 +65,22 @@ def test_template_output_always_passes_validation(target_type, action, channel):
     assert ("Margaret" if target_type == "PATIENT" else "Doyle") in first
 
 
+@pytest.mark.parametrize(
+    ("code", "shown"),
+    [
+        ("Cardiovascular Disease", "your Cardiology practice"),
+        ("Internal Medicine", "your Internal Medicine practice"),
+        (None, "your practice"),
+    ],
+)
+def test_hcp_wording_names_the_specialty_as_hcps_know_it(code, shown):
+    # BIZ-08 (2026-10-31): the specialty's display name, not its stored code, without the aside.
+    r = request(target_type="HCP", action="share_study", channel="email", specialty=code)
+    bodies = " ".join(v.body for v in validate(TemplateProvider().draft(r).output, r).variants)
+    assert shown in bodies
+    assert "Cardiovascular Disease" not in bodies and "(general medicine)" not in bodies
+
+
 # --- Validator -------------------------------------------------------------------
 
 

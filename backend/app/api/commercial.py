@@ -4,7 +4,7 @@ and the day's view of it. Scope is the HCPs currently assigned to the account.""
 from datetime import datetime, time, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -188,3 +188,16 @@ def update_task(
     tasks.update(db, user, task, body.model_dump())
     db.commit()
     return tasks.task_out(db, user, task)
+
+
+@router.get("/hcp-work/{task_id}/calendar")
+def task_calendar(task_id: int, user: User = Depends(reps), db: Session = Depends(get_db)):
+    """A scheduled meeting as a calendar file for the representative's own calendar."""
+    task = db.scalar(tasks.visible(user).where(HcpTask.id == task_id))
+    if task is None:
+        raise not_found("Not found")
+    return Response(
+        tasks.rep_calendar(db, task),
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="meeting-{task_id}.ics"'},
+    )

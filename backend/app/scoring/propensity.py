@@ -104,6 +104,45 @@ def predict(model: Pipeline, spec: Spec, rows: list[dict]) -> np.ndarray:
     return model.predict_proba(pd.DataFrame(rows)[spec.numeric + spec.categorical])[:, 1]
 
 
+# What each model input means, for the reviewer (the recommendation page). Feature values
+# themselves are never shown or stored with a recommendation; only the direction and size of
+# each input's push, and for these categorical inputs which category it was.
+DRIVER_LABELS = {
+    "age": "Age", "copay": "Copay", "days_supply": "Supply per fill",
+    "gap_days": "Days without supply", "pdc": "Days covered (PDC)",
+    "late_trend": "Refills getting later", "mean_lateness": "Average refill lateness",
+    "n_fills": "Number of refills", "never_filled": "Never filled",
+    "rate_channel": "Response on this channel", "n_channel": "Earlier contacts on this channel",
+    "rate_all": "Overall response", "fill_rate_action": "Refills after this kind of action",
+    "fill_rate_all": "Refills after any contact", "recent_14": "Contacts in the last 14 days",
+    "recent_30": "Contacts in the last 30 days", "days_since_last": "Days since the last contact",
+    "is_preferred_channel": "Stated preferred channel",
+    "copay_if_cost_support": "Copay, for a cost-support offer",
+    "never_filled_if_education": "Never filled, for education",
+    "late_trend_if_check_in": "Later refills, for a check-in",
+    "rx_volume_log": "Prescribing volume", "rate_measure": "Engagement with this therapy area",
+    "rate_subtopic": "Engagement with this content type", "specialty_match": "Specialty fit",
+    "channel": "Channel", "action": "Action", "plan_type": "Plan type",
+    "measure": "Therapy area", "specialty": "Specialty", "subtopic": "Content type",
+}  # fmt: skip
+SHOWN_CATEGORIES = {"channel", "action", "measure", "specialty", "subtopic"}
+
+
+def drivers(model: Pipeline, spec: Spec, row: dict, top: int = 4) -> list[dict]:
+    """The inputs that moved one estimate most, for a reviewer: label, direction and size of
+    the push on the log-odds, never the input's value (only a category for channel, action,
+    therapy area, specialty and content type)."""
+    out = []
+    for c in contributions(model, spec, row, top=top):
+        category = c["value"] if c["feature"] in SHOWN_CATEGORIES else None
+        label = DRIVER_LABELS.get(c["feature"], c["feature"].replace("_", " ").capitalize())
+        out.append({
+            "label": f"{label}: {str(category).replace('_', ' ')}" if category else label,
+            "effect": c["contribution"],
+        })  # fmt: skip
+    return out
+
+
 def contributions(model: Pipeline, spec: Spec, row: dict, top: int = 5) -> list[dict]:
     """Exact per-feature push on the log-odds for one prediction, largest first.
 

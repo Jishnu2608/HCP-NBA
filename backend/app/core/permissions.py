@@ -70,6 +70,9 @@ class Permission(StrEnum):
     SELF_CONSULTATIONS_MANAGE = "self:consultations:manage"
     # An HCP setting their own contact preferences: each channel, and all promotional contact.
     SELF_CONTACT_PREFERENCES = "self:contact_preferences:manage"
+    # An HCP seeing the meetings their representative booked with them, accepting or declining
+    # them, and saving one to their calendar (BIZ-01).
+    SELF_MEETINGS = "self:meetings:manage"
     # Recording an HCP's contact preferences on their behalf (what they said, or their written
     # request); scope is the HCPs the account may read (core/rbac.hcp_filter). An opt-in so
     # recorded always carries the HCP's statement; nobody but the HCP lifts an opt-out without
@@ -226,6 +229,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.SELF_SPECIALTY_REQUEST,
             P.SELF_CONSULTATIONS_MANAGE,
             P.SELF_CONTACT_PREFERENCES,
+            P.SELF_MEETINGS,
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,

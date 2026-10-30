@@ -77,6 +77,7 @@ const STATUS: Record<string, { tone: Tone; label: string; icon: ReactNode }> = {
   stopped: { tone: "neutral", label: "Stopped", icon: null },
   resolved: { tone: "neutral", label: "Resolved", icon: null },
   dismissed: { tone: "neutral", label: "Not added", icon: null },
+  withdrawn: { tone: "neutral", label: "Withdrawn", icon: null },
   open: { tone: "warn", label: "Open", icon: <Clock3 className="h-3.5 w-3.5" aria-hidden /> },
   in_progress: { tone: "info", label: "In progress", icon: <Clock3 className="h-3.5 w-3.5" aria-hidden /> },
   awaiting_hcp: { tone: "info", label: "Waiting for HCP", icon: <Stethoscope className="h-3.5 w-3.5" aria-hidden /> },
@@ -108,15 +109,21 @@ export function ConditionForm({
   busy,
   error,
   submitLabel = "Add condition",
+  initial,
+  wordingOnly = false,
 }: {
   onSubmit: (body: { condition: string; other_text: string | null }) => void;
   busy: boolean;
   error: unknown;
   submitLabel?: string;
+  /** An entry being corrected. */
+  initial?: { condition: string; other_text?: string | null };
+  /** Only the wording of an "Other" condition may change (the care team's correction). */
+  wordingOnly?: boolean;
 }) {
   const vocab = useVocabulary();
-  const [condition, setCondition] = useState("");
-  const [other, setOther] = useState("");
+  const [condition, setCondition] = useState(initial?.condition ?? "");
+  const [other, setOther] = useState(initial?.other_text ?? "");
   const [tried, setTried] = useState(false);
   const missing = !condition || (condition === "other" && !other.trim());
   function submit(e: FormEvent) {
@@ -126,14 +133,16 @@ export function ConditionForm({
   }
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
-      <Choice label="Condition" value={condition} onChange={setCondition} required>
-        <option value="">Choose a condition</option>
-        {(vocab.data?.conditions ?? []).map((c) => (
-          <option key={c.code} value={c.code}>
-            {c.label}
-          </option>
-        ))}
-      </Choice>
+      {!wordingOnly && (
+        <Choice label="Condition" value={condition} onChange={setCondition} required>
+          <option value="">Choose a condition</option>
+          {(vocab.data?.conditions ?? []).map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.label}
+            </option>
+          ))}
+        </Choice>
+      )}
       {condition === "other" && (
         <TextField
           label="Name of the condition"
@@ -175,6 +184,8 @@ export function MedicationForm({
   extra,
   submitLabel = "Add medication",
   audience = "patient",
+  initial,
+  correction = false,
 }: {
   onSubmit: (body: MedicationValues) => void;
   busy: boolean;
@@ -183,13 +194,25 @@ export function MedicationForm({
   extra?: ReactNode;
   submitLabel?: string;
   audience?: "patient" | "staff";
+  /** An entry being corrected (a medication as the API returns it). */
+  initial?: Json;
+  /** The care team's correction of a confirmed medication: the medicine itself and its fills
+   *  stay as they are (a different medicine is stopped and recorded anew). */
+  correction?: boolean;
 }) {
   const today = todayISO();
   const staff = audience === "staff";
   const vocab = useVocabulary();
   const listId = useId();
-  const [v, setV] = useState({ name: "", dose_instructions: "", schedule: "", start_date: "", end_date: "", last_refill: "" });
-  const [ongoing, setOngoing] = useState(true);
+  const [v, setV] = useState({
+    name: initial?.drug_name ?? "",
+    dose_instructions: initial?.dose_instructions ?? "",
+    schedule: initial?.schedule ?? "",
+    start_date: initial?.start_date ?? "",
+    end_date: initial?.end_date ?? "",
+    last_refill: initial?.reported_last_fill ?? "",
+  });
+  const [ongoing, setOngoing] = useState(initial ? !initial.end_date : true);
   const [tried, setTried] = useState(false);
   const errors = {
     name: !v.name.trim() ? "Enter the medication's name." : null,
@@ -237,7 +260,12 @@ export function MedicationForm({
         maxLength={64}
         required
         autoComplete="off"
-        hint="Start typing to pick from the list, or enter any name."
+        readOnly={correction}
+        hint={
+          correction
+            ? "A different medicine is not a correction: stop this one and record the new one."
+            : "Start typing to pick from the list, or enter any name."
+        }
         error={tried ? errors.name : null}
       />
       <datalist id={listId}>
@@ -306,6 +334,7 @@ export function MedicationForm({
           I am still taking it
         </label>
       )}
+      {!correction && (
       <TextField
         label={staff ? "Last refill date (if already being taken)" : "When did you last collect a supply? (optional)"}
         type="date"
@@ -320,6 +349,7 @@ export function MedicationForm({
         }
         error={tried ? errors.last_refill : null}
       />
+      )}
       {extra}
       <ErrorNote error={error} />
       <Button type="submit" variant="primary" busy={busy}>

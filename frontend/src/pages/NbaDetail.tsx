@@ -117,7 +117,7 @@ function Fact({ icon, label, value, hint }: { icon: ReactNode; label: string; va
  * this pre-check (the server leaves it to approval and send), so it says exactly that.
  */
 const MLR_CODES = ["audience_mismatch", "channel_not_allowed", "jurisdiction_mismatch"];
-function GateChecks({ gate, patient }: { gate: Json; patient: boolean }) {
+export function GateChecks({ gate, patient }: { gate: Json; patient: boolean }) {
   const ref = useRef<HTMLUListElement>(null);
   const codes: string[] = gate.codes ?? [];
   const mlrFail = codes.some((c) => c.startsWith("mlr_") || MLR_CODES.includes(c));
@@ -125,7 +125,11 @@ function GateChecks({ gate, patient }: { gate: Json; patient: boolean }) {
     { key: "mlr", label: "MLR approval", state: mlrFail ? "fail" : "pass", note: mlrFail ? "Fails now" : "Approved, in date, cleared for this channel" },
     patient
       ? { key: "consent", label: "Consent", state: codes.includes("consent_missing") ? "fail" : "pass", note: codes.includes("consent_missing") ? "No consent on this channel" : "Granted on this channel" }
-      : { key: "consent", label: "Consent", state: "na", note: "No consent model for HCPs" },
+      : codes.includes("hcp_opted_out")
+        ? { key: "consent", label: "Contact preferences", state: "fail", note: "The HCP opted out of contact on this channel" }
+        : codes.includes("hcp_opt_in_missing")
+          ? { key: "consent", label: "Contact preferences", state: "fail", note: "Needs the HCP's opt-in where they practise" }
+          : { key: "consent", label: "Contact preferences", state: "pass", note: "No opt-out on this channel" },
     ...(patient
       ? [{ key: "therapy", label: "Medication", state: (codes.includes("therapy_inactive") ? "fail" : "pass") as "fail" | "pass", note: codes.includes("therapy_inactive") ? "No longer active" : "Active and confirmed" }]
       : []),
@@ -591,6 +595,8 @@ export default function NbaDetail() {
             </div>
           </section>
 
+          {n.predicted?.drivers && <ModelDrivers drivers={n.predicted.drivers} />}
+
           {n.drafts.length > 0 && (
             <Card
               dataAttr="draft"
@@ -743,5 +749,50 @@ export default function NbaDetail() {
         </aside>
       </div>
     </>
+  );
+}
+
+/** What moved the model's estimates for this option, largest first. The estimates only rank
+ *  options that already passed every safeguard; they never decide eligibility. Values are not
+ *  shown, only which way each input pushed and how strongly. */
+export function ModelDrivers({ drivers }: { drivers: Record<string, Json[]> }) {
+  const groups = Object.entries(drivers).filter(([, list]) => list?.length);
+  if (!groups.length) return null;
+  const biggest = Math.max(...groups.flatMap(([, list]) => list.map((d) => Math.abs(d.effect))), 0.001);
+  const title: Record<string, string> = { refill: "Chance of a refill", response: "Chance of a response" };
+  return (
+    <Card
+      title="What the model weighed"
+      description="The inputs that moved the estimates most for this option. Estimates rank options that already passed every safeguard; they never decide eligibility. Trained on synthetic data."
+    >
+      <div className="grid gap-6 md:grid-cols-2">
+        {groups.map(([key, list]) => (
+          <div key={key} className="min-w-0">
+            <h3 className="mb-2 text-[13px] font-semibold text-ink-muted">{title[key] ?? key}</h3>
+            <ul className="space-y-2">
+              {list.map((d, i) => {
+                const up = d.effect >= 0;
+                return (
+                  <li key={i} className="text-sm">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="min-w-0 text-ink">{d.label}</span>
+                      <span className={cx("shrink-0 text-xs font-medium", up ? "text-ok" : "text-bad")}>
+                        {up ? "raises it" : "lowers it"}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 rounded-full bg-sunken" aria-hidden>
+                      <div
+                        className={cx("h-full rounded-full", up ? "bg-ok" : "bg-bad")}
+                        style={{ width: `${Math.max(6, (Math.abs(d.effect) / biggest) * 100)}%` }}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }

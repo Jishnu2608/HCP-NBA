@@ -161,6 +161,11 @@ def record(
     )  # fmt: skip
     db.flush()
     blocked = 0 if granted else _block_open_work(db, user, hcp, channel)
+    if not granted:
+        from app.commercial import tasks
+
+        # The latest choice wins: meetings booked on the channel stop too, even asked-for ones.
+        tasks.cancel_for_opt_out(db, user, hcp, channel)
     audit.record(
         db,
         "hcp_contact_preference_changed",
@@ -181,6 +186,14 @@ def record(
         },
     )
     return view(db, hcp)
+
+
+def opted_out_since(db: Session, hcp: Hcp, channel: str):
+    """When the opt-out now stopping contact on this channel was recorded (of the channel, or
+    of all promotional contact), or None when contact is not opted out."""
+    current = gates.hcp_preferences_in_force(_history(db, hcp.hcp_id), clock.get_today(db))
+    blocking = [p for p in (current.get(None), current.get(channel)) if p and not p.granted]
+    return max((p.recorded_at for p in blocking), default=None)
 
 
 def opted_out(db: Session, hcp: Hcp, channel: str) -> bool:

@@ -69,6 +69,21 @@ class MedicationBody(ConfirmBody):
     ongoing: bool
 
 
+class MedicationEditBody(StrictBody):
+    """A confirmed medication's details; the medicine itself is not changed here."""
+
+    dose_instructions: str | None = Field(default=None, max_length=300)
+    schedule: str | None = Field(default=None, max_length=64)
+    days_supply: int
+    start_date: str = Field(max_length=10)
+    end_date: str | None = Field(default=None, max_length=10)
+    ongoing: bool
+
+
+class ConditionTextBody(StrictBody):
+    other_text: str = Field(max_length=120)
+
+
 class FillBody(StrictBody):
     fill_date: str | None = Field(default=None, max_length=10)
 
@@ -302,6 +317,35 @@ def dismiss_medication(
     care.dismiss_medication(db, user, therapy, body.reason)
     db.commit()
     return _record(db, db.get(Patient, therapy.patient_id), user)
+
+
+@router.patch("/medications/{therapy_id}")
+def edit_medication(
+    therapy_id: int,
+    body: MedicationEditBody,
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Corrects a confirmed medication's dose, schedule, supply or dates (audited; adherence
+    recalculated when supply or dates change)."""
+    therapy = _owned(db, user, PatientTherapy, therapy_id)
+    care.edit_medication(db, user, therapy, **body.model_dump())
+    db.commit()
+    return _record(db, db.get(Patient, therapy.patient_id), user)
+
+
+@router.patch("/conditions/{condition_id}")
+def edit_condition(
+    condition_id: int,
+    body: ConditionTextBody,
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Corrects the wording of an "Other" condition."""
+    condition = _owned(db, user, PatientCondition, condition_id)
+    care.edit_condition_text(db, user, condition, body.other_text)
+    db.commit()
+    return _record(db, db.get(Patient, condition.patient_id), user)
 
 
 @router.post("/medications/{therapy_id}/fills", status_code=201)

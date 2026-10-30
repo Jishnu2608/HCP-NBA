@@ -38,6 +38,17 @@ const OUTCOME_REASON: Record<string, string> = {
   follow_up: "Follow-up required",
   not_now: "Not now",
 };
+// How a closed item ended, where the code alone would not say it plainly.
+const OUTCOME_LABEL: Record<string, string> = {
+  declined_by_hcp: "declined by the HCP",
+  hcp_opted_out: "cancelled: the HCP opted out of this contact",
+  cancelled: "cancelled",
+};
+// The HCP's answer to a scheduled meeting (BIZ-01).
+const HCP_RESPONSE: Record<string, { tone: "ok" | "neutral"; label: string }> = {
+  accepted: { tone: "ok", label: "Accepted by the HCP" },
+  declined: { tone: "neutral", label: "Declined by the HCP" },
+};
 const LOCAL_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const select = "h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm";
 
@@ -118,7 +129,13 @@ export function TaskForm({
       {source?.requested_by_hcp && kind === "meeting" && (
         <p className="text-[13px] text-ink-subtle">The HCP asked for this meeting, so the contact gap does not apply.</p>
       )}
-      <TextField label="Purpose" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+      <TextField
+        label="Purpose"
+        hint={kind === "meeting" ? "For you and your team. The HCP sees the time, the mode, your name and the content, not this text." : undefined}
+        value={reason}
+        maxLength={500}
+        onChange={(e) => setReason(e.target.value)}
+      />
       {kind === "follow_up" ? (
         <TextField label="Due date" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
       ) : (
@@ -291,6 +308,12 @@ export function TaskRow({ t, showHcp = true }: { t: Json; showHcp?: boolean }) {
         {t.overdue && <Badge tone="bad">Overdue</Badge>}
         {t.due_today && !t.overdue && <Badge tone="warn">Today</Badge>}
         {!open && <Badge tone="ok">{t.status === "cancelled" ? "Cancelled" : "Done"}</Badge>}
+        {t.kind === "meeting" && t.status === "scheduled" &&
+          (t.hcp_response ? (
+            <Badge tone={HCP_RESPONSE[t.hcp_response]?.tone ?? "neutral"}>{HCP_RESPONSE[t.hcp_response]?.label ?? t.hcp_response}</Badge>
+          ) : (
+            <Badge tone="warn">Waiting for the HCP</Badge>
+          ))}
         {showHcp && (
           <Link to={`/hcps/${t.hcp_id}`} className="text-sm font-semibold text-primary-ink hover:underline">
             {t.hcp_name}
@@ -305,8 +328,9 @@ export function TaskRow({ t, showHcp = true }: { t: Json; showHcp?: boolean }) {
         {t.content ? ` · ${t.content.product ? `${t.content.product}: ` : ""}${t.content.title} (v${t.content.version})` : ""}
         {t.owner ? ` · owner ${t.owner}` : " · no representative assigned"}
         {t.from_hcp ? " · from the HCP" : ""}
-        {t.outcome ? ` · ${t.outcome}${t.outcome_reason ? `, ${OUTCOME_REASON[t.outcome_reason] ?? t.outcome_reason}` : ""}` : ""}
+        {t.outcome ? ` · ${OUTCOME_LABEL[t.outcome] ?? t.outcome}${t.outcome_reason ? `, ${OUTCOME_REASON[t.outcome_reason] ?? t.outcome_reason}` : ""}` : ""}
       </p>
+      {t.hcp_response_note && <p className="text-[13px] text-ink-muted">HCP's note: “{t.hcp_response_note}”</p>}
       {open && !mode && (
         <div className="mt-2 flex flex-wrap gap-2">
           {t.kind === "hcp_request" && (
@@ -320,6 +344,11 @@ export function TaskRow({ t, showHcp = true }: { t: Json; showHcp?: boolean }) {
           <Button size="sm" variant="ghost" onClick={() => setMode("move")}>
             {t.kind === "hcp_request" ? "Close" : "Reschedule or cancel"}
           </Button>
+          {t.kind === "meeting" && t.status === "scheduled" && (
+            <a className="inline-flex items-center gap-1.5 self-center text-[13px] font-medium text-primary-ink hover:underline" href={`/api/hcp-work/${t.id}/calendar`} download>
+              <CalendarPlus className="h-4 w-4" aria-hidden /> Add to calendar
+            </a>
+          )}
         </div>
       )}
       {mode === "answer" && (
@@ -363,7 +392,7 @@ export function EngagePanel({ hcp }: { hcp: Json }) {
   return (
     <Card
       title="Engage this HCP"
-      description="Approved content only, through the same safeguards as the engine: MLR approval, specialty, country, channel and contact limits."
+      description="Approved content only, through the same safeguards as the engine: MLR approval, specialty, country, channel, the HCP's contact preferences and contact limits. An option that fails one says why."
     >
       {w &&
         (w.allowed_now ? (

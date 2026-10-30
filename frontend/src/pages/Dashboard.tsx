@@ -379,14 +379,14 @@ export default function Dashboard() {
           value={num(count(status, "PATIENT", "ready_for_review"))}
           hint="latest cycle"
           icon={<HeartPulse />}
-          to={queue}
+          to={queue && `${queue}?status=ready_for_review&audience=PATIENT`}
         />
         <KpiCard
           label="HCP actions ready"
           value={num(count(status, "HCP", "ready_for_review"))}
           hint="latest cycle"
           icon={<Stethoscope />}
-          to={queue}
+          to={queue && `${queue}?status=ready_for_review&audience=HCP`}
         />
         <KpiCard
           label="Blocked by safeguards"
@@ -394,7 +394,7 @@ export default function Dashboard() {
           hint="cannot be sent"
           tone={blocked ? "bad" : undefined}
           icon={<Ban />}
-          to={queue}
+          to={queue && `${queue}?status=blocked`}
         />
         <KpiCard
           label="Adherent therapies"
@@ -418,7 +418,7 @@ export default function Dashboard() {
           hint={`${num(risk.medium ?? 0)} medium risk`}
           tone="bad"
           icon={<AlertTriangle />}
-          to={patients}
+          to={patients && `${patients}?risk=high`}
         />
       </KpiGrid>
 

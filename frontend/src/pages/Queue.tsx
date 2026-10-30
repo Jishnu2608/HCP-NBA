@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Ban, CheckCircle2, Clock3, Send, ShieldAlert } from "lucide-react";
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, query } from "../api";
 import type { Json } from "../api";
 import { useAttention } from "../attention";
@@ -63,8 +63,23 @@ const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export default function Queue() {
   const { can } = useAuth();
   const navigate = useNavigate();
-  const [filter, setFilter] = useState<FilterKey>("open");
-  const [audience, setAudience] = useState("");
+  // The filters live in the address (?status=blocked&audience=PATIENT), so a Dashboard card
+  // can open the queue already filtered and the view survives a reload.
+  const [params, setParams] = useSearchParams();
+  const [filter, setFilter] = useState<FilterKey>(() => {
+    const asked = params.get("status");
+    return FILTERS.some((f) => f.key === asked) ? (asked as FilterKey) : "open";
+  });
+  const [audience, setAudience] = useState(() => {
+    const asked = params.get("audience") ?? "";
+    return ["PATIENT", "HCP"].includes(asked) ? asked : "";
+  });
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (filter !== "open") next.set("status", filter);
+    if (audience) next.set("audience", audience);
+    setParams(next, { replace: true });
+  }, [filter, audience, setParams]);
   const [realOnly, setRealOnly] = useState(false);
   const [page, setPage] = useState(0);
   const statuses = FILTERS.find((f) => f.key === filter)!.statuses;

@@ -467,7 +467,9 @@ def _medication(
     end_date: str | None,
     ongoing: bool,
     origin: str,
+    therapy: PatientTherapy | None = None,
 ) -> PatientTherapy:
+    """A new medication entry, or (`therapy`) a patient's correction of their own report."""
     name = _text(name, "medication_name", 64, required=True)
     start, end = medication_dates(patient, start_date, end_date, ongoing, origin)
     measure, rxnorm = vocabulary.drug_info(name)
@@ -477,6 +479,7 @@ def _medication(
             PatientTherapy.patient_id == patient.patient_id,
             func.lower(PatientTherapy.drug_name) == drug_name.lower(),
             PatientTherapy.review_status.in_(ACTIVE_MEDICATION),
+            PatientTherapy.id != (therapy.id if therapy is not None else -1),
         )
     )
     if duplicate:
@@ -485,6 +488,12 @@ def _medication(
             "duplicate_medication",
             f"{drug_name[:1].upper()}{drug_name[1:]} is already on the medication list.",
         )
+    if therapy is not None:
+        therapy.measure, therapy.drug_name, therapy.rxnorm = measure, drug_name, rxnorm
+        therapy.start_date, therapy.end_date = start, end
+        therapy.dose_instructions = _text(dose_instructions, "dose_instructions", 300)
+        therapy.schedule = _text(schedule, "schedule", 64)
+        return therapy
     therapy = PatientTherapy(
         patient_id=patient.patient_id,
         measure=measure,
@@ -820,6 +829,176 @@ def dismiss_medication(db: Session, cm: User, therapy: PatientTherapy, reason: s
     _close_linked(db, cm, therapy_id=therapy.id, note=f"Not added: {why}")
     expire_recommendations(db, cm, therapy, "Medication dismissed")
     _audit(db, cm, "medication_dismissed", patient.patient_id, therapy=therapy.id)
+
+
+# --- Corrections (owner decision 2026-10-31) ----------------------------------------------------
+#
+# A care manager corrects a confirmed medication's details (dose, schedule, supply, dates) and
+# the wording of an "Other" condition in place; changing the medicine itself, or a condition's
+# type, stays stop / resolve and record anew, because adherence, routing and history depend on
+# it. A patient corrects or withdraws an entry of their own until the care team reviews it.
+# Every change is audited with the fields that changed (free text is never copied into the
+# audit), and adherence is recalculated when supply or dates change.
+
+ADHERENCE_FIELDS = {"days_supply", "start_date", "end_date"}
+
+
+def _apply(target, values: dict) -> list[str]:
+    """Sets the values that differ; returns the names of the fields that changed."""
+    changed = [k for k, v in values.items() if getattr(target, k) != v]
+    for k in changed:
+        setattr(target, k, values[k])
+    return changed
+
+
+def edit_medication(
+    db: Session,
+    cm: User,
+    therapy: PatientTherapy,
+    *,
+    dose_instructions: str | None,
+    schedule: str | None,
+    days_supply: int,
+    start_date: str,
+    end_date: str | None,
+    ongoing: bool,
+) -> list[str]:
+    patient = db.get(Patient, therapy.patient_id)
+    require_real(patient)
+    if therapy.review_status != ReviewStatus.CONFIRMED:
+        raise AuthError(
+            409,
+            "not_editable",
+            "Only a confirmed medication can be edited. Confirm or dismiss a reported one.",
+        )
+    if days_supply not in vocabulary.DAYS_SUPPLY_CHOICES:
+        raise AuthError(422, "invalid_days_supply", "Choose 30, 60 or 90 days.")
+    start, end = medication_dates(patient, start_date, end_date, ongoing, CARE_MANAGER)
+    first_fill = db.scalar(
+        select(func.min(MedicationFill.fill_date)).where(MedicationFill.therapy_id == therapy.id)
+    )
+    if first_fill is not None and start > first_fill:
+        raise AuthError(
+            422,
+            "start_after_refill",
+            f"The start date is after the first recorded refill ({clock.day_label(first_fill)}).",
+        )
+    previous_supply = therapy.days_supply
+    changed = _apply(
+        therapy,
+        {
+            "dose_instructions": _text(dose_instructions, "dose_instructions", 300),
+            "schedule": _text(schedule, "schedule", 64),
+            "days_supply": days_supply,
+            "start_date": start,
+            "end_date": end,
+        },
+    )
+    if not changed:
+        return []
+    fills_corrected = 0
+    if "days_supply" in changed:
+        # A wrong supply size was also written on every refill recorded with it: those refills
+        # are corrected too, or the correction would change nothing already on hand.
+        for fill in db.scalars(
+            select(MedicationFill).where(
+                MedicationFill.therapy_id == therapy.id,
+                MedicationFill.days_supply == previous_supply,
+            )
+        ):
+            fill.days_supply = days_supply
+            fills_corrected += 1
+    _audit(
+        db, cm, "medication_edited", patient.patient_id, therapy=therapy.id, fields=changed,
+        fills_corrected=fills_corrected,
+    )  # fmt: skip
+    if ADHERENCE_FIELDS & set(changed):
+        # Open recommendations were worked out from the old supply or dates.
+        expire_recommendations(db, cm, therapy, "Medication details corrected")
+        refresh_adherence(db, patient.patient_id)
+    return changed
+
+
+def edit_condition_text(
+    db: Session, cm: User, condition: PatientCondition, other_text: str | None
+) -> None:
+    """The care manager corrects the wording of an "Other" condition."""
+    patient = db.get(Patient, condition.patient_id)
+    require_real(patient)
+    if condition.condition != vocabulary.OTHER:
+        raise AuthError(
+            409,
+            "not_editable",
+            "Only the wording of an 'Other' condition can be edited. Resolve this one and "
+            "record the right condition.",
+        )
+    if condition.status not in (ConditionStatus.REPORTED, ConditionStatus.CONFIRMED):
+        raise AuthError(409, "not_editable", "This condition is no longer on the record.")
+    _, text = _condition_code(vocabulary.OTHER, other_text)
+    if _same_condition(db, patient.patient_id, vocabulary.OTHER, text, excluding=condition.id):
+        raise AuthError(409, "duplicate_condition", f"{text} is already on the record.")
+    if _apply(condition, {"other_text": text}):
+        _audit(db, cm, "condition_edited", patient.patient_id, condition=condition.id)
+
+
+def _own_unreviewed(entry, patient: Patient, pending: str) -> None:
+    if entry.patient_id != patient.patient_id or entry.origin != PATIENT_REPORTED:
+        raise AuthError(404, "not_found", "Not found.")
+    status = getattr(entry, "review_status", None) or entry.status
+    if status != pending:
+        raise AuthError(
+            409,
+            "already_reviewed",
+            "Your care team has already reviewed this entry. Ask them to change it.",
+        )
+
+
+def correct_reported_condition(
+    db: Session, user: User, patient: Patient, condition: PatientCondition, code: str,
+    other_text: str | None,
+) -> None:  # fmt: skip
+    require_real(patient)
+    _own_unreviewed(condition, patient, ConditionStatus.REPORTED)
+    code, other_text = _condition_code(code, other_text)
+    if _same_condition(db, patient.patient_id, code, other_text, excluding=condition.id):
+        raise AuthError(
+            409,
+            "duplicate_condition",
+            f"{vocabulary.condition_label(code, other_text)} is already on your profile.",
+        )
+    if _apply(condition, {"condition": code, "other_text": other_text}):
+        _audit(db, user, "condition_corrected", patient.patient_id, condition=condition.id)
+
+
+def withdraw_reported_condition(
+    db: Session, user: User, patient: Patient, condition: PatientCondition
+) -> None:
+    require_real(patient)
+    _own_unreviewed(condition, patient, ConditionStatus.REPORTED)
+    condition.status = ConditionStatus.WITHDRAWN
+    _close_linked(db, user, condition_id=condition.id, note="Withdrawn by the patient.")
+    _audit(db, user, "condition_withdrawn", patient.patient_id, condition=condition.id)
+
+
+def correct_reported_medication(
+    db: Session, user: User, patient: Patient, therapy: PatientTherapy, *,
+    last_refill_date: str | None = None, **fields,
+) -> None:  # fmt: skip
+    require_real(patient)
+    _own_unreviewed(therapy, patient, ReviewStatus.REPORTED)
+    _medication(db, patient, origin=PATIENT_REPORTED, therapy=therapy, **fields)
+    therapy.reported_last_fill = parse_last_refill(last_refill_date, therapy.start_date)
+    _audit(db, user, "medication_corrected", patient.patient_id, therapy=therapy.id)
+
+
+def withdraw_reported_medication(
+    db: Session, user: User, patient: Patient, therapy: PatientTherapy
+) -> None:
+    require_real(patient)
+    _own_unreviewed(therapy, patient, ReviewStatus.REPORTED)
+    therapy.review_status, therapy.status = ReviewStatus.WITHDRAWN, "withdrawn"
+    _close_linked(db, user, therapy_id=therapy.id, note="Withdrawn by the patient.")
+    _audit(db, user, "medication_withdrawn", patient.patient_id, therapy=therapy.id)
 
 
 def _patient_request(db: Session, patient: Patient, request_id: int | None) -> CareRequest | None:

@@ -11,6 +11,7 @@ import {
   HeartPulse,
   Mail,
   MessageSquarePlus,
+  Pencil,
   Pill,
   Plus,
   RefreshCcw,
@@ -45,6 +46,7 @@ import {
   PageHeader,
   Segmented,
   Stat,
+  Select,
   TextArea,
   TextField,
   fmtDate,
@@ -65,6 +67,7 @@ import {
   RequestList,
   StatusChip,
   SupplyFields,
+  useVocabulary,
   specialtyText,
   todayISO,
   currencyFor,
@@ -478,6 +481,8 @@ type Sheet =
   | { kind: "dismiss"; path: string; what: string }
   | { kind: "response"; r: Json }
   | { kind: "followup"; requestId?: number }
+  | { kind: "editMedication"; m: Json }
+  | { kind: "editCondition"; c: Json }
   | null;
 
 const emptySupply = { measure: "", days_supply: "30", copay: "0" };
@@ -527,6 +532,8 @@ export function CarePanel({ patientId }: { patientId: string }) {
     dismiss: "Not added",
     response: "Record the HCP's response",
     followup: "Schedule a follow-up",
+    editMedication: "Correct medication details",
+    editCondition: "Correct the condition's wording",
   };
 
   return (
@@ -595,6 +602,11 @@ export function CarePanel({ patientId }: { patientId: string }) {
                     Resolve
                   </Button>
                 )}
+                {c.condition === "other" && (c.status === "reported" || c.status === "confirmed") && (
+                  <Button size="sm" variant="ghost" onClick={() => setSheet({ kind: "editCondition", c })}>
+                    <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit wording
+                  </Button>
+                )}
               </>
             )}
           />
@@ -629,6 +641,11 @@ export function CarePanel({ patientId }: { patientId: string }) {
                   {m.review_status === "confirmed" && (
                     <Button size="sm" onClick={() => setSheet({ kind: "fill", m })}>
                       <Pill className="h-3.5 w-3.5" aria-hidden /> Log refill
+                    </Button>
+                  )}
+                  {m.review_status === "confirmed" && (
+                    <Button size="sm" variant="ghost" onClick={() => setSheet({ kind: "editMedication", m })}>
+                      <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
                     </Button>
                   )}
                   {m.review_status === "confirmed" && (
@@ -721,6 +738,17 @@ export function CarePanel({ patientId }: { patientId: string }) {
             <NoteForm patientId={patientId} hcps={r.care_team.hcps} requests={r.requests} initialKind="follow_up" requestId={sheet.requestId} run={run} busy={busy} error={call.error} />
           )}
           {sheet.kind === "close" && <CloseRequest r={sheet.r} run={run} busy={busy} error={call.error} />}
+          {sheet.kind === "editMedication" && <EditMedication m={sheet.m} run={run} busy={busy} error={call.error} />}
+          {sheet.kind === "editCondition" && (
+            <ConditionForm
+              wordingOnly
+              initial={sheet.c}
+              submitLabel="Save wording"
+              busy={busy}
+              error={call.error}
+              onSubmit={(b) => run("patch", `/care/conditions/${sheet.c.id}`, { other_text: b.other_text }, "Condition wording corrected.")}
+            />
+          )}
           {sheet.kind === "dismiss" && <DismissEntry path={sheet.path} what={sheet.what} run={run} busy={busy} error={call.error} />}
           {sheet.kind === "response" && <RecordHcpResponse r={sheet.r} run={run} busy={busy} error={call.error} />}
           {sheet.kind === "hcp" && (
@@ -756,6 +784,53 @@ function RecordMedication({ patientId, currency, run, busy, error }: { patientId
       error={error}
       extra={<SupplyFields value={supply} onChange={setSupply} currency={currency} />}
       onSubmit={(b) => run("post", `/care/patients/${patientId}/medications`, { ...b, ...supplyBody(supply) }, "Medication recorded.")}
+    />
+  );
+}
+
+/** A confirmed medication's details, corrected in place (audited; adherence recalculated when
+ *  the supply or dates change). The medicine itself is not changed here. */
+function EditMedication({ m, run, busy, error }: { m: Json; run: Run; busy: boolean; error: unknown }) {
+  const vocab = useVocabulary();
+  const [days, setDays] = useState(String(m.days_supply ?? 30));
+  return (
+    <MedicationForm
+      audience="staff"
+      correction
+      initial={m}
+      submitLabel="Save corrections"
+      busy={busy}
+      error={error}
+      extra={
+        <div>
+          <Select label="Supply per fill" value={days} onChange={(e) => setDays(e.target.value)}>
+            {(vocab.data?.days_supply ?? [30, 60, 90]).map((d) => (
+              <option key={d} value={String(d)}>
+                {d}-day supply per fill
+              </option>
+            ))}
+          </Select>
+          <p className="mt-1.5 text-[13px] text-ink-subtle">
+            A changed supply also corrects the refills already recorded with the previous one, and adherence is
+            recalculated.
+          </p>
+        </div>
+      }
+      onSubmit={(b) =>
+        run(
+          "patch",
+          `/care/medications/${m.therapy_id}`,
+          {
+            dose_instructions: b.dose_instructions,
+            schedule: b.schedule,
+            days_supply: Number(days),
+            start_date: b.start_date,
+            end_date: b.end_date,
+            ongoing: b.ongoing,
+          },
+          "Medication details corrected. Adherence is up to date.",
+        )
+      }
     />
   );
 }

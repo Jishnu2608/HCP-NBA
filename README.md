@@ -38,8 +38,8 @@ Unify → Segment → Predict NBA → Personalize → Orchestrate → Engage →
 |---|---|
 | Patient 360 | Therapies, days covered (PDC), gaps, a fill-coverage timeline, consent, outreach history; for real patients, their conditions, reported and confirmed medications, care requests and instructions |
 | Patient lists | Every list of patients is ordered on the server by latest activity, newest first (sign-ups, changes, entries, refills, messages, consent changes, sign-ins), with a "Last activity" column; ties are broken by patient ID |
-| Patient health profile | A patient's own conditions and medications, care team (care manager and HCPs), instructions from the care team, and a "Consult a HCP" request. New patients start empty and build it themselves |
-| Care management | Care managers work a queue of care requests: confirm or dismiss what patients reported (only confirmed medications count for adherence; a last refill date keeps an already-taken medication from looking unfilled), record medications, refills and instructions, route patients to an HCP by the condition's specialty, schedule follow-ups with a due date, and set up and invite clinic patients. Every real patient always has one active care manager |
+| Patient health profile | A patient's own conditions and medications (an entry the patient added can be corrected or withdrawn until the care team reviews it), care team (care manager and HCPs), instructions from the care team, and a "Consult a HCP" request. New patients start empty and build it themselves |
+| Care management | Care managers work a queue of care requests: confirm or dismiss what patients reported, correct a confirmed medication's dose, schedule, supply and dates or an "Other" condition's wording (only confirmed medications count for adherence; a last refill date keeps an already-taken medication from looking unfilled), record medications, refills and instructions, route patients to an HCP by the condition's specialty, schedule follow-ups with a due date, and set up and invite clinic patients. Every real patient always has one active care manager |
 | Consultations | A patient's consultation stays open after routing: the HCP sees it in the app and answers or declines (or the care manager records the answer of an HCP without an account), then the care manager closes it with a written outcome (or withdraws it with a reason the HCP and the patient both see). The patient sees each step and the advice under their request |
 | Work awareness | Menu counts show new work (care requests, outreach to review or send, call outcomes to record, registered patients' responses, consultations, unread messages, administrator requests), with the same figures on every page; recommendations show whether their safeguards still pass before anyone acts; adherence is always as of today and updates the moment a medication is confirmed, refilled or stopped |
 | Content governance (MLR) | Medical representatives propose HCP content with its claims and supporting references, indication, safety and benefit-risk information, labelling note and the countries it may be used in, and submit it. The MLR reviewer records a medical, legal and regulatory verdict and approves, requests changes or rejects, with feedback the author reads (an internal note stays with Compliance). A decided version never changes: the author opens a new version, which is reviewed again, and approving it replaces the earlier approved version everywhere. Approved material can be withdrawn, or sent back for a new version, when new evidence or a concern arises. Author and reviewer talk on the content itself |
@@ -50,6 +50,7 @@ Unify → Segment → Predict NBA → Personalize → Orchestrate → Engage →
 | Delivery oversight | For every content item and version, the MLR reviewer sees recommendations waiting, deliveries, responses by outcome and channel, recipients without identity, the exact wording delivered, and copies still in inboxes after a withdrawal |
 | HCP portal | Inbox of approved content with the sender and version; an HCP can ask about any item, and the question reaches the MLR reviewers (who see the HCP only by specialty and country) and the representative who sent it, with replies shown under the item. Consultations routed to the HCP are grouped as waiting, with the care manager, or finished; the patient's conditions and medicines are shown only while the consultation is with the HCP. My patients lists the patients whose care team the HCP is on and who share their adherence. Location and specialty decisions on the profile |
 | HCP 360 | Segment and value, topics and channels the HCP engages with, interaction history, how the HCP's patients are getting on with their medicines (de-identified, see below) and the upstream records resolved to the profile |
+| HCP contact preferences | Per channel (email, text, phone, in-app inbox, representative visit) and for all promotional contact. The HCP sets their own on their Profile; a representative records what the HCP told them and an administrator records a written request, both with the HCP's statement for an opt-in. With nothing recorded, EU / EEA, UK and Swiss HCPs need an opt-in for email, text and phone; elsewhere contact is allowed until they opt out. An opt-out stops waiting recommendations at once and blocks booking a meeting against it. Every change is audited with the previous and new value |
 | Patient and HCP, one engine | Patients can opt in to anonymous group statistics. For each HCP the engine computes how consenting patients are getting on with their medicines, by therapy area, only for groups of at least 11 patients (the HCP's own patients when both they and the rest of the area are large enough, otherwise the HCP's state). An HCP whose group is below the adherence target is offered adherence-support material first, and the recommendation says why. A patient's recommendation notes when their prescriber recently engaged with related education, as context only. No patient is ever identifiable on the commercial side |
 | CRM hand-off | Approved recommendations and their delivery outcomes as a documented feed (field map, JSON or CSV) that a CRM or marketing-automation system could read. Scoped to the reader, audited, and stripped of names, conditions, medicines, adherence figures and wording. No live connection |
 | Outcomes and learning | What worked for whom (response and refill rates by situation, therapy area, plan, segment or specialty, action and channel, with the number of touches and a 95% range; small groups not rated), model versions and how outcomes looked under each, estimated against observed, and a randomised holdout of synthetic patients (off by default) |
@@ -59,14 +60,16 @@ Unify → Segment → Predict NBA → Personalize → Orchestrate → Engage →
 | Adherence risk | Rule-based 0-100 score with named drivers: days covered, current gap, widening gaps, non-response, never filled |
 | Propensity models | Chance of a response and of a fill, per action and channel. Logistic regression, compared against a boosted-tree challenger and a no-model baseline |
 | Recommendation engine | Lists candidate actions, applies hard gates, ranks what is left, picks one, keeps the options that lost |
-| Hard gates | Content approval (MLR) of the exact version and its validity window, the countries the content is cleared for, consent per channel, contact frequency. Deterministic code, checked at generation, at approval and at send |
-| Rationale | Who, why this action, why this channel, why now, compliance status, and any better option a gate held back |
+| Hard gates | Content approval (MLR) of the exact version and its validity window, the countries the content is cleared for, patient consent per channel, HCP contact preferences, contact frequency. Deterministic code, checked at generation, at approval and at send. Two reviewers deciding the same recommendation or content version at once: the second is refused, never applied over the first |
+| Rationale | Who, why this action, why this channel, why now, compliance status, and any better option a gate held back. The page also shows what moved the model's estimates most (which way and how strongly, never the values), for recommendations generated since 2026-10-31 |
 | Drafting | The approved content module set in a fixed template frame, through a model-agnostic interface with an offline default. A model may only frame the module; output that does not carry it word for word is discarded |
 | Review | Approve, reject, send, choosing among the approved wording variants. Human-in-the-loop always |
 | Closed loop | Simulated delivery, response capture, "play out responses now" for the simulated population, retraining, next cycle. Everything runs on today's real date; simulated refills follow real days |
 | Analytics | Recommendation mix, why options were held back, response by channel, adherence by measure over time, engine versus earlier outreach on equal terms |
 | Audit | Append-only record of every recommendation, gate result, decision, send, response, content decision (with its version and the status before and after) and settings change, with the acting account's durable id |
-| Interface | One design system in clinical blue and cool slate, light and dark themes (saved per browser, otherwise following the system setting), responsive from phones to wide screens and at high browser zoom, a bento-grid layout for dashboards and 360 pages, consistent error pages (404, 400, 401, 403, 500, data failures) |
+| Administration | Users and assignments (disabling a representative names the HCPs left without one and can move them to another representative; a patient account is deleted by typing its patient id), invitations, privacy and specialty requests, the Engine page (cycle; bulk send and play-out each ask first and show what they will do; demo reset behind a typed phrase), audit log, AI context diagnostics. The Dashboard's adherence figures are those of the latest finished engine cycle, labelled with its date, and its cards open the queue or patient list already filtered. The Engine page charts the simulated loop: what each cycle produced, the population's adherence and risk mix by cycle, each play-out's responses, and how far engine messages got |
+| API for other clients | `/api/v1/...` serves the same API. A native client sends `X-Client: mobile` and holds its session as a bearer token (same session table, lifetime and sign-out as a browser). Create requests accept an `Idempotency-Key`, so a retried request returns the first answer instead of creating a second record. Every timestamp in a response is UTC and ends in `Z` |
+| Interface | One design system in clinical blue and cool slate, light and dark themes (saved per browser, otherwise following the system setting), responsive from phones to wide screens and at high browser zoom, a bento-grid layout for dashboards and 360 pages, consistent error pages (404, 400, 401, 403, 500, data failures), and a browser-tab title naming each page |
 
 Therapy areas match the three Medicare STAR adherence measures: diabetes, hypertension, cholesterol.
 
@@ -164,6 +167,11 @@ Enforced by the server and stored in the database, so they survive a restart and
 | Invitation acceptance | client address | 5 / 15 min | |
 | Invitation lookup | client address | 30 / 10 min | |
 | Invitations sent | inviter | 30 / hour | |
+| Content proposals created | account | 20 / hour | An author also has at most 25 open drafts. |
+| Privacy requests | account | 5 / day | One open request per type at a time. |
+| Forgot-password requests | client address | 10 / 15 min | |
+| Wrong current password (signed-in change) | account | 5 / 15 min | |
+| Health report PDFs | account | 10 / hour | |
 
 
 To configure email, add the `NBA_SMTP_*` settings listed in [.env.example](.env.example) to `.env` and restart. Any SMTP service on port 587 with STARTTLS works; with Gmail, use an app password (it needs two-step verification on the account), not the account password.
@@ -398,12 +406,12 @@ scripts/                setup and run
 14. Care managers route patients to HCPs; nothing is diagnosed or assigned automatically.
 15. Patient lists have one server-side order, latest activity first; the recommendation queue keeps its priority ranking.
 16. A consultation closes only with an outcome: routing hands it to the HCP; the HCP's answer returns it to the care manager.
-17. One time base: stored times are UTC and "today" is the UTC date; screens show local time.
+17. One time base: stored times are UTC and "today" is the UTC date; screens show local time, and the API marks every instant it sends as UTC. One exception: a patient's own health-plan check-ins follow the patient's local day.
 18. What a recipient reads is the MLR-approved version, word for word. Changing the wording means a new content version that MLR reviews again.
 19. One approved version per content item; decided versions never change and are never re-approved or re-dated.
 20. Content governance survives a demo reset, and Compliance accounts exist only by invitation.
 21. Routing a consultation never makes an HCP a prescriber, and an HCP sees a patient's clinical details only while a consultation is with them.
-22. A representative contacts an HCP only through the engine's safeguards; HCP work follows the current assignment; an HCP's intent is a signal and a task, never a way around a safeguard.
+22. A representative contacts an HCP only through the engine's safeguards, the HCP's contact preferences among them (an opt-out always wins, and only a documented opt-in lifts it); HCP work follows the current assignment; an HCP's intent is a signal and a task, never a way around a safeguard.
 23. Every chart figure is computed on the server within the reader's own scope; small samples are labelled instead of charted, charts add no clinical, compliance or commercial claim, and streaks count only finished work from records.
 24. Motion explains a change and never decorates: transform and opacity only, no loops on working pages, nothing animates on first load, reduced motion turns it off.
 25. Clinical targets and plans come from the care team; coins reward completed check-ins, never a clinical result, and are awarded only by the server; the board is opt-in and anonymous.
@@ -433,15 +441,19 @@ Each concern sits behind an interface, so each is a replacement rather than a re
 - All data is synthetic. Models are trained on synthetic behaviour; measured quality is modest by design and real-world results will differ.
 - Outreach delivery is simulated: no message leaves the system, and the CRM hand-off is an export, not a connection.
 - Demo HCPs have only a few attributed patients, so panel adherence is shown at state level, and the learning views show "too few" until enough responses are captured. Demo HCPs are all in the US (invited HCPs carry their own country).
-- The engine's explanation texts write dates day-month-year; the interface uses US dates.
+- Recommendations generated before 2026-10-30 keep their explanation text as written, with day-month dates; recommendations generated since use the interface's US dates.
+- Dashboard adherence describes the latest finished engine cycle, not today; a patient's own refresh between cycles updates their own record only.
 
 **Accounts and privacy**
 - Email is the only channel for codes and invitations. Real delivery was checked once with Gmail (sign-up code and an accepted HCP invitation) and has no automated test; a personal mailbox has sending limits, so hosted use needs a transactional email service.
 - No MFA. Every role except the administrator can change its password while signed in (account menu, **Change password**; the current password is required and every session ends) or reset it by emailed code; the operator resets the administrator's password (`python -m app.auth.rotate`). There is deliberately no permanent lockout: time-limited rate limits slow repeated failures.
 - Signing in to an unverified account with its correct password answers "verify your email", so anyone holding that password can tell the account exists.
 - A professional cannot be invited to an email that already has a patient account. Only patient accounts can be deleted; professional accounts can be disabled. Correction and restriction requests are handled by a person.
-- No guardian or parental-consent flow for minors, and no consent or opt-out model for content sent to healthcare professionals.
+- No guardian or parental-consent flow for minors.
+- HCP contact-preference defaults by country (opt-in for electronic contact in the EU / EEA, UK and Switzerland, opt-out elsewhere) are to be confirmed by counsel. Synthetic HCPs are all in the US, so the default changes no generated recommendation.
 - The light/dark theme is stored per browser, not with the account.
+- The API is ready for a native client (bearer sessions, `/api/v1`, idempotent creates), but there is no mobile app, no refresh token (a mobile session ends after the same idle and absolute lifetime as a browser's), no per-device session list and no push notifications.
+- A profile view is audited once per account and profile within 10 minutes; re-reading it inside that window adds no entry.
 
 **Compliance and legal**
 - The legal documents are drafts: legal bases, retention periods, HIPAA applicability, sub-processors, hosting region, transfers, governing law and adult-age rules are marked to be confirmed. Only expired security records (sessions, codes, rate-limit counters) are deleted automatically.
@@ -451,5 +463,6 @@ Each concern sits behind an interface, so each is a replacement rather than a re
 **Operations and testing**
 - Measured on one laptop (synthetic data, local PostgreSQL, four server processes): about 100 concurrent users at p50 32 ms and 0.6 % errors, degrading from about 200; overload is answered 503 with Retry-After. Metrics are per process, with no alerting. Details: [docs/monitoring-and-load-testing.md](docs/monitoring-and-load-testing.md).
 - Behind a reverse proxy, `NBA_TRUSTED_PROXIES` must list it, or every client shares the proxy's address for rate limits.
+- Before hosting, also: set `NBA_ALLOWED_ORIGINS` (it defaults to the Vite dev origins), install the image from `requirements.lock`, and keep `NBA_ADMIN_EMAIL` on the administrator. These were reviewed as not exploitable in a local run and are listed in `TODO.md`.
 - Not yet done before hosting: least-privilege database roles (`scripts/postgres/create_roles.sql`) and a Docker build.
 - Browser tests cover Chromium only, run locally, and are not in CI; Firefox, Safari, real touch devices, browser zoom and display scaling are untested.

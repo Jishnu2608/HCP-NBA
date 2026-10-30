@@ -7,6 +7,7 @@ each behind the permission of the page it serves and limited to the caller's own
   /api/insights/content     MLR review                             content:approve
   /api/insights/rep         the representative's assigned HCPs     nba:review:hcp
   /api/insights/operations  platform counts, no health data        user:manage
+  /api/insights/simulation  the simulation loop (synthetic world)    engine:operate
 """
 
 from fastapi import APIRouter, Depends
@@ -17,7 +18,7 @@ from app.api.me import own_hcp_id, own_patient_id
 from app.core import clock
 from app.core.db import get_db
 from app.core.permissions import Permission
-from app.insights import care, hcp, mlr, ops, patient, rep
+from app.insights import care, hcp, mlr, ops, patient, rep, simulation
 from app.models import User
 from app.models.tables import utcnow
 
@@ -108,3 +109,12 @@ def operations_insights(
         "active_users": ops.active_users(db, today),
         "audit_heatmap": ops.audit_heatmap(db, today),
     }
+
+
+@router.get("/simulation")
+def simulation_insights(
+    _: User = Depends(require_permission(Permission.ENGINE_OPERATE)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Engine cycles, play-outs and engine-message outcomes of the simulated world (Engine page)."""
+    return simulation.overview(db)

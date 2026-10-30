@@ -5,6 +5,7 @@ Needs no key and no network. It is the only drafter: no model writes outreach wo
 
 import re
 
+from app.clinical import vocabulary
 from app.llm.base import DraftOutput, DraftRequest, DraftResult, MessageVariant
 from app.models.enums import ActionType, Channel, TargetType
 from app.nba.rationale import ACTION_LABEL, CHANNEL_LABEL
@@ -116,7 +117,10 @@ def _patient_variants(r: DraftRequest) -> list[MessageVariant]:
 
 def _hcp_variants(r: DraftRequest) -> list[MessageVariant]:
     body = render(r.content_body, r)
-    relevance = f"your {r.specialty} practice" if r.specialty else "your practice"
+    # The specialty's display name, without any explanatory aside ("Cardiovascular Disease"
+    # reads "your Cardiology practice").
+    label = vocabulary.specialty_label(r.specialty).split(" (")[0] if r.specialty else None
+    relevance = f"your {label} practice" if label else "your practice"
     if r.channel == Channel.REP_VISIT:
         why = r.reasons[1] if len(r.reasons) > 1 else r.reasons[0]
         return [
