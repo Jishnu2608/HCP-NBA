@@ -290,6 +290,8 @@ def _cycle(db: Session, job: Job, progress: Callable[[str], None]) -> dict:
         "engine_cycle", result.cycle.id, actor=actor, actor_role=role,
         detail={"job": job.id},
     )  # fmt: skip
+    # The last line shown is the outcome, not the last step (as for bulk send, ADM-09).
+    progress(f"Cycle {result.cycle.id} finished")
     db.commit()
     return {
         "cycle_id": result.cycle.id,
@@ -313,6 +315,7 @@ def _play_out(db: Session, job: Job, progress: Callable[[str], None]) -> dict:
     from app.analytics import snapshots
 
     snapshots.publish_safely(db, result["cycle_id"])
+    progress(f"Played out {result['responses']} responses; cycle {result['cycle_id']} finished")
     return {**result, "as_of_date": result["as_of_date"].isoformat()}
 
 

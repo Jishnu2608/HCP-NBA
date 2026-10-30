@@ -327,3 +327,16 @@ def test_disabling_a_rep_names_uncovered_hcps_and_can_move_them(env):
         ).status_code
         == 200
     )
+
+
+def test_a_finished_cycle_shows_its_outcome_as_progress(env):
+    """Like ADM-09 for bulk send: the last progress line is the outcome, not "Publishing
+    summaries"."""
+    client, db = env
+    from app.models import Job
+
+    with clock.override(CYCLE_DAY):
+        job = engine_job(
+            env, client.post("/api/admin/cycle", json={}, headers=auth(client, "admin"))
+        )
+    assert db.get(Job, job["id"]).progress == f"Cycle {job['result']['cycle_id']} finished"

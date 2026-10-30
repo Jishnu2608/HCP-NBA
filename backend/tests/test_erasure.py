@@ -264,3 +264,25 @@ def test_staff_accounts_get_no_deletion_reference(env):
     shown = client.get(f"/api/admin/users/{staff.id}", headers=auth(client, "admin")).json()
     assert shown["deletion_reference"] is None
     assert delete(client, staff.id, confirm=f"ACCOUNT-{staff.id}").status_code == 409
+
+
+def test_erasure_matches_an_email_with_an_underscore_literally(env):
+    """ "_" in a LIKE pattern means any one character: unescaped, the erasure search for
+    lee_ann@… also selected rows about leeXann@…. They were left unchanged (the replacement
+    is literal) but counted and loaded; now only the person's own text matches."""
+    from types import SimpleNamespace
+
+    from app.auth.erasure import _redact_audit
+
+    _, db = env
+    own = AuditLog(entity_type="note", entity_id="n1", action="t", actor="sys", actor_role="sys",
+                   reason="mail sent to lee_ann@example.org")  # fmt: skip
+    other = AuditLog(entity_type="note", entity_id="n2", action="t", actor="sys", actor_role="sys",
+                     reason="mail sent to leeXann@example.org")  # fmt: skip
+    db.add_all([own, other])
+    db.flush()
+    person = SimpleNamespace(id=987654, email="lee_ann@example.org", username="lee_ann@example.org",
+                             display_name="Lee")  # fmt: skip
+    assert _redact_audit(db, person, None, "deleted patient #987654") == 1
+    assert "lee_ann" not in own.reason and other.reason == "mail sent to leeXann@example.org"
+    db.rollback()

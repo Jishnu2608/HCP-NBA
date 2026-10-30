@@ -169,11 +169,13 @@ def _redact_audit(db: Session, user: User, patient_id: str | None, label: str) -
     if len(user.display_name) >= 4:
         secrets[user.display_name] = label
     matches = [AuditLog.entity_id == str(user.id), AuditLog.actor.in_(list(secrets))]
+    # autoescape: "_" and "%" in an email or name match only themselves, so no one else's
+    # text is caught by a near-identical value.
     for secret in secrets:
         matches += [
             AuditLog.entity_id == secret,
-            AuditLog.reason.contains(secret),
-            cast(AuditLog.detail, String).contains(secret),
+            AuditLog.reason.contains(secret, autoescape=True),
+            cast(AuditLog.detail, String).contains(secret, autoescape=True),
         ]
     rows = db.scalars(select(AuditLog).where(or_(*matches))).all()
     for row in rows:
@@ -193,7 +195,7 @@ def _redact_archive(db: Session, user: User, secrets: dict[str, str], label: str
     if not has_table(db, HistoryArchive.__tablename__):
         return 0
     text = cast(HistoryArchive.row, String)
-    matches = [text.contains(secret) for secret in secrets]
+    matches = [text.contains(secret, autoescape=True) for secret in secrets]
     # Archived audit rows about the account itself carry only its number.
     about_account = (HistoryArchive.table_name == AuditLog.__tablename__) & text.contains(
         str(user.id)
