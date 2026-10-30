@@ -350,7 +350,9 @@ export default function ContentLibrary() {
             ? "Review what representatives submit and maintain the library: approve, request changes, reject, withdraw. Only the approved version of each item, inside its validity window, can be delivered, and only as written."
             : proposer
               ? "Material approved for your HCPs, and the content you propose for MLR review. What an HCP receives is exactly the approved version."
-              : "Content cleared for use with your audience. Anything not listed here cannot be sent."
+              : governance
+                ? "The whole content library with its MLR status: approved and in date, waiting for review, expired, rejected, withdrawn or superseded. Approval decisions are made by MLR reviewers."
+                : "Content cleared for use with your audience. Anything not listed here cannot be sent."
         }
         action={
           proposer ? (

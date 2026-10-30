@@ -22,10 +22,18 @@ from app.auth.service import seeded_reviewer
 from app.auth.sessions import sessions
 from app.clinical import activity, care, records
 from app.clinical import hcps as hcp_records
-from app.core import age, jurisdiction, pii
+from app.core import age, jurisdiction, pii, search
 from app.core.db import get_db
 from app.core.permissions import Permission, can, permissions_for
-from app.models import CareRequest, Hcp, Patient, PatientHcp, SpecialtyChangeRequest, User
+from app.models import (
+    CareRequest,
+    Hcp,
+    Patient,
+    PatientHcp,
+    RepHcp,
+    SpecialtyChangeRequest,
+    User,
+)
 from app.models.enums import AccountSource, AccountStatus, CareRequestStatus
 from app.services import serializers as out
 
@@ -37,6 +45,10 @@ deleter = require_permission(Permission.USER_DELETE)
 
 class StatusBody(StrictBody):
     status: Literal["active", "disabled"]
+    # Disabling a representative: another active representative who takes the HCPs that would
+    # otherwise have none (admin audit ADM-14). Without it they stay assigned to the disabled
+    # account, and only the administrator works them.
+    reassign_hcps_to: int | None = None
 
 
 class DeleteBody(StrictBody):
@@ -179,12 +191,15 @@ def list_users(
     if source:
         where.append(User.source == source)
     if q:
-        like = f"%{q}%"
+        like = search.contains_pattern(q)
         # Patient accounts never match a name or email search here: one masked hit for a typed
         # name would reveal whose account it is.
         where.append(
             and_(
-                or_(User.display_name.ilike(like), User.email.ilike(like)),
+                or_(
+                    User.display_name.ilike(like, escape=search.ESCAPE),
+                    User.email.ilike(like, escape=search.ESCAPE),
+                ),
                 User.patient_id.is_(None),
                 User.role.not_in(pii.PATIENT_ROLES),
             )
@@ -211,6 +226,28 @@ def get_user(user_id: int, _: User = Depends(manager), db: Session = Depends(get
     return _detail(db, _get(db, user_id))
 
 
+def _active_reps(db: Session, exclude: int) -> list[User]:
+    """Active accounts that work assigned HCPs (representatives), other than `exclude`."""
+    rows = db.scalars(
+        select(User)
+        .where(User.status == AccountStatus.ACTIVE, User.id != exclude)
+        .order_by(User.id)
+    )
+    return [u for u in rows if can(u, Permission.HCP_READ_ASSIGNED)]
+
+
+def _hcps_left_without_rep(db: Session, rep: User) -> list[str]:
+    """The representative's HCPs that no other active representative is assigned to."""
+    others = {u.id for u in _active_reps(db, rep.id)}
+    mine = list(db.scalars(select(RepHcp.hcp_id).where(RepHcp.rep_user_id == rep.id)))
+    covered = set(
+        db.scalars(
+            select(RepHcp.hcp_id).where(RepHcp.hcp_id.in_(mine), RepHcp.rep_user_id.in_(others))
+        )
+    )
+    return sorted(h for h in mine if h not in covered)
+
+
 @router.patch("/{user_id}/status")
 def set_status(
     user_id: int, body: StatusBody, admin: User = Depends(manager), db: Session = Depends(get_db)
@@ -229,7 +266,23 @@ def set_status(
             "MLR reviewers exist only by invitation. Invite this person instead.",
         )
     previous = user.status
-    moved = returned = links_ended = 0
+    moved = returned = links_ended = hcps_moved = 0
+    target = None
+    if body.reassign_hcps_to is not None:
+        target = db.get(User, body.reassign_hcps_to)
+        if (
+            body.status != AccountStatus.DISABLED
+            or not can(user, Permission.HCP_READ_ASSIGNED)
+            or target is None
+            or target.id == user.id
+            or target.status != AccountStatus.ACTIVE
+            or not can(target, Permission.HCP_READ_ASSIGNED)
+        ):
+            raise AuthError(
+                422,
+                "invalid_reassignment",
+                "Choose another active representative to take this representative's HCPs.",
+            )
     if body.status == AccountStatus.DISABLED and can(user, Permission.PATIENT_CARE_MANAGE):
         # A care manager's real patients are never left without one: refuse when nobody
         # could take them, otherwise move them (with their open work) before disabling.
@@ -255,6 +308,13 @@ def set_status(
             # Reactivation does not bring the links back.
             links_ended = care.end_care_team(db, admin, user.hcp_id)
         if can(user, Permission.HCP_READ_ASSIGNED):
+            if target is not None:
+                # HCPs nobody else covers go to the chosen representative first, so their open
+                # work follows them below.
+                for hcp_id in _hcps_left_without_rep(db, user):
+                    db.add(RepHcp(rep_user_id=target.id, hcp_id=hcp_id))
+                    hcps_moved += 1
+                db.flush()
             # Its open HCP work goes to another representative assigned to the same HCP.
             from app.commercial import tasks as hcp_tasks
 
@@ -276,10 +336,12 @@ def set_status(
             "patients_moved": moved,
             "consultations_returned": returned,
             "care_team_links_ended": links_ended,
+            "hcps_reassigned": hcps_moved,
+            "hcps_reassigned_to": target.id if target is not None else None,
         },
     )
     db.commit()
-    return _detail(db, user) | {"care_team_links_ended": links_ended}
+    return _detail(db, user) | {"care_team_links_ended": links_ended, "hcps_reassigned": hcps_moved}
 
 
 @router.get("/{user_id}/impact")
@@ -288,8 +350,18 @@ def disable_impact(user_id: int, _: User = Depends(manager), db: Session = Depen
     user = _get(db, user_id)
     result: dict = {
         "real_patients": 0, "open_requests": 0, "to": None, "consultations": 0,
-        "care_team_patients": 0,
+        "care_team_patients": 0, "hcps_without_rep": [], "reps_available": [],
     }  # fmt: skip
+    if can(user, Permission.HCP_READ_ASSIGNED):
+        # HCPs that would have no active representative, and who could take them (ADM-14).
+        left = _hcps_left_without_rep(db, user)
+        result["hcps_without_rep"] = [
+            {"hcp_id": h.hcp_id, "name": out.hcp_name(h)}
+            for h in db.scalars(select(Hcp).where(Hcp.hcp_id.in_(left)).order_by(Hcp.hcp_id))
+        ]
+        result["reps_available"] = [
+            {"id": u.id, "name": u.display_name} for u in _active_reps(db, user.id)
+        ]
     if can(user, Permission.PATIENT_CARE_MANAGE):
         result |= records.transfer_impact(db, user)
     if user.hcp_id:

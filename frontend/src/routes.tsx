@@ -83,6 +83,8 @@ export interface AppRoute {
   element: ReactNode;
   /** Present for routes that appear in the navigation menu. */
   label?: (can: Can) => string;
+  /** The page's name in the browser tab when it has no menu label (detail pages). */
+  title?: string;
   icon?: ReactNode;
   /** Menu section the item is listed under (a function when it depends on the account). */
   group?: NavGroup | ((can: Can) => NavGroup);
@@ -339,9 +341,28 @@ export const ROUTES: AppRoute[] = [
     badge: "requests",
   },
   // Detail pages: guarded the same way, not shown in the menu.
-  { path: "/nba/:id", anyOf: NBA_READ, element: <NbaDetail /> },
-  { path: "/content/new", anyOf: [P.CONTENT_PROPOSE], element: <NewContent /> },
-  { path: "/content/:id", anyOf: CONTENT_READ, element: <ContentDetail /> },
-  { path: "/patients/:id", anyOf: PATIENT_READ, element: <PatientProfile /> },
-  { path: "/hcps/:id", anyOf: HCP_READ, element: <HcpProfile /> },
+  { path: "/nba/:id", anyOf: NBA_READ, element: <NbaDetail />, title: "Recommendation" },
+  { path: "/content/new", anyOf: [P.CONTENT_PROPOSE], element: <NewContent />, title: "New content proposal" },
+  { path: "/content/:id", anyOf: CONTENT_READ, element: <ContentDetail />, title: "Content item" },
+  { path: "/patients/:id", anyOf: PATIENT_READ, element: <PatientProfile />, title: "Patient 360" },
+  { path: "/hcps/:id", anyOf: HCP_READ, element: <HcpProfile />, title: "HCP 360" },
 ];
+
+export const APP_NAME = "Next Best Action";
+export const DEFAULT_TITLE = `${APP_NAME} · Healthcare engagement`;
+const PUBLIC_TITLES: Record<string, string> = {
+  "/login": "Sign in",
+  "/signup": "Sign up",
+  "/signup/verify": "Verify your email",
+  "/denied": "Access restricted",
+};
+
+/** The browser-tab title for an address (admin audit ADM-06): "<page> · Next Best Action", so
+ *  tabs, history and screen readers can tell pages apart. Legal pages set their own title
+ *  (null here). Unknown addresses keep the application's name. */
+export function pageTitle(path: string, can: Can): string | null {
+  if (matchPath("/legal/:kind", path)) return null;
+  const route = ROUTES.find((r) => matchPath(r.path, path));
+  const name = route ? (route.label?.(can) ?? route.title) : PUBLIC_TITLES[path];
+  return name ? `${name} · ${APP_NAME}` : DEFAULT_TITLE;
+}

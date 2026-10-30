@@ -165,3 +165,165 @@ def test_patient_profile_views_are_deduplicated_too(env):
     for _ in range(3):
         assert client.get(f"/api/patients/{pid}", headers=cm).status_code == 200
     assert _views(db, "patient", pid, "cm01") == before + 1
+
+
+# --- ADM-08 ------------------------------------------------------------------------------------
+
+
+def test_a_fraction_setting_out_of_range_is_told_the_same_bounds_either_side():
+    from app.core.engine_config import validate_value
+
+    for bad in (-1, -0.01, 1.01, 7):
+        assert validate_value("pdc_threshold", bad) == "pdc_threshold must be between 0 and 1."
+    assert validate_value("hcp_tiers", {"high": -0.2, "medium": 0.5}) == (
+        "hcp_tiers.high must be between 0 and 1."
+    )
+    assert validate_value("pdc_threshold", 0) is None and validate_value("pdc_threshold", 1) is None
+    # Whole-number settings keep their own bounds.
+    assert "between 0 and 100000" in validate_value("pdc_window_days", -1)
+
+
+# --- ADM-09 ------------------------------------------------------------------------------------
+
+
+def test_a_finished_bulk_send_shows_its_outcome_as_progress(env):
+    client, db = env
+    from app.models import Job
+
+    with clock.override(CYCLE_DAY):
+        job = engine_job(
+            env,
+            client.post("/api/admin/bulk-send", json={"limit": 3}, headers=auth(client, "admin")),
+        )
+    result = job["result"]
+    expected = f"Sent {result['sent']} of {result['considered']}"
+    if result["blocked_at_send"]:
+        expected += f"; {result['blocked_at_send']} blocked at send"
+    assert db.get(Job, job["id"]).progress == expected
+
+
+# --- ADM-10 ------------------------------------------------------------------------------------
+
+
+def test_every_engine_setting_has_help_on_the_engine_page():
+    """The Engine page explains each setting; a setting added later without help fails here."""
+    from pathlib import Path
+
+    from app.core.engine_config import DEFAULTS
+
+    page = (Path(__file__).resolve().parents[2] / "frontend/src/pages/Admin.tsx").read_text("utf-8")
+    help_block = page[
+        page.index("const CONFIG_HELP") : page.index("};", page.index("const CONFIG_HELP"))
+    ]
+    missing = [key for key in DEFAULTS if f"  {key}:" not in help_block]
+    assert not missing, missing
+
+
+# --- ADM-11 ------------------------------------------------------------------------------------
+
+
+def test_recommendations_generated_now_use_the_ui_date_format(env):
+    """The day-month dates the audit saw were text stored by cycles that ran before the
+    `day_label` change (2026-10-30); a cycle today writes "Apr 26, 2028" style dates."""
+    import re
+
+    _, db = env
+    old = re.compile(
+        r"\b\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b"
+        r"|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) 0\d\b"
+    )
+    rows = db.scalars(select(Nba)).all()
+    assert rows, "the module's cycle generated recommendations"
+    offenders = [n.id for n in rows if old.search(f"{n.rationale} {n.rationale_summary or ''}")]
+    assert not offenders, offenders[:5]
+    assert any(re.search(r"\b[A-Z][a-z]{2} \d{1,2}(, \d{4})?\b", n.rationale) for n in rows)
+
+
+# --- ADM-15 ------------------------------------------------------------------------------------
+
+
+def _listed(body):
+    return body.get("items", body) if isinstance(body, dict) else body
+
+
+def test_search_text_is_matched_literally(env):
+    from app.core.search import contains_pattern
+
+    assert contains_pattern(r"50%_a\b") == r"%50\%\_a\\b%"
+    client, _ = env
+    admin, cm = auth(client, "admin"), auth(client, "cm01")
+    # "%" used to match every account; now only names or emails containing a percent sign.
+    assert _listed(client.get("/api/admin/users?q=%25", headers=admin).json()) == []
+    reps = _listed(client.get("/api/admin/users?q=rep0", headers=admin).json())
+    assert {u["email"].split("@")[0] for u in reps} >= {"rep01", "rep02"}
+    # An underscore is a character, not "any one character": "PAT_0" still finds patient ids,
+    # "PAT%0" (which used to match the same rows) finds none.
+    found = _listed(client.get("/api/patients?q=PAT_0", headers=cm).json())
+    assert found and all("PAT_0" in p["patient_id"] for p in found)
+    assert _listed(client.get("/api/patients?q=PAT%250", headers=cm).json()) == []
+    assert _listed(client.get("/api/hcps?q=HCP_00", headers=admin).json())
+    assert _listed(client.get("/api/hcps?q=HCP%2500", headers=admin).json()) == []
+
+
+# --- ADM-14 ------------------------------------------------------------------------------------
+
+
+def test_disabling_a_rep_names_uncovered_hcps_and_can_move_them(env):
+    client, db = env
+    from app.models import RepHcp, User
+
+    admin = auth(client, "admin")
+    rep2 = db.scalar(select(User).where(User.username == "rep02"))
+    rep1 = db.scalar(select(User).where(User.username == "rep01"))
+    mine = set(db.scalars(select(RepHcp.hcp_id).where(RepHcp.rep_user_id == rep2.id)))
+    shared = set(db.scalars(select(RepHcp.hcp_id).where(RepHcp.rep_user_id != rep2.id)))
+    alone = sorted(mine - shared)
+    assert alone, "rep02 has HCPs no other representative covers"
+    impact = client.get(f"/api/admin/users/{rep2.id}/impact", headers=admin).json()
+    assert [h["hcp_id"] for h in impact["hcps_without_rep"]] == alone
+    assert rep1.id in {r["id"] for r in impact["reps_available"]}
+    assert rep2.id not in {r["id"] for r in impact["reps_available"]}
+    # Only another active representative can take them.
+    cm = db.scalar(select(User).where(User.username == "cm01"))
+    for target in (rep2.id, cm.id, 999999):
+        bad = client.patch(
+            f"/api/admin/users/{rep2.id}/status",
+            json={"status": "disabled", "reassign_hcps_to": target},
+            headers=admin,
+        )
+        assert bad.status_code == 422, target
+        assert bad.json()["detail"]["code"] == "invalid_reassignment"
+    assert (
+        client.patch(
+            f"/api/admin/users/{rep1.id}/status",
+            json={"status": "active", "reassign_hcps_to": rep2.id},
+            headers=admin,
+        ).status_code
+        == 422
+    )
+    db.expire_all()
+    assert db.get(User, rep2.id).status == "active"
+    done = client.patch(
+        f"/api/admin/users/{rep2.id}/status",
+        json={"status": "disabled", "reassign_hcps_to": rep1.id},
+        headers=admin,
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["hcps_reassigned"] == len(alone)
+    db.expire_all()
+    taken = set(db.scalars(select(RepHcp.hcp_id).where(RepHcp.rep_user_id == rep1.id)))
+    assert set(alone) <= taken
+    entry = db.scalar(
+        select(AuditLog)
+        .where(AuditLog.action == "account_status_changed", AuditLog.entity_id == str(rep2.id))
+        .order_by(AuditLog.id.desc())
+    )
+    assert entry.detail["hcps_reassigned"] == len(alone)
+    assert entry.detail["hcps_reassigned_to"] == rep1.id
+    # Disabling without a choice still works and moves nothing.
+    assert (
+        client.patch(
+            f"/api/admin/users/{rep2.id}/status", json={"status": "active"}, headers=admin
+        ).status_code
+        == 200
+    )

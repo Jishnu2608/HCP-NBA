@@ -38,6 +38,17 @@ const CONFIG_HELP: Record<string, string> = {
   nba_withheld_margin: "How much better a blocked option must score to be reported as held back.",
   nba_hcp_min_score: "Minimum score for an HCP touch. Below this, nothing is recommended.",
   nba_repeat_content_days: "Content sent within this many days is down-weighted.",
+  // Every setting carries help (admin audit ADM-10); tests/test_admin_breakpoints.py checks
+  // that each engine setting has an entry here.
+  refill_lead_days: "Days before a supply runs out that a refill reminder is scheduled.",
+  nba_schedule_ahead_days:
+    "How many days ahead a contact held back only by the contact limits may be scheduled (0: defer instead).",
+  aggregate_min_cohort:
+    "Smallest group of consenting patients a de-identified figure may describe (never below 5). A privacy safeguard.",
+  panel_adherence_target: "Share of an HCP's patients at the days-covered threshold below which adherence-support material is favoured.",
+  persistence_gap_days: "A supply gap longer than this many days ends a course of therapy.",
+  holdout: "Randomised share of synthetic patients who get no engine outreach, for comparison. Never real people.",
+  auto_cycle: "Run a cycle once a day after this UTC hour.",
 };
 
 function ConfigRow({ name, entry }: { name: string; entry: Json }) {

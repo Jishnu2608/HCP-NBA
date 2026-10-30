@@ -312,6 +312,8 @@ export function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => v
   const toast = useToast();
   const detail = useQuery({ queryKey: ["users", id], queryFn: () => api(`/admin/users/${id}`) });
   const [confirmDisable, setConfirmDisable] = useState(false);
+  // Disabling a representative: who takes the HCPs that would have none ("" leaves them).
+  const [reassignTo, setReassignTo] = useState("");
   // What disabling would change (a care manager's patients, an HCP's waiting consultations),
   // shown before the administrator confirms.
   const impact = useQuery({
@@ -320,12 +322,17 @@ export function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => v
     enabled: confirmDisable,
   });
   const setStatus = useMutation({
-    mutationFn: (status: string) => patch(`/admin/users/${id}/status`, { status }),
+    mutationFn: (status: string) =>
+      patch(`/admin/users/${id}/status`, {
+        status,
+        ...(status === "disabled" && reassignTo ? { reassign_hcps_to: Number(reassignTo) } : {}),
+      }),
     onSuccess: (data: Json, status) => {
       const ended = data?.care_team_links_ended ?? 0;
+      const movedHcps = data?.hcps_reassigned ?? 0;
       toast(
         status === "disabled"
-          ? `Account disabled and signed out everywhere.${ended ? ` Removed from the care team of ${ended} patient${ended === 1 ? "" : "s"}.` : ""}`
+          ? `Account disabled and signed out everywhere.${ended ? ` Removed from the care team of ${ended} patient${ended === 1 ? "" : "s"}.` : ""}${movedHcps ? ` ${movedHcps} HCP${movedHcps === 1 ? "" : "s"} moved to the chosen representative.` : ""}`
           : "Account re-enabled",
       );
       setConfirmDisable(false);
@@ -482,6 +489,34 @@ export function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => v
                     HCP go back to the care manager to route again.
                   </li>
                 )}
+                {impact.data?.hcps_without_rep?.length > 0 && (
+                  <li>
+                    <span className="font-semibold">
+                      {impact.data.hcps_without_rep.length} HCP{impact.data.hcps_without_rep.length === 1 ? "" : "s"} would have no
+                      active representative
+                    </span>{" "}
+                    ({impact.data.hcps_without_rep.slice(0, 5).map((h: Json) => h.name).join(", ")}
+                    {impact.data.hcps_without_rep.length > 5 ? `, and ${impact.data.hcps_without_rep.length - 5} more` : ""}). Their
+                    open work goes with them.
+                    {impact.data.reps_available?.length > 0 ? (
+                      <Select
+                        label="Move these HCPs to"
+                        value={reassignTo}
+                        onChange={(e) => setReassignTo(e.target.value)}
+                        className="mt-2 max-w-sm"
+                      >
+                        <option value="">Leave them unassigned (only the administrator can work them)</option>
+                        {impact.data.reps_available.map((r: Json) => (
+                          <option key={r.id} value={r.id}>
+                            Move to {r.name}
+                          </option>
+                        ))}
+                      </Select>
+                    ) : (
+                      <span className="mt-1 block">No other active representative can take them; assign them later.</span>
+                    )}
+                  </li>
+                )}
                 {impact.data?.care_team_patients > 0 && (
                   <li>
                     This HCP leaves the care team of {impact.data.care_team_patients} patient
@@ -501,7 +536,14 @@ export function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => v
               >
                 Disable account
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirmDisable(false)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setConfirmDisable(false);
+                  setReassignTo("");
+                }}
+              >
                 Cancel
               </Button>
             </div>

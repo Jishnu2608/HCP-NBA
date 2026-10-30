@@ -81,12 +81,14 @@ def validate_value(key: str, value: Any) -> str | None:
         if isinstance(default, int | float):
             if not isinstance(given, int | float) or given != given:  # NaN check
                 return f"{where} must be a number."
+            # A fraction's range is checked first, so a negative fraction is told the same
+            # bounds as one above 1 (admin audit ADM-08).
+            if key in FRACTIONS and not 0 <= given <= 1:
+                return f"{where} must be between 0 and 1."
             if given < 0 or given > NUMBER_MAX:
                 return f"{where} must be between 0 and {NUMBER_MAX}."
             if isinstance(default, int) and not isinstance(given, int) and given != int(given):
                 return f"{where} must be a whole number."
-            if key in FRACTIONS and given > 1:
-                return f"{where} must be between 0 and 1."
             return None
         return None if type(given) is type(default) else f"{where} has the wrong type."
 

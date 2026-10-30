@@ -245,7 +245,8 @@ export default function Invitations() {
       cell: (i) => (
         <div className="min-w-0">
           <span className="text-ink">{i.role_label}</span>
-          {i.role === "hcp" && <div className="text-[13px] text-ink-subtle">{specialtyText(i.specialties)}</div>}
+          {/* As chosen when the invitation was sent; the account's current specialties are on Users (ADM-12). */}
+          {i.role === "hcp" && <div className="text-[13px] text-ink-subtle">At invitation: {specialtyText(i.specialties)}</div>}
         </div>
       ),
     },

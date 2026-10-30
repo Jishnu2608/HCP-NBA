@@ -10,7 +10,7 @@ const PIPELINE = [
   ["Predict", "Propensity models estimate response and refill for every candidate action."],
   ["Safeguard", "MLR status, consent and contact limits. Deterministic code, never a model."],
   ["Personalize", "Wording drafted from the approved content module, then validated."],
-  ["Review", "A person approves, edits or rejects. Safeguards are checked again."],
+  ["Review", "A person approves, chooses a wording variant or rejects. The approved wording is never edited. Safeguards are checked again."],
   ["Engage", "Delivered through a channel adapter. Safeguards are checked a final time."],
   ["Capture and learn", "Responses and refills return as features; models retrain."],
 ];

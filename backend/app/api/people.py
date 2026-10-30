@@ -10,7 +10,7 @@ from app import audit, unify
 from app.api.deps import require_permission
 from app.clinical import activity, records
 from app.clinical import hcps as hcp_records
-from app.core import rbac
+from app.core import rbac, search
 from app.core.db import get_db
 from app.core.permissions import Permission, can
 from app.core.pii import PatientViewer
@@ -50,17 +50,20 @@ def list_patients(
     if risk:
         where.append(Patient.risk_segment == risk)
     if q:
-        like = f"%{q}%"
+        like = search.contains_pattern(q)
         # A name matches only patients this reader sees unmasked: otherwise a search for a
         # full name returning one masked row would reveal who the record is. Everyone can
         # search by patient id.
         named = viewer.visible_ids()
         where.append(
             or_(
-                Patient.patient_id.ilike(like),
+                Patient.patient_id.ilike(like, escape=search.ESCAPE),
                 and_(
                     Patient.patient_id.in_(named),
-                    or_(Patient.first_name.ilike(like), Patient.last_name.ilike(like)),
+                    or_(
+                        Patient.first_name.ilike(like, escape=search.ESCAPE),
+                        Patient.last_name.ilike(like, escape=search.ESCAPE),
+                    ),
                 ),
             )
         )
@@ -163,13 +166,15 @@ def list_hcps(
     if segment:
         where.append(Hcp.segment == segment)
     if q:
-        like = f"%{q}%"
+        like = search.contains_pattern(q)
         where.append(
             or_(
-                Hcp.hcp_id.ilike(like),
-                Hcp.last_name.ilike(like),
+                Hcp.hcp_id.ilike(like, escape=search.ESCAPE),
+                Hcp.last_name.ilike(like, escape=search.ESCAPE),
                 Hcp.hcp_id.in_(
-                    select(HcpSpecialty.hcp_id).where(HcpSpecialty.specialty.ilike(like))
+                    select(HcpSpecialty.hcp_id).where(
+                        HcpSpecialty.specialty.ilike(like, escape=search.ESCAPE)
+                    )
                 ),
             )
         )

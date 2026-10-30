@@ -41,7 +41,7 @@ const LOOP = [
   ["Predict", "Chance of a response and of a refill, for every option."],
   ["Gate", "Content approval, consent and contact limits. Rules, not a model."],
   ["Personalize", "Wording drafted only from approved content, then checked."],
-  ["Review", "A person approves, edits or rejects. Gates run again."],
+  ["Review", "A person approves or rejects; approved wording is never edited. Gates run again."],
   ["Engage", "Sent on the chosen channel after a final gate check."],
   ["Learn", "Responses and refills feed the next cycle."],
 ];

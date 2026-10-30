@@ -387,6 +387,8 @@ def _bulk_send(db: Session, job: Job, progress: Callable[[str], None]) -> dict:
         if n % 50 == 0:
             progress(f"Sent {sent} of {len(rows)}")
             db.commit()
+    # The last line shown is the outcome, never a count from part-way (admin audit ADM-09).
+    progress(f"Sent {sent} of {len(rows)}" + (f"; {blocked} blocked at send" if blocked else ""))
     db.commit()
     return {"considered": len(rows), "sent": sent, "blocked_at_send": blocked}
 

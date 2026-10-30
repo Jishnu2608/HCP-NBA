@@ -28,7 +28,7 @@ import Signup from "./pages/Signup";
 import VerifyOtp from "./pages/VerifyOtp";
 import type { Permission } from "./permissions";
 import { useAttention } from "./attention";
-import { NAV_GROUPS, ROUTES, groupOf } from "./routes";
+import { NAV_GROUPS, ROUTES, groupOf, pageTitle } from "./routes";
 import { LegalLinks } from "./legal";
 import { preferences } from "./session";
 import { ThemeToggle } from "./theme";
@@ -482,8 +482,13 @@ function Restoring() {
 }
 
 export default function App() {
-  const { user, loading } = useAuth();
+  const { user, loading, can } = useAuth();
   const location = useLocation();
+  // Each page names itself in the browser tab (admin audit ADM-06).
+  useEffect(() => {
+    const title = pageTitle(location.pathname, can);
+    if (title) document.title = title;
+  }, [location.pathname, can, user]);
   if (loading) return <Restoring />;
 
   // An invitation link opens on its own page whether or not someone is signed in, so a

@@ -134,3 +134,19 @@ describe("Play out responses", () => {
     await vi.waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/admin/play-out")).toBe(true));
   });
 });
+
+describe("Engine settings (ADM-10)", () => {
+  it("explains every setting, including the three that had no help", async () => {
+    const entry = (value: unknown) => ({ value, default: value });
+    mockServer({
+      "GET /api/admin/config": {
+        status: 200,
+        body: { refill_lead_days: entry(3), nba_schedule_ahead_days: entry(7), aggregate_min_cohort: entry(11) },
+      },
+    });
+    renderAdmin();
+    expect(await screen.findByText(/Days before a supply runs out that a refill reminder is scheduled/)).toBeTruthy();
+    expect(screen.getByText(/held back only by the contact limits may be scheduled/)).toBeTruthy();
+    expect(screen.getByText(/Smallest group of consenting patients .*never below 5/)).toBeTruthy();
+  });
+});
