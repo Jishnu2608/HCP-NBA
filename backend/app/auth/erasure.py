@@ -68,7 +68,14 @@ def label_for(user: User) -> str:
     return f"deleted patient #{user.id}"
 
 
-def _check(admin: User, user: User, confirm_email: str) -> None:
+def deletion_reference(user: User) -> str:
+    """What an administrator types to confirm deleting this account: its patient id (or, for an
+    account without a patient record, its account number). Both are shown to the administrator
+    unmasked; the email is not (rule 69), so it cannot be the confirmation."""
+    return user.patient_id or f"ACCOUNT-{user.id}"
+
+
+def _check(admin: User, user: User, confirm: str) -> None:
     if user.id == admin.id:
         raise AuthError(409, "cannot_change_self", "You cannot delete your own account.")
     if user.source == AccountSource.SYSTEM or not can(user, Permission.SELF_HEALTH_MANAGE):
@@ -77,9 +84,11 @@ def _check(admin: User, user: User, confirm_email: str) -> None:
             "not_deletable",
             "Only patient accounts can be deleted. Disable other accounts instead.",
         )
-    if (confirm_email or "").strip().lower() != user.email:
+    if (confirm or "").strip().upper() != deletion_reference(user).upper():
         raise AuthError(
-            422, "confirmation_mismatch", "Type the account's email address to confirm."
+            422,
+            "confirmation_mismatch",
+            f"Type {deletion_reference(user)} to confirm.",
         )
 
 
@@ -211,10 +220,10 @@ def erase_patient(
     db: Session,
     admin: User,
     user: User,
-    confirm_email: str,
+    confirm: str,
     privacy_request_id: int | None = None,
 ) -> dict:
-    _check(admin, user, confirm_email)
+    _check(admin, user, confirm)
     label = label_for(user)
     request = db.get(PrivacyRequest, privacy_request_id) if privacy_request_id else None
     if privacy_request_id and (request is None or request.user_id != user.id):

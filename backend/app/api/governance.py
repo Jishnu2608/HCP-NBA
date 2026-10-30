@@ -319,6 +319,17 @@ def reset_demo(
     return response
 
 
+@router.get("/admin/bulk-send/preview")
+def bulk_send_preview(
+    limit: int = Query(default=300, ge=1, le=5000),
+    _: User = Depends(admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    """What "Send top N" would send now (count, patients, HCPs), shown before the administrator
+    confirms. Reads only; the job selects with the same query."""
+    return jobs.bulk_send_preview(db, limit)
+
+
 @router.post("/admin/bulk-send", status_code=status.HTTP_202_ACCEPTED)
 def bulk_send(
     body: BulkSendBody | None = None, user: User = Depends(admin), db: Session = Depends(get_db)

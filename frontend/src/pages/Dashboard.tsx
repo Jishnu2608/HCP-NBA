@@ -318,6 +318,8 @@ export default function Dashboard() {
   const d: Json = overview.data;
   const status: Json[] = d.recommendations.by_status;
   const all = d.adherence.current.find((c: Json) => c.measure === "all");
+  // Adherence comes from the latest finished engine cycle, never from a partial same-day refresh.
+  const cycleDay = d.adherence.cycle_date ? `as of the ${fmtDate(d.adherence.cycle_date)} cycle` : "no cycle yet";
   const risk = d.adherence.patients_by_risk;
   const queue = can(P.NBA_READ_ALL, P.NBA_READ_GATED) ? "/queue" : undefined;
   const patients = can(P.PATIENT_READ_ALL) ? "/patients" : undefined;
@@ -397,7 +399,7 @@ export default function Dashboard() {
         <KpiCard
           label="Adherent therapies"
           value={pct(all?.adherent_rate, 1)}
-          hint={`PDC ≥ ${pct(d.adherence.pdc_threshold)}`}
+          hint={`PDC ≥ ${pct(d.adherence.pdc_threshold)}, ${cycleDay}`}
           tone="ok"
           icon={<CheckCircle2 />}
           to={patients}
@@ -405,7 +407,7 @@ export default function Dashboard() {
         <KpiCard
           label="Currently in a gap"
           value={pct(all?.in_gap_rate, 1)}
-          hint="no supply now"
+          hint={`no supply, ${cycleDay}`}
           tone="warn"
           icon={<CalendarX2 />}
           to={patients}
@@ -568,7 +570,7 @@ export default function Dashboard() {
           span={trendRows.length > 1 ? "narrow" : "full"}
           icon={<HeartPulse />}
           title="Adherence by measure"
-          description={`Adherent share today; target ${pct(d.adherence.pdc_threshold)} of days covered.`}
+          description={`Adherent share ${cycleDay}; target ${pct(d.adherence.pdc_threshold)} of days covered.`}
           note={trendRows.length > 1 ? undefined : "One measurement date so far. A trend appears as cycles run on later days."}
         >
           <ul className={cx("gap-x-10 gap-y-4", trendRows.length > 1 ? "space-y-4" : "grid md:grid-cols-3")}>

@@ -24,6 +24,7 @@ import logging
 import os
 import socket
 import threading
+from collections import Counter
 from collections.abc import Callable
 from datetime import timedelta
 
@@ -327,19 +328,15 @@ def _ai_generation(db: Session, job: Job, progress: Callable[[str], None]) -> di
     return {"generation_id": generation_id, "status": str(status)}
 
 
-def _bulk_send(db: Session, job: Job, progress: Callable[[str], None]) -> dict:
-    """Demo shortcut: approve and send the top ready recommendations, each through the same gate
-    re-check and audit trail as a manual approval, as the account that asked for it."""
+def bulk_send_query(db: Session, limit: int):
+    """The recommendations a bulk send takes: ready for review, due today or earlier, highest
+    priority first. Shared by the job and its preview, so the count shown before confirming is
+    the count the job would send."""
     from app.core import clock
-    from app.engagement import delivery
     from app.models import Nba
     from app.models.enums import NbaStatus
 
-    user = db.get(User, job.requested_by_user_id) if job.requested_by_user_id else None
-    if user is None:
-        raise RuntimeError("the account that asked for the bulk send no longer exists")
-    limit = int((job.params or {}).get("limit", 300))
-    rows = db.scalars(
+    return (
         select(Nba)
         .where(
             Nba.status == NbaStatus.READY_FOR_REVIEW,
@@ -348,7 +345,32 @@ def _bulk_send(db: Session, job: Job, progress: Callable[[str], None]) -> dict:
         )
         .order_by(Nba.priority.desc(), Nba.id)
         .limit(limit)
-    ).all()
+    )
+
+
+def bulk_send_preview(db: Session, limit: int) -> dict:
+    """What a bulk send would do now, without doing it: how many recommendations, by audience."""
+    rows = db.scalars(bulk_send_query(db, limit)).all()
+    by_type = Counter(n.target_type for n in rows)
+    return {
+        "limit": limit,
+        "count": len(rows),
+        "patients": by_type.get("PATIENT", 0),
+        "hcps": by_type.get("HCP", 0),
+    }
+
+
+def _bulk_send(db: Session, job: Job, progress: Callable[[str], None]) -> dict:
+    """Demo shortcut: approve and send the top ready recommendations, each through the same gate
+    re-check and audit trail as a manual approval, as the account that asked for it."""
+    from app.engagement import delivery
+    from app.models.enums import NbaStatus
+
+    user = db.get(User, job.requested_by_user_id) if job.requested_by_user_id else None
+    if user is None:
+        raise RuntimeError("the account that asked for the bulk send no longer exists")
+    limit = int((job.params or {}).get("limit", 300))
+    rows = db.scalars(bulk_send_query(db, limit)).all()
     sent = blocked = 0
     for n, nba in enumerate(rows, start=1):
         nba.status = NbaStatus.APPROVED

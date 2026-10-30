@@ -325,7 +325,7 @@ def test_erasure_also_anonymises_the_archived_copies_of_audit_rows(env):
     history.archive_history(db, "before-erasure")
     db.commit()
     deleted = client.request(
-        "DELETE", f"/api/admin/users/{uid}", json={"confirm_email": email},
+        "DELETE", f"/api/admin/users/{uid}", json={"confirm": pid},
         headers=auth(client, "admin"),
     )  # fmt: skip
     assert deleted.status_code == 200, deleted.text

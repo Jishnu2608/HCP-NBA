@@ -65,10 +65,21 @@ def join(client, email, name="Dara Walsh", country="IE") -> dict:
     return signed_in(verify(client, challenge_of(response)))
 
 
-def delete(client, user_id, email, who="admin", **extra):
+def reference(client, user_id) -> str:
+    """The deletion reference the administrator sees for an account (and types to confirm)."""
+    shown = client.get(f"/api/admin/users/{user_id}", headers=auth(client, "admin"))
+    return (shown.json().get("deletion_reference") if shown.status_code == 200 else None) or (
+        f"ACCOUNT-{user_id}"
+    )
+
+
+def delete(client, user_id, email=None, who="admin", confirm=None, **extra):
+    """Deletes as the administrator would: typing the reference shown for the account. `email`
+    names the account in the test only; the email is never the confirmation (it is masked)."""
     return client.request(
         "DELETE", f"/api/admin/users/{user_id}",
-        json={"confirm_email": email, **extra}, headers=auth(client, who),
+        json={"confirm": confirm or reference(client, user_id), **extra},
+        headers=auth(client, who),
     )  # fmt: skip
 
 
@@ -91,7 +102,7 @@ def test_only_an_administrator_deletes_and_only_patients(env):
     uid = session["user"]["id"]
     for who in ("cm01", "compliance1", "hcp0001", "rep01", "pat00001"):
         assert delete(client, uid, "keep.me@example.org", who=who).status_code == 403
-    assert delete(client, uid, "wrong@example.org").status_code == 422
+    assert delete(client, uid, confirm="PAT_00000").status_code == 422
     for username in ("cm01", "hcp0001", "admin"):
         staff = db.scalar(select(User).where(User.username == username))
         response = delete(client, staff.id, staff.email)
@@ -162,6 +173,9 @@ def test_deletion_completes_the_erasure_request(env):
     queue = client.get("/api/admin/privacy-requests", headers=auth(client, "admin")).json()
     row = next(r for r in queue["items"] if r["id"] == rid)
     assert row["requester"]["deletable"]
+    # The request shows the reference to type; its email stays masked.
+    assert row["requester"]["deletion_reference"] == session["user"]["patient_id"]
+    assert "*" in row["requester"]["email"]
     assert delete(client, uid, "requested@example.org", privacy_request_id=rid).status_code == 200
     db.expire_all()
     request = db.get(PrivacyRequest, rid)
@@ -212,3 +226,41 @@ def test_deleting_a_patient_with_a_health_goal_plan_removes_it_all(env):
     assert deleted.status_code == 200, deleted.text
     assert db.get(Patient, pid) is None
     assert not any(db.scalar(select(m).where(m.patient_id == pid)) for m in models)
+
+
+# --- ADM-02: the confirmation is a reference the administrator can see -----------------------
+
+
+def test_deletion_is_confirmed_by_the_visible_reference_not_the_masked_email(env):
+    """Admin audit ADM-02 (2026-10-30): the email is masked for the administrator, so typing it
+    could never succeed. The patient id is shown in full and is what confirms the deletion."""
+    client, db = env
+    session = join(client, "adm02.reference@example.org")
+    uid, pid = session["user"]["id"], session["user"]["patient_id"]
+    shown = client.get(f"/api/admin/users/{uid}", headers=auth(client, "admin")).json()
+    assert shown["deletion_reference"] == pid and "*" in shown["email"]
+    # Neither the real email, nor the masked one, nor a wrong id confirms.
+    for typed in ("adm02.reference@example.org", shown["email"], "PAT_99999", ""):
+        refused = delete(client, uid, confirm=typed or " ")
+        assert refused.status_code == 422, typed
+        assert refused.json()["detail"]["code"] == "confirmation_mismatch"
+        assert pid in refused.json()["detail"]["message"]
+    assert db.get(User, uid) is not None
+    # The old field is gone: a client still sending it is told so, and nothing is deleted.
+    old = client.request(
+        "DELETE", f"/api/admin/users/{uid}",
+        json={"confirm_email": "adm02.reference@example.org"}, headers=auth(client, "admin"),
+    )  # fmt: skip
+    assert old.status_code == 422
+    # Case does not matter; surrounding spaces neither.
+    assert delete(client, uid, confirm=f"  {pid.lower()} ").status_code == 200
+    db.expire_all()
+    assert db.get(User, uid) is None
+
+
+def test_staff_accounts_get_no_deletion_reference(env):
+    client, db = env
+    staff = db.scalar(select(User).where(User.username == "cm01"))
+    shown = client.get(f"/api/admin/users/{staff.id}", headers=auth(client, "admin")).json()
+    assert shown["deletion_reference"] is None
+    assert delete(client, staff.id, confirm=f"ACCOUNT-{staff.id}").status_code == 409

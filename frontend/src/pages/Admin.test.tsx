@@ -83,3 +83,54 @@ describe("Reset the demo", () => {
     expect(sent?.body).toEqual({ confirm: "RESET DEMO DATA" });
   });
 });
+
+// Admin audit ADM-03 and ADM-04 (2026-10-30): both operations change data for good, so each asks
+// first; nothing is posted until the administrator confirms.
+const JOB = { status: 202, body: { job: { id: 7, kind: "x", status: "queued" } } };
+
+describe("Send top 400", () => {
+  it("shows what would be sent and posts nothing until confirmed", async () => {
+    const calls = mockServer({
+      "GET /api/admin/bulk-send/preview?limit=400": { status: 200, body: { limit: 400, count: 137, patients: 120, hcps: 17 } },
+      "POST /api/admin/bulk-send": JOB,
+    });
+    const user = renderAdmin();
+    await user.click(await screen.findByRole("button", { name: /Send top 400/ }));
+    expect(await screen.findByText(/Approve and send 137 recommendations now: 120 to patients, 17 to HCPs/)).toBeTruthy();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Approve and send 137/)).toBeNull();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: /Send top 400/ }));
+    await user.click(await screen.findByRole("button", { name: "Send 137 now" }));
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/admin/bulk-send")).toBe(true));
+    expect(calls.find((c) => c.method === "POST" && c.path === "/api/admin/bulk-send")?.body).toEqual({ limit: 400 });
+  });
+
+  it("offers no send when nothing is ready", async () => {
+    const calls = mockServer({
+      "GET /api/admin/bulk-send/preview?limit=400": { status: 200, body: { limit: 400, count: 0, patients: 0, hcps: 0 } },
+    });
+    const user = renderAdmin();
+    await user.click(await screen.findByRole("button", { name: /Send top 400/ }));
+    expect(await screen.findByText(/Nothing is ready to send/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Send d+ now$/ })).toBeNull();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+});
+
+describe("Play out responses", () => {
+  it("explains the effects and posts only after confirmation", async () => {
+    const calls = mockServer({ "POST /api/admin/play-out": JOB });
+    const user = renderAdmin();
+    await user.click(await screen.findByRole("button", { name: /Play out now/ }));
+    expect(screen.getByText(/retrains the models and runs a new cycle/)).toBeTruthy();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await user.click(screen.getByRole("button", { name: /Play out now/ }));
+    await user.click(screen.getByRole("button", { name: /Play out and retrain/ }));
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/admin/play-out")).toBe(true));
+  });
+});

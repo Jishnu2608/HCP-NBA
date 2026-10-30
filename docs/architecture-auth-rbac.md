@@ -167,7 +167,7 @@ An invited HCP gets a new, blank HCP record (`HCP_R…`, origin `invited`) with 
 
 ## 5a. Deleting a patient account
 
-`DELETE /api/admin/users/{id}` (`user:delete`, administrator) with the account's email typed as confirmation and optionally the erasure request it carries out. Only patient accounts. The account goes, and for a real patient their record and everything recorded for it; a demo account's record is only unlinked. Audit rows stay, with the person's email, name, handle and patient id replaced by `deleted patient #<id>`; the deletion is audited without identifying values; the erasure request is kept, completed and anonymised. Account and patient ids are never reused, so the same email signing up again is a new, empty patient.
+`DELETE /api/admin/users/{id}` (`user:delete`, administrator) with the account's deletion reference typed as confirmation (its patient id, or `ACCOUNT-<number>`; shown in full to the administrator, unlike the masked email) and optionally the erasure request it carries out. Only patient accounts. The account goes, and for a real patient their record and everything recorded for it; a demo account's record is only unlinked. Audit rows stay, with the person's email, name, handle and patient id replaced by `deleted patient #<id>`; the deletion is audited without identifying values; the erasure request is kept, completed and anonymised. Account and patient ids are never reused, so the same email signing up again is a new, empty patient.
 
 ## 6. UI
 

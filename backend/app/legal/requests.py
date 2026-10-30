@@ -85,6 +85,7 @@ def out(row: PrivacyRequest, *, with_requester: User | None = None) -> dict:
         "subject_label": row.subject_label,
     }
     if with_requester is not None:
+        from app.auth.erasure import deletion_reference
         from app.core import pii
 
         # A patient's privacy request is worked by id: their name and email stay masked for
@@ -98,6 +99,7 @@ def out(row: PrivacyRequest, *, with_requester: User | None = None) -> dict:
             "role": with_requester.role,
             # Display hint: a patient account can be deleted from this request.
             "deletable": can(with_requester, Permission.SELF_HEALTH_MANAGE),
+            "deletion_reference": deletion_reference(with_requester),
         }
     return data
 

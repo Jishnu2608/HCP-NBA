@@ -206,7 +206,7 @@ def test_patient_deletion_and_demo_rebuild_work_without_ai_tables(traditional):
     session = signed_in(verify(client, challenge_of(signed)))
     uid, pid = session["user"]["id"], session["user"]["patient_id"]
     deleted = client.request(
-        "DELETE", f"/api/admin/users/{uid}", json={"confirm_email": "erase.trad@example.org"},
+        "DELETE", f"/api/admin/users/{uid}", json={"confirm": pid},
         headers=auth(client, "admin"),
     )  # fmt: skip
     assert deleted.status_code == 200, deleted.text

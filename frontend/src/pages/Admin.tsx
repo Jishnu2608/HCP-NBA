@@ -168,6 +168,9 @@ function Result({ data }: { data: Json }) {
 /** Cycles, play-outs and bulk sends run in the background worker (POST answers 202 with a
  *  job). Wait for the job and return its result, which has the shape these endpoints used to
  *  return. */
+// How many of the top ready recommendations "Send top N" approves and sends.
+const BULK_LIMIT = 400;
+
 async function runJob(path: string, body?: Json): Promise<Json> {
   const { job } = await post<Json>(path, body);
   const started = Date.now();
@@ -192,6 +195,14 @@ export default function Admin() {
   const cycles = useQuery({ queryKey: ["cycles"], queryFn: () => api<Json[]>("/admin/cycles") });
   const [result, setResult] = useState<{ label: string; data: Json } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  // Bulk send and play-out change data for good: each asks first (admin audit ADM-03, ADM-04).
+  // The send confirmation shows what the job would take, read with the job's own query.
+  const [sendPreview, setSendPreview] = useState<Json | null>(null);
+  const [confirmPlay, setConfirmPlay] = useState(false);
+  const preview = useMutation({
+    mutationFn: () => api<Json>(`/admin/bulk-send/preview?limit=${BULK_LIMIT}`),
+    onSuccess: (data) => setSendPreview(data),
+  });
   const [phrase, setPhrase] = useState("");
   // Whether this server allows a demo rebuild at all (local demo, switched on explicitly), and
   // the phrase it requires. The server decides; this only explains it.
@@ -262,38 +273,88 @@ export default function Admin() {
               <Button variant="primary" busy={running("Cycle")} disabled={busy} onClick={() => run.mutate({ fn: () => runJob("/admin/cycle"), label: "Cycle" })}>
                 <Play className="h-4 w-4" aria-hidden /> Run cycle now
               </Button>
-              <Button
-                busy={running("Bulk send")}
-                disabled={busy}
-                onClick={() => run.mutate({ fn: () => runJob("/admin/bulk-send", { limit: 400 }), label: "Bulk send" })}
-              >
-                <Send className="h-4 w-4" aria-hidden /> Send top 400
+              <Button busy={running("Bulk send") || preview.isPending} disabled={busy || Boolean(sendPreview)} onClick={() => preview.mutate()}>
+                <Send className="h-4 w-4" aria-hidden /> Send top {BULK_LIMIT}
               </Button>
             </>
           }
         >
           Recalculates adherence and segments, then regenerates recommendations and drafts for today. Refills the simulated population made on its own since the last run are added first.
           <span className="mt-2 block text-[13px] text-ink-subtle">
-            Send top 400 is a demo shortcut: each message still passes the safeguard re-check and is audited.
+            Send top {BULK_LIMIT} is a demo shortcut: each message still passes the safeguard re-check and is audited.
           </span>
+          <ErrorNote error={preview.error} className="mt-3" />
+          {sendPreview && (
+            <div className="mt-3 space-y-3 rounded-xl border border-warn-line bg-warn-soft/40 p-3">
+              {sendPreview.count ? (
+                <p className="text-[13px] font-medium text-ink">
+                  Approve and send {num(sendPreview.count)} recommendation{sendPreview.count === 1 ? "" : "s"} now:{" "}
+                  {num(sendPreview.patients)} to patients, {num(sendPreview.hcps)} to HCPs. Each is re-checked against the
+                  safeguards and audited; anything delivered cannot be recalled (only a demo reset restores the data).
+                </p>
+              ) : (
+                <p className="text-[13px] font-medium text-ink">Nothing is ready to send: no recommendation is waiting for review and due today.</p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {sendPreview.count > 0 && (
+                  <Button
+                    variant="primary"
+                    busy={running("Bulk send")}
+                    disabled={busy}
+                    onClick={() => {
+                      run.mutate({ fn: () => runJob("/admin/bulk-send", { limit: BULK_LIMIT }), label: "Bulk send" });
+                      setSendPreview(null);
+                    }}
+                  >
+                    <Send className="h-4 w-4" aria-hidden /> Send {num(sendPreview.count)} now
+                  </Button>
+                )}
+                <Button variant="ghost" disabled={busy} onClick={() => setSendPreview(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
         </Operation>
 
         <Operation
           icon={<MessageSquareReply className="h-5 w-5" />}
           title="Play out responses now"
           actions={
-            <Button
-              busy={running("Play out")}
-              disabled={busy}
-              onClick={() => run.mutate({ fn: () => runJob("/admin/play-out"), label: "Play out" })}
-            >
-              <MessageSquareReply className="h-4 w-4" aria-hidden /> Play out now
-            </Button>
+            confirmPlay ? (
+              <>
+                <Button
+                  variant="primary"
+                  busy={running("Play out")}
+                  disabled={busy}
+                  onClick={() => {
+                    run.mutate({ fn: () => runJob("/admin/play-out"), label: "Play out" });
+                    setConfirmPlay(false);
+                  }}
+                >
+                  <MessageSquareReply className="h-4 w-4" aria-hidden /> Play out and retrain
+                </Button>
+                <Button variant="ghost" disabled={busy} onClick={() => setConfirmPlay(false)}>
+                  Cancel
+                </Button>
+              </>
+            ) : (
+              <Button busy={running("Play out")} disabled={busy} onClick={() => setConfirmPlay(true)}>
+                <MessageSquareReply className="h-4 w-4" aria-hidden /> Play out now
+              </Button>
+            )
           }
         >
           Simulated patients and HCPs respond now to what was sent to them; a persuaded patient refills on the day it
           happens. Models retrain and a fresh cycle runs. The date never moves: real people answer in their own inbox,
           and simulated refills follow real days.
+          {confirmPlay && (
+            <span className="mt-2 flex items-start gap-1.5 text-[13px] font-medium text-warn">
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> This records simulated responses and
+              refills for everything sent, retrains the models and runs a new cycle that replaces today's
+              recommendations. It cannot be undone; only a demo reset restores the data.
+            </span>
+          )}
         </Operation>
 
         <Operation

@@ -144,8 +144,16 @@ def like_for_like(db: Session, *, pop=None, rows: list[dict] | None = None) -> l
 
 
 def adherence_summary(db: Session) -> dict:
+    """Population adherence, from engine-cycle snapshots only. A cycle writes every confirmed
+    therapy's snapshot for its date; a patient's own refresh (a refill, a confirmation) writes
+    only that patient's, dated today, so a day without a finished cycle holds a few therapies and
+    would read as the whole population. `current` is the latest finished cycle (`cycle_date`)."""
     today = clock.get_today(db)
     threshold = get_config(db, "pdc_threshold")
+    cycle_days = select(EngineCycle.as_of_date).where(EngineCycle.finished_ts.is_not(None))
+    latest = db.scalar(
+        select(func.max(EngineCycle.as_of_date)).where(EngineCycle.finished_ts.is_not(None))
+    )
     series: dict[tuple, list] = defaultdict(list)
     for as_of, measure, pdc, gap in db.execute(
         select(
@@ -153,7 +161,9 @@ def adherence_summary(db: Session) -> dict:
             PatientTherapy.measure,
             AdherenceSnapshot.pdc,
             AdherenceSnapshot.gap_days,
-        ).join(PatientTherapy, PatientTherapy.id == AdherenceSnapshot.therapy_id)
+        )
+        .join(PatientTherapy, PatientTherapy.id == AdherenceSnapshot.therapy_id)
+        .where(AdherenceSnapshot.as_of_date.in_(cycle_days))
     ):
         series[(as_of, measure)].append((pdc, gap))
         series[(as_of, "all")].append((pdc, gap))
@@ -173,9 +183,11 @@ def adherence_summary(db: Session) -> dict:
     )
     return {
         "as_of_date": today,
+        # The finished cycle the current figures describe (None before the first cycle).
+        "cycle_date": latest,
         "pdc_threshold": threshold,
         "patients_by_risk": by_risk,
-        "current": [t for t in trend if t["as_of_date"] == today],
+        "current": [t for t in trend if t["as_of_date"] == latest],
         "trend": trend,
     }
 

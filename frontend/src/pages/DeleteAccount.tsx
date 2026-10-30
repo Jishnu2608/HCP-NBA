@@ -1,6 +1,7 @@
 // Permanent deletion of a patient account, used from the account drawer and from an erasure
-// request. Two deliberate steps: open the confirmation, then type the account's email. The
-// server checks the permission, that the account is a patient, and the typed email.
+// request. Two deliberate steps: open the confirmation, then type the account's deletion reference
+// (its patient id, or ACCOUNT-<number>): unlike the email, which is masked for the administrator,
+// it is shown in full. The server checks the permission, that the account is a patient, and it.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -13,7 +14,7 @@ export function DeleteAccount({
   privacyRequestId,
   onDeleted,
 }: {
-  account: { id: number; name: string; email: string };
+  account: { id: number; name: string; email: string; deletion_reference?: string | null };
   privacyRequestId?: number;
   onDeleted?: () => void;
 }) {
@@ -21,12 +22,13 @@ export function DeleteAccount({
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
-  const matches = typed.trim().toLowerCase() === account.email.toLowerCase();
+  const reference = account.deletion_reference ?? `ACCOUNT-${account.id}`;
+  const matches = typed.trim().toUpperCase() === reference.toUpperCase();
   const remove = useMutation({
     mutationFn: () =>
       api(`/admin/users/${account.id}`, {
         method: "DELETE",
-        body: { confirm_email: typed.trim(), ...(privacyRequestId ? { privacy_request_id: privacyRequestId } : {}) },
+        body: { confirm: typed.trim(), ...(privacyRequestId ? { privacy_request_id: privacyRequestId } : {}) },
       }),
     onSuccess: () => {
       toast("Account and patient data deleted.");
@@ -58,7 +60,7 @@ export function DeleteAccount({
       <TextField
         label={
           <>
-            Type <span className="break-all font-semibold">{account.email}</span> to confirm
+            Type <span className="break-all font-semibold">{reference}</span> to confirm
           </>
         }
         value={typed}

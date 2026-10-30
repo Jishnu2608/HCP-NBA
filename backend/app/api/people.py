@@ -1,5 +1,7 @@
 """HCP 360 and Patient 360 for staff roles. Portal users have their own endpoints in me.py."""
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
@@ -13,12 +15,14 @@ from app.core.db import get_db
 from app.core.permissions import Permission, can
 from app.core.pii import PatientViewer
 from app.models import (
+    AuditLog,
     Hcp,
     HcpSpecialty,
     Patient,
     User,
 )
 from app.models.enums import Channel, TargetType
+from app.models.tables import utcnow
 from app.services import common, patients
 from app.services import hcps as hcps_service
 from app.services import serializers as out
@@ -102,11 +106,31 @@ def list_patients(
     }
 
 
+# A profile re-read by the same account within this window is the same view (the page
+# refetching on focus or after an action), not a new access: it is recorded once (admin audit
+# ADM-05). A view after the window, or by another account, is recorded again.
+VIEW_WINDOW = timedelta(minutes=10)
+
+
 def _viewed(db: Session, user: User, target_type: str, target_id: str) -> None:
-    """Access to a full profile is recorded, as a health-data system must."""
+    """Access to a full profile is recorded, as a health-data system must: once per account,
+    profile and `VIEW_WINDOW`."""
+    entity = target_type.lower()
+    recent = db.scalar(
+        select(AuditLog.id)
+        .where(
+            AuditLog.entity_type == entity,
+            AuditLog.entity_id == target_id,
+            AuditLog.action == "profile_viewed",
+            AuditLog.actor == user.username,
+            AuditLog.ts >= utcnow() - VIEW_WINDOW,
+        )
+        .limit(1)
+    )
+    if recent is not None:
+        return
     audit.record(
-        db, "profile_viewed", target_type.lower(), target_id, actor=user.username,
-        actor_role=user.role,
+        db, "profile_viewed", entity, target_id, actor=user.username, actor_role=user.role,
     )  # fmt: skip
     db.commit()
 

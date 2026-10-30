@@ -40,10 +40,10 @@ class StatusBody(StrictBody):
 
 
 class DeleteBody(StrictBody):
-    """The account's email, typed by the administrator to confirm, and optionally the
-    erasure request this deletion carries out."""
+    """The account's deletion reference (its patient id, or ACCOUNT-<number>), typed by the
+    administrator to confirm, and optionally the erasure request this deletion carries out."""
 
-    confirm_email: str = Field(max_length=254)
+    confirm: str = Field(max_length=32)
     privacy_request_id: int | None = None
 
 
@@ -87,6 +87,8 @@ def _summary(db: Session, user: User) -> dict:
         "created_at": user.created_at,
         "last_login_at": user.last_login_at,
         "assignment": assignments.summary(db, user),
+        # Typed to confirm a patient account's deletion (auth/erasure.deletion_reference).
+        "deletion_reference": erasure.deletion_reference(user) if patient else None,
     }
 
 
@@ -347,7 +349,7 @@ def delete_account(
     """Permanently deletes a patient account and the patient's own data (auth/erasure.py).
     Professional accounts are disabled instead, never deleted."""
     user = _get(db, user_id)
-    result = erasure.erase_patient(db, admin, user, body.confirm_email, body.privacy_request_id)
+    result = erasure.erase_patient(db, admin, user, body.confirm, body.privacy_request_id)
     db.commit()
     return result
 
