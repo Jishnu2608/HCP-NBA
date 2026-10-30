@@ -56,6 +56,14 @@ def _adopt_name(record: Patient | Hcp, user: User) -> None:
     record.first_name, record.last_name = first[:64], rest.strip()[:64]
 
 
+def _take_record_name(user: User, record: Patient | Hcp) -> None:
+    """A demo account moved to another synthetic record takes that record's name, as the
+    generator names demo accounts. The record keeps its own: renaming it would lose the
+    synthetic name for good and leave two records with one name."""
+    name = f"{record.first_name} {record.last_name}".strip()
+    user.display_name = f"Dr. {name}" if isinstance(record, Hcp) else name
+
+
 def _spread(ids: list[str], size: int, offset: int) -> list[str]:
     """`size` ids taken evenly across the list, shifted so successive accounts differ."""
     if len(ids) <= size:
@@ -271,7 +279,7 @@ class AssignmentService:
                         "Demo accounts use demo records and real accounts their own record.",
                     )
                 if patient_id != user.patient_id and seeded:
-                    _adopt_name(db.get(Patient, patient_id), user)
+                    _take_record_name(user, db.get(Patient, patient_id))
             user.patient_id = patient_id
         else:
             if hcp_id is not None:
@@ -285,7 +293,7 @@ class AssignmentService:
                         "Demo accounts use demo records and real accounts their own record.",
                     )
                 if hcp_id != user.hcp_id and seeded:
-                    _adopt_name(db.get(Hcp, hcp_id), user)
+                    _take_record_name(user, db.get(Hcp, hcp_id))
             user.hcp_id = hcp_id
         db.flush()
         return self.summary(db, user)

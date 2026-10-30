@@ -102,7 +102,9 @@ class NotDue(Exception):
     that day. Nothing is blocked or recorded as sent."""
 
     def __init__(self, day):
-        super().__init__(f"Scheduled for {day:%b %d}; it can be sent from that day")
+        super().__init__(
+            f"Scheduled for {clock.day_label(day, year=False)}; it can be sent from that day"
+        )
         self.day = day
 
 

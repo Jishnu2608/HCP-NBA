@@ -202,3 +202,43 @@ def test_new_chart_figures_match_their_records(env, patient):
     assert sum(p["delivered"] for p in by["products"]) == by["delivered"]
     for p in by["products"]:
         assert p["interested"] + p["answered"] + p["declined"] + p["waiting"] == p["delivered"]
+
+
+# --- The check-in day is the patient's own day (owner decision 2026-10-30) -----------------
+
+
+def test_a_check_in_counts_for_the_patients_local_day(env, monkeypatch):
+    """22:00 in New York is already the next day in UTC: the check-in, the coin and the
+    calendar use the patient's day, from the residence they gave, not the server's."""
+    from datetime import datetime
+
+    from conftest import ADULT_DOB, PASSWORD, PATIENT_AGREEMENTS, challenge_of, signed_in, verify
+    from test_hcp_journey import cm_headers
+
+    from app.models import CheckIn
+
+    client, db = env
+    body = {
+        "name": "Nora Late", "email": "late.checkin@example.org", "date_of_birth": ADULT_DOB,
+        "password": PASSWORD, "confirm_password": PASSWORD, **PATIENT_AGREEMENTS,
+        "country": "US", "region": "NY",
+    }  # fmt: skip
+    s = signed_in(verify(client, challenge_of(client.post("/api/auth/signup", json=body))))
+    pid, me = s["user"]["patient_id"], {"Cookie": f"nba_session={s['token']}"}
+    plan = {"measures": [{"key": "blood_pressure"}], "checkin_quota": 1}
+    made = client.put(
+        f"/api/care/patients/{pid}/plan", json=plan, headers=cm_headers(client, db, pid)
+    )
+    assert made.status_code == 200, made.text
+    late = datetime(2026, 10, 30, 2, 0)  # UTC; 22:00 on 29 Oct in New York
+    monkeypatch.setattr(clock, "utcnow", lambda: late)
+    reading = {"measure": "blood_pressure", "values": {"systolic": 120, "diastolic": 80}}
+    r = client.post("/api/me/readings", json=reading, headers=me)
+    assert r.status_code == 201, r.text
+    assert r.json()["progress"]["day"] == "2026-10-29"
+    assert db.scalar(select(CheckIn.day).where(CheckIn.patient_id == pid)).isoformat() == (
+        "2026-10-29"
+    )
+    assert db.scalar(select(CoinLedger.day).where(CoinLedger.patient_id == pid)).isoformat() == (
+        "2026-10-29"
+    )

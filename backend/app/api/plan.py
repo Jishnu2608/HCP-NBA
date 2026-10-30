@@ -22,7 +22,6 @@ from app.api.deps import require_permission
 from app.api.me import own_patient_id
 from app.api.schemas import StrictBody
 from app.clinical import care, plan, records
-from app.core import clock
 from app.core.db import get_db
 from app.core.permissions import Permission
 from app.models import Patient, User
@@ -64,7 +63,7 @@ def _detail(db: Session, patient_id: str) -> dict:
         "plan": plan.plan_out(db, patient_id),
         "progress": plan.today_progress(db, patient_id),
         "readings": plan.readings_series(db, patient_id, utcnow()),
-        "calendar": plan.checkin_calendar(db, patient_id, clock.get_today(db)),
+        "calendar": plan.checkin_calendar(db, patient_id, plan.patient_today(db, patient_id)),
     }
 
 

@@ -678,3 +678,35 @@ def test_restarting_someone_elses_pending_signup_cannot_take_the_account(env):
     user = db.scalar(select(User).where(User.email == email))
     assert not user.verified
     assert login_as(ApiClient(app), email, OTHER_PASSWORD).status_code != 200
+
+
+@pytest.mark.parametrize("username, field", [("pat00002", "patient_id"), ("hcp0003", "hcp_id")])
+def test_relinking_a_demo_account_never_renames_a_record(env, username, field):
+    """Moving a demo account to another synthetic record keeps every record's own name; the
+    account takes the name of the record it now represents."""
+    from app.models import Hcp
+
+    client, db = env
+    account = db.scalar(select(User).where(User.username == username))
+    model = Patient if field == "patient_id" else Hcp
+    old = db.get(model, getattr(account, field))
+    old_name = (old.first_name, old.last_name)
+    taken = set(db.scalars(select(getattr(User, field)).where(getattr(User, field).is_not(None))))
+    key = model.patient_id if model is Patient else model.hcp_id
+    new = db.scalar(
+        select(model).where(key.not_in(taken), model.origin == "synthetic").order_by(key)
+    )
+    new_name = (new.first_name, new.last_name)
+    moved = client.put(
+        f"/api/admin/users/{account.id}/assignments",
+        json={field: getattr(new, key.key)},
+        headers=auth(client, "admin"),
+    )
+    assert moved.status_code == 200, moved.text
+    db.refresh(old)
+    db.refresh(new)
+    db.refresh(account)
+    assert (old.first_name, old.last_name) == old_name
+    assert (new.first_name, new.last_name) == new_name
+    expected = " ".join(new_name)
+    assert account.display_name == (f"Dr. {expected}" if model is Hcp else expected)

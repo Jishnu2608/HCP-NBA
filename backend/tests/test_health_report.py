@@ -231,3 +231,20 @@ def test_csrf_header_is_required(env, patient):
     plain = TestClient(app)  # sends the session cookie but no CSRF header
     response = plain.post(URL, headers=as_user(patient["session"]))
     assert response.status_code == 403
+
+
+def test_names_outside_latin_1_print_in_the_report(env, mailbox):
+    """The report embeds a Unicode TrueType font, so a name the sign-up accepts prints as
+    written instead of question marks; only a character the font lacks becomes "?"."""
+    from app.services.health_report import _text, report_font
+
+    # Letters every candidate font has (DejaVu Sans, Arial and the bundled Vera alike).
+    name = "Łucja Čech-Ğül"  # Łucja Čech-Ğül
+    assert _text(name) == name
+    assert _text("😀") == "?"  # an emoji no report font has
+    assert report_font()["regular"] != "Helvetica"
+    client, _ = env
+    response = download(client, join(client, "report.unicode@example.org", name=name))
+    assert response.status_code == 200
+    assert b"/FontFile2" in response.content  # an embedded TrueType font, not a base-14 one
+    assert "?ucja" not in pdf_text(response.content)

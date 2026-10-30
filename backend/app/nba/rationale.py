@@ -7,6 +7,7 @@ gate result. The LLM layer may rephrase this text later; it never adds reasons o
 from datetime import date, timedelta
 
 from app.clinical.vocabulary import specialty_label
+from app.core import clock
 from app.features.adherence import Adherence
 from app.features.engagement import EngagementState
 from app.models import Content, Hcp
@@ -102,7 +103,8 @@ def _compliance_reason(content: Content, patient_side: bool, channel: str) -> li
         _reason(
             "compliance",
             "mlr_approved",
-            f"Content {content.content_id} is MLR-approved until {content.expiry_date:%d %b %Y}",
+            f"Content {content.content_id} is MLR-approved until "
+            f"{clock.day_label(content.expiry_date)}",
         )
     ]
     if patient_side:
@@ -250,14 +252,16 @@ def patient_timing(
         send_on = runout - timedelta(days=lead_days)
         if send_on > today:
             return send_on, (
-                f"Scheduled for {send_on:%b %d}: {lead_days} days before the supply runs out "
-                f"on {when:%b %d}"
+                f"Scheduled for {clock.day_label(send_on, year=False)}: {lead_days} days before "
+                f"the supply runs out on {clock.day_label(when, year=False)}"
             )
-    return today, f"Act now: supply runs out on {when:%d %b}"
+    return today, f"Act now: supply runs out on {clock.day_label(when, year=False)}"
 
 
 def limit_timing(day: date) -> str:
-    return f"Scheduled for {day:%b %d}: the first day the contact limits allow"
+    return (
+        f"Scheduled for {clock.day_label(day, year=False)}: the first day the contact limits allow"
+    )
 
 
 def hcp_timing(state: EngagementState, today: date) -> tuple[date, str]:

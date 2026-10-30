@@ -45,7 +45,10 @@ def contact_window(db: Session, hcp: Hcp, state: eng.EngagementState | None = No
     if failures:
         reason = gates.describe(failures)
         if "min_gap" in failures and last:
-            reason += f": last contact {last:%d %b}, minimum gap {cap['min_gap_days']} days"
+            reason += (
+                f": last contact {clock.day_label(last, year=False)}, "
+                f"minimum gap {cap['min_gap_days']} days"
+            )
         if "frequency_cap" in failures:
             reason += f" ({cap['max_touches']} contacts per {cap['window_days']} days)"
     return {
@@ -161,7 +164,7 @@ def propose(db: Session, user: User, hcp: Hcp, content_id: str, channel: str):
             "contact_not_allowed",
             f"Not allowed now: {gates.describe(chosen.failures)}."
             + (
-                f" Next contact possible from {window['next_allowed']:%d %b %Y}."
+                f" Next contact possible from {clock.day_label(window['next_allowed'])}."
                 if gates.frequency_limited(chosen.failures)
                 else ""
             ),

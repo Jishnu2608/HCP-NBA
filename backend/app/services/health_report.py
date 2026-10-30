@@ -17,6 +17,8 @@ import io
 import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
 from statistics import mean
 
 from sqlalchemy import select
@@ -226,14 +228,51 @@ def build(db: Session, user: User) -> dict:
 
 # --- PDF ------------------------------------------------------------------------------------
 
+# A Unicode TrueType font so names and medicines outside Latin-1 print as written: DejaVu Sans
+# where it is installed (Linux; the Docker image installs fonts-dejavu-core), Arial on Windows,
+# else reportlab's own Vera, which always ships with it but covers fewer letters.
+_FONT_CANDIDATES = (
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    ("/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"),
+    ("C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
+)  # fmt: skip
+
+
+@lru_cache(maxsize=1)
+def report_font() -> dict:
+    """Registers the report's font once: {"regular", "bold", "chars"} (the code points it can
+    draw)."""
+    import reportlab
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    bundled = Path(reportlab.__file__).parent / "fonts"
+    candidates = [*_FONT_CANDIDATES, (bundled / "Vera.ttf", bundled / "VeraBd.ttf")]
+    for regular, bold in candidates:
+        if Path(regular).is_file() and Path(bold).is_file():
+            pdfmetrics.registerFont(TTFont("ReportSans", str(regular)))
+            pdfmetrics.registerFont(TTFont("ReportSans-Bold", str(bold)))
+            chars = set(pdfmetrics.getFont("ReportSans").face.charToGlyph)
+            return {"regular": "ReportSans", "bold": "ReportSans-Bold", "chars": chars}
+    return {"regular": "Helvetica", "bold": "Helvetica-Bold", "chars": set(range(32, 256))}
+
+
+def _drawable(s: str) -> str:
+    """Characters the report font cannot draw become "?" (never an empty box)."""
+    chars = report_font()["chars"]
+    return "".join(c if ord(c) in chars or c in "\n\t" else "?" for c in s)
+
 
 def _text(value) -> str:
-    """Plain Latin-1 text for the PDF base fonts, escaped for reportlab's paragraph markup."""
+    """Text the report font can draw, escaped for reportlab's paragraph markup."""
     s = "" if value is None else str(value)
+    chars = report_font()["chars"]
     for a, b in (("’", "'"), ("‘", "'"), ("“", '"'), ("”", '"'),
                  ("–", "-"), ("—", "-"), ("≥", ">="), ("≤", "<=")):  # fmt: skip
-        s = s.replace(a, b)
-    s = s.encode("latin-1", "replace").decode("latin-1")
+        if ord(a) not in chars:
+            s = s.replace(a, b)
+    s = _drawable(s)
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
@@ -275,15 +314,19 @@ def render(data: dict) -> bytes:
         colors.HexColor("#f6f8fb"),
         colors.HexColor("#2563a6"),
     )
+    font = report_font()
+    regular, bold = font["regular"], font["bold"]
     base = getSampleStyleSheet()
-    body = ParagraphStyle("body", parent=base["Normal"], fontSize=9.5, leading=13, textColor=ink)
+    body = ParagraphStyle(
+        "body", parent=base["Normal"], fontName=regular, fontSize=9.5, leading=13, textColor=ink
+    )
     small = ParagraphStyle("small", parent=body, fontSize=8, leading=10.5, textColor=muted)
-    h1 = ParagraphStyle("h1", parent=body, fontSize=17, leading=21, fontName="Helvetica-Bold")
+    h1 = ParagraphStyle("h1", parent=body, fontSize=17, leading=21, fontName=bold)
     h2 = ParagraphStyle(
-        "h2", parent=body, fontSize=12, leading=15, fontName="Helvetica-Bold",
+        "h2", parent=body, fontSize=12, leading=15, fontName=bold,
         spaceBefore=10, spaceAfter=4, textColor=brand,
     )  # fmt: skip
-    h3 = ParagraphStyle("h3", parent=body, fontName="Helvetica-Bold", spaceBefore=4)
+    h3 = ParagraphStyle("h3", parent=body, fontName=bold, spaceBefore=4)
     cell = ParagraphStyle("cell", parent=body, fontSize=8.5, leading=11, alignment=TA_LEFT)
 
     def p(text, style=body):
@@ -552,12 +595,12 @@ def render(data: dict) -> bytes:
 
     def footer(canvas, doc):
         canvas.saveState()
-        canvas.setFont("Helvetica", 7.5)
+        canvas.setFont(regular, 7.5)
         canvas.setFillColor(muted)
         canvas.drawString(
             15 * mm,
             10 * mm,
-            f"Health report - {pt['name'].encode('latin-1', 'replace').decode('latin-1')}",
+            f"Health report - {_drawable(pt['name'])}",
         )
         canvas.drawRightString(A4[0] - 15 * mm, 10 * mm, f"Page {doc.page}")
         canvas.restoreState()

@@ -12,6 +12,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import audit, panel_adherence, pipeline
+from app.core import clock
 from app.features import engagement as eng
 from app.features.adherence import Adherence, compute_adherence, coverage_intervals
 from app.features.population import Population, load_population
@@ -194,7 +195,8 @@ def intent_reasons(pop: Population, hcp_id: str) -> list[dict]:
         rationale._reason(
             "who",
             "hcp_intent",
-            f"The HCP {INTENT_LABEL.get(last.intent, last.intent)}{title} (on {when:%d %b})",
+            f"The HCP {INTENT_LABEL.get(last.intent, last.intent)}{title} "
+            f"(on {clock.day_label(when, year=False)})",
         )
     ]
 
@@ -376,8 +378,8 @@ def prescriber_context(pop: Population, therapy: PatientTherapy) -> list[dict]:
             "context",
             "prescriber_education",
             f"The prescriber engaged with MLR-approved education on {label} on "
-            f"{last.int_ts:%b %d}: this outreach supports the same goal (context only; it did "
-            "not change the choice)",
+            f"{clock.day_label(last.int_ts, year=False)}: this outreach supports the same goal "
+            "(context only; it did not change the choice)",
         )
     ]
 

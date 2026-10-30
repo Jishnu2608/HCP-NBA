@@ -532,3 +532,49 @@ def test_development_code_is_never_shown_to_a_remote_client(env, peer, headers):
     remote = ApiClient(app, client=peer)
     response = remote.post(f"{BASE}/request", json={"email": email}, headers=headers)
     assert "dev_otp" not in response.text
+
+
+# --- Hardening: lockout escape and deferred email ----------------------------------------
+
+
+def test_a_completed_reset_lets_the_owner_past_a_sign_in_lockout(env, monkeypatch):
+    """Twenty failed sign-ins for one email from anywhere lock it for 15 minutes (the limit is
+    checked before the password, so guesses stay bounded). Whoever controls the mailbox can
+    end that lockout by resetting the password; nobody else can."""
+    client, db = env
+    monkeypatch.setattr(get_settings(), "rate_limit_enabled", True)
+    user = fresh_account(db, Role.CARE_MANAGER, "lockout")
+    for n in range(20):
+        stranger = ApiClient(app, client=(f"10.0.0.{n + 1}", 40000))
+        assert login_as(stranger, user.email, WEAK + "x").status_code == 401
+    owner = ApiClient(app)  # this computer: on-screen codes are shown here
+    locked = login_as(owner, user.email, DEMO_PASSWORD)
+    assert locked.status_code == 429  # even with the right password
+    response, transaction = start(owner, user.email)
+    code = response.json()["dev_otp"]
+    _, authorization = verify_code(owner, transaction, code)
+    assert finish(owner, transaction, authorization).status_code == 200
+    assert login_as(owner, user.email, NEW_PASSWORD).status_code == 200
+
+
+def test_the_reset_email_is_sent_after_the_response(env, monkeypatch):
+    """The code email goes out from a background task after the answer, so an eligible
+    address does not answer more slowly than an unknown one."""
+    from app.api import auth as auth_routes
+
+    client, db = env
+    box = Mailbox()
+    monkeypatch.setattr(recovery, "get_mailer", lambda settings=None: box)
+    monkeypatch.setattr(get_settings(), "smtp_host", "smtp.example.org")
+    user = fresh_account(db, Role.CARE_MANAGER, "deferred")
+    sent_inside: list[int] = []
+    original = auth_routes._send_all
+
+    def watch(deliveries, factory):
+        sent_inside.append(len(box.messages))  # nothing sent before the response
+        original(deliveries, factory)
+
+    monkeypatch.setattr(auth_routes, "_send_all", watch)
+    response, _ = start(client, user.email)
+    assert response.status_code == 202
+    assert sent_inside == [0] and box.codes_for(user.email)

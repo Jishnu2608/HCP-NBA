@@ -48,6 +48,41 @@ US_STATES: dict[str, str] = {
     "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
 }  # fmt: skip
 
+# The time zone a patient's own day follows (health-plan check-ins; owner decision 2026-10-30).
+# One zone per European country; a US state uses the zone most of its people live in. "Other"
+# and anything unknown fall back to UTC.
+COUNTRY_ZONES: dict[str, str] = {
+    "AT": "Europe/Vienna", "BE": "Europe/Brussels", "BG": "Europe/Sofia",
+    "HR": "Europe/Zagreb", "CY": "Asia/Nicosia", "CZ": "Europe/Prague",
+    "DK": "Europe/Copenhagen", "EE": "Europe/Tallinn", "FI": "Europe/Helsinki",
+    "FR": "Europe/Paris", "DE": "Europe/Berlin", "GR": "Europe/Athens",
+    "HU": "Europe/Budapest", "IE": "Europe/Dublin", "IT": "Europe/Rome", "LV": "Europe/Riga",
+    "LT": "Europe/Vilnius", "LU": "Europe/Luxembourg", "MT": "Europe/Malta",
+    "NL": "Europe/Amsterdam", "PL": "Europe/Warsaw", "PT": "Europe/Lisbon",
+    "RO": "Europe/Bucharest", "SK": "Europe/Bratislava", "SI": "Europe/Ljubljana",
+    "ES": "Europe/Madrid", "SE": "Europe/Stockholm", "IS": "Atlantic/Reykjavik",
+    "LI": "Europe/Vaduz", "NO": "Europe/Oslo", "GB": "Europe/London", "CH": "Europe/Zurich",
+}  # fmt: skip
+_EASTERN = ("CT DE DC FL GA IN KY ME MD MA MI NH NJ NY NC OH PA RI SC VT VA WV").split()
+_CENTRAL = ("AL AR IL IA KS LA MN MS MO NE ND OK SD TN TX WI").split()
+_MOUNTAIN = ("CO ID MT NM UT WY").split()
+US_STATE_ZONES: dict[str, str] = {
+    **dict.fromkeys(_EASTERN, "America/New_York"),
+    **dict.fromkeys(_CENTRAL, "America/Chicago"),
+    **dict.fromkeys(_MOUNTAIN, "America/Denver"),
+    "AZ": "America/Phoenix", "CA": "America/Los_Angeles", "NV": "America/Los_Angeles",
+    "OR": "America/Los_Angeles", "WA": "America/Los_Angeles", "AK": "America/Anchorage",
+    "HI": "Pacific/Honolulu",
+}  # fmt: skip
+
+
+def time_zone(country: str | None, region: str | None) -> str:
+    """The IANA zone for a place of residence, derived on the server (never from a browser)."""
+    if country == "US":
+        return US_STATE_ZONES.get(region or "", "America/New_York")
+    return COUNTRY_ZONES.get(country or "", "UTC")
+
+
 # Age of adulthood where it differs from the default. TO BE CONFIRMED BY COUNSEL.
 ADULT_AGE_OVERRIDES: dict[str, int] = {"US-AL": 19, "US-NE": 19, "US-MS": 21}
 

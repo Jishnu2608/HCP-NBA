@@ -206,7 +206,8 @@ def _exempting_request(source: HcpTask | None) -> bool:
 def _contact_gap(day_allowed: date):
     return error(
         "contact_gap",
-        f"Too soon for another contact: meetings you propose can be from {day_allowed:%d %b %Y}.",
+        "Too soon for another contact: meetings you propose can be from "
+        f"{clock.day_label(day_allowed)}.",
         next_allowed=day_allowed.isoformat(),
     )
 

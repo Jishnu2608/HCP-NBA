@@ -59,6 +59,7 @@ from app.core import pseudonym, ratelimit
 from app.core.config import Settings, get_settings
 from app.core.db import has_table
 from app.models import AiGeneration, Job, User
+from app.models.enums import AccountStatus
 from app.models.tables import utcnow
 from app.services.errors import Forbidden, NotFound
 
@@ -575,7 +576,7 @@ def execute(
     r.step("contract", "declared", operation=spec.id, version=spec.version,
            subject_type=str(spec.subject_type), categories=list(spec.context_kinds))  # fmt: skip
     # Access is decided again now, as the requester: an assignment may have changed.
-    if user is None or not getattr(user, "is_active", True):
+    if user is None or user.status != AccountStatus.ACTIVE:
         r.step("authorisation", "access_lost")
         return r.end(GenerationStatus.FAILED, FailureCategory.ACCESS_LOST)
     try:

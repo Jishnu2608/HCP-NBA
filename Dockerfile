@@ -15,6 +15,8 @@ RUN npm run build
 FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
+# DejaVu Sans: the health report's Unicode font (app/services/health_report.py).
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core     && rm -rf /var/lib/apt/lists/*
 COPY backend/pyproject.toml backend/pyproject.toml
 COPY backend/app backend/app
 RUN pip install --no-cache-dir "./backend[postgres]"

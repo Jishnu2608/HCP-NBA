@@ -15,7 +15,8 @@ Tests may pin the date with `override`; application code never does.
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
@@ -36,6 +37,14 @@ def get_today(_db: Session | None = None) -> date:
     return today()
 
 
+def local_today(zone: str) -> date:
+    """Today where a person lives: the one exception to the UTC day, for a patient's own
+    health-plan check-ins, coins and calendar (owner decision 2026-10-30)."""
+    if _override:
+        return _override
+    return utcnow().replace(tzinfo=UTC).astimezone(ZoneInfo(zone)).date()
+
+
 @contextmanager
 def override(value: date) -> Iterator[date]:
     """Tests only: pretend the current date is `value` inside the block."""
@@ -45,6 +54,11 @@ def override(value: date) -> Iterator[date]:
         yield value
     finally:
         _override = previous
+
+
+def day_label(day: date, *, year: bool = True) -> str:
+    """A date as the screens write it: "Feb 28, 2028", or "Feb 28" without the year."""
+    return f"{day:%b} {day.day}, {day.year}" if year else f"{day:%b} {day.day}"
 
 
 def simulated_through(db: Session) -> date | None:

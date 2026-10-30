@@ -43,8 +43,9 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.auth.errors import AuthError
 from app.auth.repository import SqlUserRepository
-from app.auth.service import ANONYMOUS, validate_email, validate_password
+from app.auth.service import ANONYMOUS, email_key, validate_email, validate_password
 from app.auth.sessions import sessions
+from app.core import ratelimit
 from app.core.config import get_settings
 from app.core.permissions import Permission, can
 from app.core.security import derived_key, fingerprint, hash_password, new_token, token_hash
@@ -354,6 +355,9 @@ def complete(
     # Outstanding verification tokens stop working, and every session ends.
     user.token_version += 1
     sessions.revoke_all(db, user)
+    # Failed sign-ins by others can lock an email for a while (the limit is checked before
+    # the password). Proving control of the mailbox ends that lockout for its owner.
+    ratelimit.clear(db, "login_fail_email", email_key(user.email))
     row.consumed_at = now
     row.authorization_hash = None
     _supersede(db, user.id, keep=row.id)

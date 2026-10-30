@@ -904,3 +904,22 @@ def test_outreach_pattern_counts_only_no_response():
     assert case_brief.outreach_pattern(touches[:1]) is None
     one = case_brief.outreach_pattern(touches[1:2])
     assert one.text == "No response to the last outreach record (2026-04-08)."
+
+
+def test_a_disabled_account_never_gets_its_queued_generation(db):
+    """The worker re-authorises the requester when the job runs: an account disabled after
+    asking gets nothing generated (the account check used to test a missing attribute)."""
+    from app.models.enums import AccountStatus
+
+    cm = user(db, "cm01")
+    fake = FakeProvider(narrative())
+    gen, _ = orchestrator.submit(db, cm, OP, patient_of(db), provider_factory=lambda s: fake)
+    cm.status = AccountStatus.DISABLED
+    db.commit()
+    try:
+        status = orchestrator.run(db, gen.id, provider_factory=lambda s: fake)
+        assert status == "failed" and db.get(AiGeneration, gen.id).failure == "access_lost"
+        assert fake.requests == []
+    finally:
+        cm.status = AccountStatus.ACTIVE
+        db.commit()

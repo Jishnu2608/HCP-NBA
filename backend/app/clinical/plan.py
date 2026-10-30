@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.auth.errors import AuthError
-from app.core import clock
+from app.core import clock, jurisdiction
 from app.models import (
     CarePlan,
     CarePlanMeasure,
@@ -351,7 +351,7 @@ def confirm_medication(db: Session, user: User, patient_id: str) -> None:
 def _checkin(
     db: Session, user: User, patient_id: str, plan: CarePlan, item: str, reading_id: int | None
 ) -> None:
-    today = clock.get_today(db)
+    today = patient_today(db, patient_id)
     exists = db.scalar(
         select(CheckIn.id).where(
             CheckIn.patient_id == patient_id, CheckIn.day == today, CheckIn.item == item
@@ -361,6 +361,14 @@ def _checkin(
         db.add(CheckIn(patient_id=patient_id, day=today, item=item, reading_id=reading_id))
         db.flush()
     _maybe_award(db, user, patient_id, plan, today)
+
+
+def patient_today(db: Session, patient_id: str) -> date:
+    """The patient's own day (their place of residence), for check-ins, coins and the
+    calendar; everything else in the application runs on the UTC day."""
+    patient = db.get(Patient, patient_id)
+    zone = jurisdiction.time_zone(patient.country, patient.region) if patient else "UTC"
+    return clock.local_today(zone)
 
 
 def _done_today(db: Session, patient_id: str, plan: CarePlan, day: date) -> list[str]:
@@ -403,7 +411,7 @@ def today_progress(db: Session, patient_id: str) -> dict | None:
     plan = get_plan(db, patient_id)
     if plan is None:
         return None
-    today = clock.get_today(db)
+    today = patient_today(db, patient_id)
     done = _done_today(db, patient_id, plan, today)
     return {
         "day": today,
