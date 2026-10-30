@@ -7,7 +7,7 @@ from datetime import date
 
 import pytest
 from conftest import ApiClient, cookie_header, engine_job, new_session, sign_in
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app import cycle
 from app.content import governance
@@ -462,3 +462,37 @@ def test_demo_reset_keeps_governance_and_seeds_no_reviewer():
     assert [u.username for u in db.scalars(select(User).where(User.role == Role.COMPLIANCE))] == [
         "mlr@example.test"
     ]
+
+
+# --- Security audit 7: bounded drafts and a paged library -------------------------------
+
+
+def test_drafts_per_author_are_capped_rate_limited_and_the_library_pages(env, monkeypatch):
+    from app.content import governance
+    from app.core import ratelimit
+    from app.models import Content, User
+
+    _, db, _ = env
+    author = db.scalar(select(User.id).where(User.username == PERSONAS["other_rep"]))
+    open_now = db.scalar(
+        select(func.count())
+        .select_from(Content)
+        .where(Content.author_user_id == author, Content.mlr_status.in_(governance.OPEN_DRAFT))
+    )
+    monkeypatch.setattr(governance, "OPEN_DRAFT_LIMIT", open_now + 2)
+    for _ in range(2):
+        assert call(env, "other_rep", "POST", "/api/content", json=PROPOSAL).status_code == 201
+    capped = call(env, "other_rep", "POST", "/api/content", json=PROPOSAL)
+    assert capped.status_code == 409 and code(capped) == "draft_limit"
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "rate_limit_enabled", True)
+    monkeypatch.setitem(ratelimit.LIMITS, "content_create", (1, 3600))
+    call(env, "other_rep", "POST", "/api/content", json=PROPOSAL)  # counted (still capped)
+    limited = call(env, "other_rep", "POST", "/api/content", json=PROPOSAL)
+    assert limited.status_code == 429
+    everything = call(env, "mlr", "GET", "/api/content")
+    page = call(env, "mlr", "GET", "/api/content", params={"limit": 2, "offset": 1})
+    assert page.status_code == 200 and len(page.json()) == 2
+    assert page.json()[0]["content_id"] == everything.json()[1]["content_id"]
+    assert int(page.headers["X-Total-Count"]) == len(everything.json())

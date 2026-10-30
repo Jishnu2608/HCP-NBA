@@ -19,7 +19,7 @@ from app.core import clock
 from app.core.engine_config import get_config
 from app.features import engagement as eng
 from app.features.population import load_population
-from app.models import EngineCycle, Hcp, Nba, User
+from app.models import EngineCycle, Hcp, HcpTask, Nba, User
 from app.models.enums import NbaStatus, TargetType
 from app.nba import engine, gates, rationale
 
@@ -55,6 +55,47 @@ def contact_window(db: Session, hcp: Hcp, state: eng.EngagementState | None = No
         "reason": reason,
         "min_gap_days": cap["min_gap_days"],
     }
+
+
+def meeting_window(db: Session, hcp: Hcp, day: date, *, exclude_task_id: int | None = None):
+    """Whether a meeting the representative proposes for `day` respects the contact limits,
+    counting meetings already booked as well as contacts held (Master_Build rule 50, owner
+    reading 2026-10-30). Returns (allowed, first allowed day from today)."""
+    today = clock.get_today(db)
+    state = eng.hcp_state(load_population(db), hcp.hcp_id)
+    cap = get_config(db, "frequency_caps")["HCP"]
+    booked = [
+        t.scheduled_at.date()
+        for t in db.scalars(
+            select(HcpTask).where(
+                HcpTask.hcp_id == hcp.hcp_id,
+                HcpTask.kind == "meeting",
+                HcpTask.status == "scheduled",
+                HcpTask.id != (exclude_task_id or -1),
+            )
+        )
+        if t.scheduled_at is not None
+    ]
+
+    def allowed(candidate: date) -> bool:
+        if gates.frequency_failures(state, candidate, cap):
+            return False
+        if any(abs((candidate - b).days) < cap["min_gap_days"] for b in booked):
+            return False
+        window = cap["window_days"]
+        touches = state.recent(candidate, window - 1)
+        touches += sum(1 for b in booked if 0 <= (candidate - b).days < window)
+        return touches < cap["max_touches"]
+
+    first = next(
+        (
+            today + timedelta(days=n)
+            for n in range(HORIZON_DAYS + 1)
+            if allowed(today + timedelta(days=n))
+        ),
+        today + timedelta(days=HORIZON_DAYS),
+    )
+    return allowed(day), first
 
 
 def _candidates(db: Session, hcp_id: str):

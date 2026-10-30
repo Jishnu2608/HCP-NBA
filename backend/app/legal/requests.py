@@ -36,6 +36,17 @@ OPEN = ("submitted", "in_review")
 def create_request(db: Session, user: User, type_: str, details: str | None) -> PrivacyRequest:
     if type_ not in TYPES:
         raise AuthError(422, "invalid_request_type", "Choose a request type.")
+    already = db.scalar(
+        select(PrivacyRequest.id).where(
+            PrivacyRequest.user_id == user.id,
+            PrivacyRequest.type == type_,
+            PrivacyRequest.status.in_(OPEN),
+        )
+    )
+    if already is not None:
+        raise AuthError(
+            409, "request_open", "You already have an open request of this type. We will answer it."
+        )
     days = get_settings().privacy_response_days
     now = utcnow()
     row = PrivacyRequest(

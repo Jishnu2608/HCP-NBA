@@ -374,3 +374,40 @@ def test_unauthenticated_privacy_endpoints_are_refused(env):
     client, _ = env
     assert client.get("/api/privacy/status").status_code == 401
     assert client.get("/api/privacy/export").status_code == 401
+
+
+# --- Security audit 17: bounded privacy requests and a paged queue ----------------------
+
+
+def test_privacy_requests_are_bounded_and_the_queue_pages(env, monkeypatch):
+    from app.core import ratelimit
+
+    client, db = env
+    monkeypatch.setattr(get_settings(), "rate_limit_enabled", True)
+    carol = patient_session(client, "carol.req@example.org")
+    first = client.post("/api/privacy/requests", json={"type": "rectification"}, headers=as_(carol))
+    assert first.status_code == 201
+    again = client.post("/api/privacy/requests", json={"type": "rectification"}, headers=as_(carol))
+    assert again.status_code == 409 and code_of(again) == "request_open"
+    other_type = client.post("/api/privacy/requests", json={"type": "other"}, headers=as_(carol))
+    assert other_type.status_code == 201
+    monkeypatch.setitem(ratelimit.LIMITS, "privacy_request", (3, 86400))  # 3 counted so far
+    limited = client.post("/api/privacy/requests", json={"type": "access"}, headers=as_(carol))
+    assert limited.status_code == 429
+    admin = auth(client, "admin")
+    whole = client.get("/api/admin/privacy-requests", headers=admin).json()
+    page = client.get(
+        "/api/admin/privacy-requests", params={"limit": 1, "offset": 1}, headers=admin
+    ).json()
+    assert len(page["items"]) == 1 and page["items"][0]["id"] == whole["items"][1]["id"]
+    assert page["total"] == whole["total"] == sum(whole["counts"].values())
+    open_only = client.get(
+        "/api/admin/privacy-requests", params={"status": "open"}, headers=admin
+    ).json()
+    assert open_only["items"] and {i["status"] for i in open_only["items"]} <= {
+        "submitted",
+        "in_review",
+    }
+    assert open_only["total"] == whole["counts"].get("submitted", 0) + whole["counts"].get(
+        "in_review", 0
+    )

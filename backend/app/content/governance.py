@@ -247,11 +247,28 @@ def _next_id(db: Session) -> str:
     return f"CNT_{max(numbers, default=0) + 1:03d}"
 
 
+# Proposals an author has in progress (security audit 7): drafts, ones sent back for changes,
+# and ones waiting for MLR. At most OPEN_DRAFT_LIMIT per author at a time.
+OPEN_DRAFT = (MlrStatus.DRAFT, MlrStatus.CHANGES_REQUESTED, MlrStatus.PENDING)
+OPEN_DRAFT_LIMIT = 25
+
+
 # --- Author transitions --------------------------------------------------------------
 
 
 def create_draft(db: Session, user: User, body: dict) -> Content:
     fields = clean_fields(body)
+    in_progress = db.scalar(
+        select(func.count())
+        .select_from(Content)
+        .where(Content.author_user_id == user.id, Content.mlr_status.in_(OPEN_DRAFT))
+    )
+    if in_progress >= OPEN_DRAFT_LIMIT:
+        raise error(
+            "draft_limit",
+            f"You have {in_progress} proposals in progress. Finish, submit or withdraw some "
+            "before starting another.",
+        )
     cid = _next_id(db)
     c = Content(
         content_id=cid,

@@ -7,7 +7,7 @@ their own proposals in any state. The lifecycle rules live in `app.content.gover
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,7 +16,7 @@ from app.api.deps import not_found, require_permission
 from app.api.schemas import StrictBody
 from app.clinical import vocabulary
 from app.content import governance as gov
-from app.core import clock, rbac
+from app.core import clock, ratelimit, rbac
 from app.core.db import get_db
 from app.core.jurisdiction import COUNTRIES
 from app.core.permissions import Permission, can
@@ -178,13 +178,23 @@ def summary(db: Session, user: User, c: Content, today, names: dict[int, str]) -
 
 
 @router.get("")
-def list_content(user: User = Depends(readers), db: Session = Depends(get_db)) -> list[dict]:
+def list_content(
+    response: Response,
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(readers),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    """The readable library, oldest first. `limit` / `offset` page it; the number of readable
+    items is in the `X-Total-Count` header either way."""
     today = clock.get_today(db)
     rows = [
         c
         for c in db.scalars(select(Content).order_by(Content.content_id))
         if _readable(db, user, c, today)
     ]
+    response.headers["X-Total-Count"] = str(len(rows))
+    rows = rows[offset : offset + limit] if limit else rows[offset:]
     names = _names(db, {c.author_user_id for c in rows})
     result = [summary(db, user, c, today, names) for c in rows]
     if can(user, Permission.CONTENT_READ_ALL):
@@ -437,6 +447,7 @@ def propose(
     user: User = Depends(require_permission(Permission.CONTENT_PROPOSE)),
     db: Session = Depends(get_db),
 ) -> dict:
+    ratelimit.consume(db, "content_create", str(user.id))
     return _done(db, user, gov.create_draft(db, user, body.model_dump()))
 
 

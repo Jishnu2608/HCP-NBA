@@ -63,6 +63,10 @@ LIMITS: dict[str, tuple[int, int]] = {
     "password_change_account": (5, 15 * MINUTE),
     # Health report PDFs (GET /api/me/report): each one is built from the whole record.
     "health_report_account": (10, 60 * MINUTE),
+    # Content proposals created per account (security audit 7).
+    "content_create": (20, 60 * MINUTE),
+    # Privacy requests submitted per account (security audit 17).
+    "privacy_request": (5, 24 * 60 * MINUTE),
     "invite_accept_ip": (5, 15 * MINUTE),
     "invite_lookup_ip": (30, 10 * MINUTE),
     "invite_create": (30, 60 * MINUTE),

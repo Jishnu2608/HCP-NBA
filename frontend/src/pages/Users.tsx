@@ -306,7 +306,7 @@ function SpecialtyEditor({ account }: { account: Json }) {
   );
 }
 
-function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => void }) {
+export function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => void }) {
   const { user: me, can } = useAuth();
   const client = useQueryClient();
   const toast = useToast();
@@ -321,8 +321,13 @@ function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => void }) 
   });
   const setStatus = useMutation({
     mutationFn: (status: string) => patch(`/admin/users/${id}/status`, { status }),
-    onSuccess: (_, status) => {
-      toast(status === "disabled" ? "Account disabled and signed out everywhere" : "Account re-enabled");
+    onSuccess: (data: Json, status) => {
+      const ended = data?.care_team_links_ended ?? 0;
+      toast(
+        status === "disabled"
+          ? `Account disabled and signed out everywhere.${ended ? ` Removed from the care team of ${ended} patient${ended === 1 ? "" : "s"}.` : ""}`
+          : "Account re-enabled",
+      );
       setConfirmDisable(false);
       void client.invalidateQueries({ queryKey: ["users"] });
       void client.invalidateQueries({ queryKey: ["attention"] });
@@ -475,6 +480,13 @@ function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => void }) 
                   <li>
                     {impact.data.consultations} consultation{impact.data.consultations === 1 ? "" : "s"} waiting for this
                     HCP go back to the care manager to route again.
+                  </li>
+                )}
+                {impact.data?.care_team_patients > 0 && (
+                  <li>
+                    This HCP leaves the care team of {impact.data.care_team_patients} patient
+                    {impact.data.care_team_patients === 1 ? "" : "s"}. Consultation history stays; reactivating the
+                    account does not restore these links.
                   </li>
                 )}
               </ul>

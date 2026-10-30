@@ -19,6 +19,7 @@ import {
   KpiGrid,
   LoadingRows,
   PageHeader,
+  Pagination,
   Segmented,
   Stat,
   fmtDate,
@@ -272,17 +273,22 @@ export default function RequestCentre() {
   );
 }
 
+// Requests per page; the queue is filtered and paged on the server.
+const QUEUE_PAGE = 50;
+
 function PrivacyRequests() {
   const [status, setStatus] = useState("open");
+  const [page, setPage] = useState(0);
   const list = useQuery({
-    queryKey: ["privacy-requests", status],
-    queryFn: () => api(`/admin/privacy-requests${query({ status: status === "open" || status === "all" ? undefined : status })}`),
+    queryKey: ["privacy-requests", status, page],
+    queryFn: () =>
+      api(
+        `/admin/privacy-requests${query({ status: status === "all" ? undefined : status, limit: QUEUE_PAGE, offset: page * QUEUE_PAGE })}`,
+      ),
     placeholderData: (previous) => previous,
   });
   const counts: Record<string, number> = list.data?.counts ?? {};
-  const items: Json[] = (list.data?.items ?? []).filter(
-    (i: Json) => status !== "open" || i.status === "submitted" || i.status === "in_review",
-  );
+  const items: Json[] = list.data?.items ?? [];
   const shown = (n?: number) => (list.data ? String(n ?? 0) : "—");
 
   return (
@@ -306,7 +312,10 @@ function PrivacyRequests() {
           <Segmented
             label="Filter by status"
             value={status}
-            onChange={setStatus}
+            onChange={(next) => {
+              setStatus(next);
+              setPage(0);
+            }}
             options={[
               { value: "open", label: "Open" },
               { value: "all", label: "All" },
@@ -321,11 +330,14 @@ function PrivacyRequests() {
           ) : list.error ? (
             <ErrorState error={list.error} retry={() => void list.refetch()} title="Requests could not be loaded" />
           ) : items.length ? (
-            <ul className="space-y-4">
-              {items.map((r) => (
-                <RequestCard key={r.id} request={r} />
-              ))}
-            </ul>
+            <>
+              <ul className="space-y-4">
+                {items.map((r) => (
+                  <RequestCard key={r.id} request={r} />
+                ))}
+              </ul>
+              <Pagination page={page} pageSize={QUEUE_PAGE} total={list.data?.total ?? 0} onPage={setPage} />
+            </>
           ) : (
             <EmptyState title="Nothing here" icon={<Inbox className="h-5 w-5" />}>
               No requests with this status.

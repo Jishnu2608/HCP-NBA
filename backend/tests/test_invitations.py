@@ -413,3 +413,60 @@ def test_audit_trail_of_invitations(env):
     # No raw token is ever written to the audit log.
     for detail in db.scalars(select(AuditLog.detail).where(AuditLog.entity_type == "invitation")):
         assert "token" not in str(detail).lower()
+
+
+def test_reissue_never_revives_a_link_beside_someone_elses_pending_one(env):
+    """Security audit 16: reissue keeps "one working link per email" like a new invitation.
+    hcp0001's invitation, replaced by the administrator's, cannot be reissued by hcp0001
+    while the administrator's is pending; the administrator's own reissue replaces others."""
+    client, db = env
+    email = "revive.target@example.org"
+    first = invite(client, auth(client, "hcp0001"), email, "care_manager")
+    assert first.status_code == 201, first.text
+    admins = invite(client, auth(client, "admin"), email, "medical_rep")
+    assert admins.status_code == 201, admins.text
+    revived = client.post(
+        f"/api/invitations/{first.json()['invitation']['id']}/reissue",
+        headers=auth(client, "hcp0001"),
+    )
+    assert revived.status_code == 409 and code_of(revived) == "invitation_pending"
+    pending = db.scalar(
+        select(func.count())
+        .select_from(Invitation)
+        .where(Invitation.email == email, Invitation.status == "pending")
+    )
+    assert pending == 1
+    # The administrator may reissue the earlier one; theirs is then replaced.
+    again = client.post(
+        f"/api/invitations/{first.json()['invitation']['id']}/reissue",
+        headers=auth(client, "admin"),
+    )
+    assert again.status_code == 200, again.text
+    pending = db.scalars(
+        select(Invitation).where(Invitation.email == email, Invitation.status == "pending")
+    ).all()
+    assert len(pending) == 1 and pending[0].role == "care_manager"
+
+
+@pytest.mark.parametrize(
+    "inviter, role", [("hcp0001", "medical_rep"), ("compliance1", "compliance")]
+)
+def test_only_the_administrator_learns_that_an_invited_email_has_an_account(env, inviter, role):
+    """Security audit 15 (owner decision 2026-10-30): inviting an email that already has an
+    account answers like any invitation for inviters other than the administrator, so an HCP
+    or a reviewer cannot use invitations to find out who is a patient here. The person is
+    told to sign in; their account is never converted or duplicated."""
+    client, db = env
+    patient_email = {"hcp0001": "pat00001@nba.demo", "compliance1": "pat00002@nba.demo"}[inviter]
+    sent = invite(client, auth(client, inviter), patient_email, role)
+    fresh = invite(client, auth(client, inviter), f"unused.{inviter}@example.org", role)
+    assert sent.status_code == fresh.status_code == 201, sent.text
+    assert set(sent.json()) == set(fresh.json())
+    assert "account" not in sent.text.lower()
+    claim = accept(client, token_of(sent))
+    assert claim.status_code == 409 and code_of(claim) == "account_exists"
+    account = db.scalar(select(User).where(User.email == patient_email))
+    assert account.role == "patient" and account.verified
+    # The administrator, who sees every account anyway, still gets the plain answer.
+    admin = invite(client, auth(client, "admin"), patient_email, "medical_rep")
+    assert admin.status_code == 409 and code_of(admin) == "account_exists"

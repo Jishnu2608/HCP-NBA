@@ -14,8 +14,9 @@ from app.core.db import get_db
 from app.datagen.generate import GenConfig, generate
 from app.features.population import load_population
 from app.main import app
-from app.models import Content, HcpTask, Interaction, Nba, RepHcp, User
+from app.models import Content, Hcp, HcpTask, Interaction, Nba, RepHcp, User
 from app.models.enums import NbaStatus
+from app.models.tables import utcnow
 from app.nba import engine
 
 ALL_OK = {p: {"verdict": "ok", "note": ""} for p in ("medical", "legal", "regulatory")}
@@ -382,3 +383,98 @@ def test_hcp_cannot_answer_a_representatives_visit_as_inbox_material(env):
     db.refresh(visit)
     assert visit.note == "Rep note: asked for dosing data"
     assert visit.outcome == "pending" and visit.intent is None
+
+
+# --- Security audit 11 to 13: what exempts a meeting from the contact limits -------------
+
+
+def _hcp_answer(env, intent: str) -> HcpTask | None:
+    """A fresh portal delivery to hcp0002 and the HCP's answer to it; the task it creates."""
+    _, db, _ = env
+    hcp_id = db.scalar(select(User.hcp_id).where(User.username == "hcp0002"))
+    content = db.scalar(select(Content).where(Content.audience == "HCP").limit(1))
+    item = Interaction(
+        target_type="HCP", target_id=hcp_id, channel="portal", type=content.action_type,
+        int_ts=datetime.combine(clock.today(), time(8)), outcome="pending", source="nba",
+        content_id=content.content_id,
+    )  # fmt: skip
+    db.add(item)
+    db.commit()
+    r = call(env, "hcp", "POST", f"/api/me/inbox/{item.id}/intent", json={"intent": intent})
+    assert r.status_code == 200, r.text
+    return item, db.scalar(
+        select(HcpTask).where(HcpTask.interaction_id == item.id).order_by(HcpTask.id.desc())
+    )
+
+
+def _rep_for(env, hcp_id) -> str:
+    """The persona currently assigned to the HCP (an earlier test reassigns hcp0002)."""
+    for role in ("rep", "other_rep"):
+        if hcp_id in rep_hcps(env, PERSONAS[role]):
+            return role
+    raise AssertionError(f"no persona is assigned to {hcp_id}")
+
+
+def _meeting(env, hcp_id, day, hour=10, source=None):
+    body = {"hcp_id": hcp_id, "kind": "meeting", "reason": "Detail visit",
+            "scheduled_at": f"{day.isoformat()}T{hour:02d}:00", "timezone": "UTC"}  # fmt: skip
+    if source is not None:
+        body["source_task_id"] = source
+    return call(env, _rep_for(env, hcp_id), "POST", "/api/hcp-work", json=body)
+
+
+def test_a_changed_answer_withdraws_the_meeting_request(env):
+    """Audit 11: an HCP who asked for a meeting and then declines leaves no request that
+    could still exempt a meeting from the contact limits."""
+    _, db, _ = env
+    item, request = _hcp_answer(env, "request_meeting")
+    assert request.status == "open" and request.requested_by_hcp
+    r = call(env, "hcp", "POST", f"/api/me/inbox/{item.id}/intent", json={"intent": "decline"})
+    assert r.status_code == 200
+    db.refresh(request)
+    assert request.status == "cancelled" and request.outcome == "superseded"
+    tomorrow = clock.today() + timedelta(days=1)
+    late = _meeting(env, request.hcp_id, tomorrow, source=request.id)
+    assert late.status_code == 409 and code(late) == "contact_gap"
+
+
+def test_only_an_open_recent_hcp_request_exempts_one_meeting(env):
+    """Audit 13: an answered request, a meeting made from it, or a request older than 30
+    days never exempts another meeting."""
+    _, db, _ = env
+    tomorrow = clock.today() + timedelta(days=1)
+    _, request = _hcp_answer(env, "request_meeting")
+    first = _meeting(env, request.hcp_id, tomorrow, source=request.id)
+    assert first.status_code == 201 and first.json()["requested_by_hcp"]
+    for source in (request.id, first.json()["id"]):  # answered request; the meeting itself
+        again = _meeting(env, request.hcp_id, tomorrow, hour=15, source=source)
+        assert again.status_code == 409 and code(again) == "contact_gap", source
+    _, old = _hcp_answer(env, "request_meeting")
+    old.created_at = utcnow() - timedelta(days=31)
+    db.commit()
+    stale = _meeting(env, old.hcp_id, tomorrow, hour=16, source=old.id)
+    assert stale.status_code == 409 and code(stale) == "contact_gap"
+
+
+def test_booked_meetings_count_against_the_contact_limits(env):
+    """Audit 12 (rule 50, owner reading 2026-10-30): a meeting the representative proposes
+    respects booked meetings too, so two cannot be booked for the same allowed day."""
+    from app.commercial.contact import contact_window
+
+    _, db, _ = env
+    busy = set(db.scalars(select(HcpTask.hcp_id).where(HcpTask.status == "scheduled")))
+    hcp_id = next(h for h in rep_hcps(env) if h not in busy)
+    window = contact_window(db, db.get(Hcp, hcp_id))
+    day = max(window["next_allowed"], clock.today() + timedelta(days=1))
+    first = _meeting(env, hcp_id, day, hour=9)
+    assert first.status_code == 201, first.text
+    second = _meeting(env, hcp_id, day, hour=15)
+    assert second.status_code == 409 and code(second) == "contact_gap"
+    assert second.json()["detail"]["next_allowed"] > day.isoformat()
+    # Cancelling the first frees the day again.
+    cancelled = call(
+        env, _rep_for(env, hcp_id), "PATCH", f"/api/hcp-work/{first.json()['id']}",
+        json={"action": "cancel", "note": "HCP unavailable"},
+    )  # fmt: skip
+    assert cancelled.status_code == 200
+    assert _meeting(env, hcp_id, day, hour=15).status_code == 201

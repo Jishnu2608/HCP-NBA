@@ -447,3 +447,26 @@ def test_legacy_account_on_a_synthetic_record_gets_its_own_record(env):
     assert db.scalar(select(func.count()).select_from(PatientTherapy).where(
         PatientTherapy.patient_id == own.patient_id)) == 0  # fmt: skip
     db.commit()
+
+
+def test_care_manager_invite_does_not_reveal_an_existing_account(env):
+    """Security audit 15: a clinic-patient invitation to an email that already has an
+    account answers like any other for the care manager; the person is told to sign in."""
+    client, db = env
+    cm = auth(client, "cm02")
+    created = client.post(
+        "/api/care/patients",
+        json={
+            "name": "Hana Clinic",
+            "date_of_birth": "1972-05-06",
+            "country": "US",
+            "region": "NY",
+        },
+        headers=cm,
+    )
+    assert created.status_code == 201, created.text
+    pid = created.json()["patient_id"]
+    sent = client.post(
+        f"/api/care/patients/{pid}/invite", json={"email": "pat00001@nba.demo"}, headers=cm
+    )
+    assert sent.status_code == 201, sent.text

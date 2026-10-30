@@ -277,7 +277,7 @@ def set_status(
         },
     )
     db.commit()
-    return _detail(db, user)
+    return _detail(db, user) | {"care_team_links_ended": links_ended}
 
 
 @router.get("/{user_id}/impact")

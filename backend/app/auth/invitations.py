@@ -228,6 +228,15 @@ def visible(db: Session, actor: User, invitation_id: int) -> Invitation:
 # --- Inviter side ------------------------------------------------------------------------
 
 
+def _reveals_accounts(actor: User) -> bool:
+    """Whether an inviter is told that an email already has an account (security audit 15,
+    owner decision 2026-10-30). Only the account manager, who sees every account anyway, is;
+    any other inviter gets the ordinary answer, so invitations cannot show who is a patient
+    here. The invitation is then sent, and acceptance tells the person to sign in: an
+    existing account is never converted or duplicated."""
+    return can(actor, Permission.USER_MANAGE)
+
+
 def create(
     db: Session,
     actor: User,
@@ -261,8 +270,10 @@ def create(
 
     email = validate_email(email)
     existing = SqlUserRepository(db).get_by_email(email)
-    if existing is not None and not (
-        not existing.verified and existing.source == AccountSource.INVITATION
+    if (
+        existing is not None
+        and not (not existing.verified and existing.source == AccountSource.INVITATION)
+        and _reveals_accounts(actor)
     ):
         raise AuthError(409, "account_exists", "An account already exists for this email.")
 
@@ -327,8 +338,26 @@ def reissue(db: Session, actor: User, invitation_id: int) -> tuple[Invitation, s
             409, "invitation_closed", "The original inviter can no longer invite this role."
         )
     existing = SqlUserRepository(db).get_by_email(inv.email)
-    if existing is not None and existing.verified:
+    if existing is not None and existing.verified and _reveals_accounts(actor):
         raise AuthError(409, "account_exists", "An account already exists for this email.")
+    # One working link per email, as for a new invitation: someone else's pending invitation
+    # blocks the reissue unless this actor may manage it, and is then replaced.
+    others = [
+        p
+        for p in db.scalars(
+            select(Invitation).where(
+                Invitation.email == inv.email,
+                Invitation.status == InvitationStatus.PENDING,
+                Invitation.id != inv.id,
+            )
+        )
+        if refresh(db, p) == InvitationStatus.PENDING
+    ]
+    for other in others:
+        if not _may_manage(actor, other):
+            raise AuthError(
+                409, "invitation_pending", "Someone else has already invited this email."
+            )
     new, token = _new(
         db,
         email=inv.email,
@@ -342,6 +371,8 @@ def reissue(db: Session, actor: User, invitation_id: int) -> tuple[Invitation, s
         _revoke(db, actor, inv, replaced_by=new)
     else:
         inv.replaced_by_id = new.id
+    for other in others:
+        _revoke(db, actor, other, replaced_by=new)
     dev_link = _send(db, new, token)
     audit.record(
         db, "invitation_reissued", "invitation", new.id, actor=actor.username,

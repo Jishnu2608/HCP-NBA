@@ -43,6 +43,8 @@ OUTCOME_REASONS = {
 FOLLOW_UP_REASONS = ("interested", "need_info", "another_meeting", "follow_up", "not_now")
 MODES = {"in_person": Channel.REP_VISIT, "phone": "phone", "video": Channel.REP_VISIT}
 NOT_NOW_DAYS = 30
+# How long an open HCP meeting request can exempt a meeting from the contact limits.
+REQUEST_EXEMPT_DAYS = 30
 
 
 def error(code: str, message: str, http: int = status.HTTP_409_CONFLICT, **extra):
@@ -145,6 +147,7 @@ def from_intent(
         raise error("invalid_field", "Choose one of the offered answers.", 422)
     interaction.intent = intent
     interaction.note = (note or "").strip()[:500] or None
+    _supersede_earlier_answer(db, hcp_user, interaction, intent)
     owner = owner_for(db, interaction.target_id, interaction.actor_user_id)
     today = clock.get_today(db)
     if intent == "decline":
@@ -172,6 +175,42 @@ def from_intent(
     return task
 
 
+def _supersede_earlier_answer(db: Session, hcp_user: User, interaction: Interaction, intent: str):
+    """A changed answer withdraws what the earlier one asked for: its open request or
+    follow-up is cancelled, and a meeting already booked from a meeting request no longer
+    counts as asked for by the HCP (so moving it respects the contact limits)."""
+    for task in db.scalars(
+        select(HcpTask).where(HcpTask.interaction_id == interaction.id, HcpTask.status.in_(OPEN))
+    ):
+        if task.kind in ("hcp_request", "follow_up") and task.created_by_user_id == hcp_user.id:
+            task.status, task.outcome, task.completed_at = "cancelled", "superseded", utcnow()
+            _audit(db, hcp_user, "hcp_task_cancelled", task, superseded_by=intent)
+        elif task.kind == "meeting" and task.requested_by_hcp and intent != "request_meeting":
+            task.requested_by_hcp = False
+            _audit(db, hcp_user, "hcp_meeting_request_withdrawn", task, intent=intent)
+
+
+def _exempting_request(source: HcpTask | None) -> bool:
+    """Only an HCP's own meeting request, still open (unanswered) and at most
+    `REQUEST_EXEMPT_DAYS` old, lets one meeting skip the contact limits."""
+    return (
+        source is not None
+        and source.kind == "hcp_request"
+        and source.status in OPEN
+        and (source.requested_by_hcp or source.intent == "request_meeting")
+        and source.created_at is not None
+        and source.created_at >= utcnow() - timedelta(days=REQUEST_EXEMPT_DAYS)
+    )
+
+
+def _contact_gap(day_allowed: date):
+    return error(
+        "contact_gap",
+        f"Too soon for another contact: meetings you propose can be from {day_allowed:%d %b %Y}.",
+        next_allowed=day_allowed.isoformat(),
+    )
+
+
 # --- Representative actions --------------------------------------------------------------
 
 
@@ -191,7 +230,7 @@ def _parse_when(when: str, tz: str) -> tuple[datetime, str]:
 
 def create(db: Session, user: User, body: dict) -> HcpTask:
     """A follow-up, a meeting or a call the representative records."""
-    from app.commercial.contact import contact_window
+    from app.commercial.contact import meeting_window
 
     hcp = assigned_hcp(db, user, body.get("hcp_id") or "")
     kind = body.get("kind")
@@ -230,18 +269,11 @@ def create(db: Session, user: User, body: dict) -> HcpTask:
         mode = body.get("mode") or "in_person"
         if mode not in MODES:
             raise error("invalid_field", "Choose in person, phone or video.", 422)
-        requested = bool(source and source.requested_by_hcp) or bool(
-            source and source.intent == "request_meeting"
-        )
+        requested = _exempting_request(source)
         if not requested:
-            window = contact_window(db, hcp)
-            if at.date() < window["next_allowed"]:
-                raise error(
-                    "contact_gap",
-                    f"Too soon after the last contact: meetings you propose can be from "
-                    f"{window['next_allowed']:%d %b %Y}.",
-                    next_allowed=window["next_allowed"].isoformat(),
-                )
+            ok, first = meeting_window(db, hcp, at.date())
+            if not ok:
+                raise _contact_gap(first)
         task.status, task.scheduled_at, task.timezone, task.mode = "scheduled", at, tz, mode
         task.requested_by_hcp = requested
         task.due_date = at.date()
@@ -280,15 +312,13 @@ def update(db: Session, user: User, task: HcpTask, body: dict) -> HcpTask:
             if at <= utcnow():
                 raise error("invalid_field", "A meeting must be in the future.", 422)
             if not task.requested_by_hcp:
-                from app.commercial.contact import contact_window
+                from app.commercial.contact import meeting_window
 
-                window = contact_window(db, db.get(Hcp, task.hcp_id))
-                if at.date() < window["next_allowed"]:
-                    raise error(
-                        "contact_gap",
-                        f"Meetings you propose can be from {window['next_allowed']:%d %b %Y}.",
-                        next_allowed=window["next_allowed"].isoformat(),
-                    )
+                ok, first = meeting_window(
+                    db, db.get(Hcp, task.hcp_id), at.date(), exclude_task_id=task.id
+                )
+                if not ok:
+                    raise _contact_gap(first)
             previous = task.scheduled_at
             task.scheduled_at, task.timezone, task.due_date = at, tz, at.date()
             _audit(db, user, "hcp_task_rescheduled", task, previous=str(previous), new=str(at))

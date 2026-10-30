@@ -12,12 +12,12 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
 from app.api.schemas import StrictBody
-from app.core import jurisdiction
+from app.core import jurisdiction, ratelimit
 from app.core.db import get_db
 from app.core.permissions import Permission
 from app.legal import consents, export, registry, requests
@@ -116,6 +116,7 @@ def my_requests(user: User = Depends(self_service), db: Session = Depends(get_db
 def submit_request(
     body: RequestBody, user: User = Depends(requester), db: Session = Depends(get_db)
 ) -> dict:
+    ratelimit.consume(db, "privacy_request", str(user.id))
     row = requests.create_request(db, user, body.type, body.details)
     db.commit()
     return requests.out(row)
@@ -134,6 +135,10 @@ def download_export(user: User = Depends(self_service), db: Session = Depends(ge
 # --- Handling requests ---------------------------------------------------------------------------
 
 
+# Requests shown per page in the administrator's queue.
+QUEUE_PAGE = 50
+
+
 class UpdateBody(StrictBody):
     status: Literal["in_review", "completed", "rejected"]
     resolution: str | None = Field(default=None, max_length=2000)
@@ -141,21 +146,29 @@ class UpdateBody(StrictBody):
 
 @admin.get("")
 def queue(
-    status: Literal["submitted", "in_review", "completed", "rejected"] | None = None,
+    status: Literal["open", "submitted", "in_review", "completed", "rejected"] | None = None,
+    limit: int = Query(default=QUEUE_PAGE, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     _: User = Depends(handler),
     db: Session = Depends(get_db),
 ) -> dict:
+    """One page of the queue, newest first, with counts per status and the total matching."""
     query = select(PrivacyRequest).order_by(PrivacyRequest.id.desc())
-    if status:
+    if status == "open":
+        query = query.where(PrivacyRequest.status.in_(requests.OPEN))
+    elif status:
         query = query.where(PrivacyRequest.status == status)
-    rows = db.scalars(query).all()
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.scalars(query.limit(limit).offset(offset)).all()
     items = [
         requests.out(r, with_requester=db.get(User, r.user_id) if r.user_id else None) for r in rows
     ]
-    counts: dict[str, int] = {}
-    for r in db.scalars(select(PrivacyRequest.status)):
-        counts[r] = counts.get(r, 0) + 1
-    return {"items": items, "counts": counts}
+    counts = dict(
+        db.execute(
+            select(PrivacyRequest.status, func.count()).group_by(PrivacyRequest.status)
+        ).all()
+    )
+    return {"items": items, "counts": counts, "total": total, "limit": limit, "offset": offset}
 
 
 @admin.patch("/{request_id}")
