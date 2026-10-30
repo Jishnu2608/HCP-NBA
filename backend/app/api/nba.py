@@ -92,7 +92,12 @@ def _conflict(code: str, message: str, **extra) -> HTTPException:
     return HTTPException(status.HTTP_409_CONFLICT, {"code": code, "message": message, **extra})
 
 
-def _require_status(nba: Nba, *allowed: str) -> None:
+def _require_status(nba: Nba, *allowed: str, db: Session | None = None) -> None:
+    """With `db`, the status is re-read under a row lock first (PostgreSQL: SELECT ... FOR
+    UPDATE; SQLite has a single writer), so a decision someone made while this reviewer had
+    the recommendation open is never overwritten."""
+    if db is not None:
+        db.refresh(nba, with_for_update=True)
     if nba.status not in allowed:
         words = STATUS_WORDS.get(nba.status, nba.status)
         raise _conflict(
@@ -213,7 +218,7 @@ def approve(
     db: Session = Depends(get_db),
 ) -> dict:
     nba = _reviewable(db, user, nba_id)
-    _require_status(nba, NbaStatus.READY_FOR_REVIEW)
+    _require_status(nba, NbaStatus.READY_FOR_REVIEW, db=db)
 
     # Gates are checked again now: approval or consent may have changed since generation.
     failures = current_failures(db, nba, include_frequency=False)
@@ -252,7 +257,7 @@ def approve(
         actor=user.username,
         actor_role=user.role,
         compliance_ok=True,
-        consent_ok=True if nba.target_type == "PATIENT" else None,
+        consent_ok=True,
         reason="Approved after gate re-check",
     )
     db.commit()
@@ -267,7 +272,7 @@ def reject(
     db: Session = Depends(get_db),
 ) -> dict:
     nba = _reviewable(db, user, nba_id)
-    _require_status(nba, NbaStatus.READY_FOR_REVIEW, NbaStatus.APPROVED)
+    _require_status(nba, NbaStatus.READY_FOR_REVIEW, NbaStatus.APPROVED, db=db)
     nba.status = NbaStatus.REJECTED
     nba.reviewed_by_user_id, nba.reviewed_ts = user.id, utcnow()
     audit.record(

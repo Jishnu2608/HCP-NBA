@@ -10,7 +10,6 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -20,6 +19,7 @@ from app.api.schemas import StrictBody
 from app.core import jurisdiction, ratelimit
 from app.core.db import get_db
 from app.core.permissions import Permission
+from app.core.responses import UtcJSONResponse as JSONResponse
 from app.legal import consents, export, registry, requests
 from app.models import PrivacyRequest, User
 

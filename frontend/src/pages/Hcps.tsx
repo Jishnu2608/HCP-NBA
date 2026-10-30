@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Award, BookOpen, Building2, FileText, History, IdCard, MapPin, MessagesSquare, Stethoscope } from "lucide-react";
+import { Award, BellOff, BookOpen, Building2, FileText, History, IdCard, MapPin, MessagesSquare, Stethoscope } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, query } from "../api";
@@ -32,6 +32,7 @@ import { specialtyText } from "./HealthForms";
 import { AiArtifactPanel } from "./AiArtifact";
 import { EngagePanel } from "./HcpWork";
 import { PanelAdherenceCard, SourcesCard } from "./HcpContext";
+import { ContactPreferencesPanel } from "./ContactPreferences";
 import { useAuth } from "../auth";
 import { P } from "../permissions";
 
@@ -302,6 +303,12 @@ export function HcpProfile() {
 
         {h.panel_adherence && <PanelAdherenceCard panel={h.panel_adherence} />}
         {h.sources && <SourcesCard sources={h.sources} />}
+
+        {can(P.HCP_CONTACT_RECORD) && (
+          <BentoCard span="full" icon={<BellOff />} title="Contact preferences" description="What the HCP agreed to. Record what they told you or wrote to the company; an opt-in needs their statement.">
+            <ContactPreferencesPanel hcpId={h.hcp_id} onBehalf />
+          </BentoCard>
+        )}
 
         <BentoCard span="full" icon={<History />} title="Engagement timeline" description="Newest first. Engine recommendations are highlighted.">
           <HistoryList items={h.interactions} />

@@ -193,7 +193,7 @@ def send(db: Session, nba: Nba, user: User) -> Interaction:
         actor=user.username,
         actor_role=user.role,
         compliance_ok=True,
-        consent_ok=True if nba.target_type == TargetType.PATIENT else None,
+        consent_ok=True,
         reason="All gates passed at send",
         detail={
             "adapter": adapter.name,

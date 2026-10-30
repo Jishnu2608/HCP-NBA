@@ -8,7 +8,6 @@ core/http_security.py.
 from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.background import BackgroundTask
@@ -19,11 +18,19 @@ from app.auth import recovery, service
 from app.auth.errors import AuthError
 from app.auth.repository import normalize_email
 from app.auth.service import AuthResult
-from app.auth.sessions import SESSION_COOKIE, VERIFY_COOKIE, Decoy, sessions
+from app.auth.sessions import (
+    SESSION_COOKIE,
+    VERIFY_COOKIE,
+    Decoy,
+    session_token,
+    sessions,
+    verification_token,
+)
 from app.core import ratelimit
-from app.core.config import get_settings
+from app.core.config import get_settings, request_is_mobile
 from app.core.db import get_db
 from app.core.permissions import Permission
+from app.core.responses import UtcJSONResponse as JSONResponse
 from app.core.security import token_hash
 from app.models import User
 
@@ -96,6 +103,9 @@ def clear_verify_cookie(response: JSONResponse) -> None:
 
 
 def respond(result: AuthResult, status: int = 200) -> JSONResponse:
+    if request_is_mobile.get():
+        # A native client keeps its tokens itself and sends them as `Authorization: Bearer`.
+        return JSONResponse({**result.body, **mobile_tokens(result)}, status_code=status)
     response = JSONResponse(result.body, status_code=status)
     if result.session_token:
         set_session_cookie(response, result.session_token)
@@ -104,6 +114,19 @@ def respond(result: AuthResult, status: int = 200) -> JSONResponse:
     elif result.clear_verify:
         clear_verify_cookie(response)
     return response
+
+
+def mobile_tokens(result: AuthResult) -> dict:
+    out: dict = {}
+    if result.session_token:
+        out["session"] = {
+            "token": result.session_token,
+            "token_type": "bearer",
+            "expires_in": get_settings().access_token_minutes * 60,
+        }
+    if result.verify_token:
+        out["verification_token"] = result.verify_token
+    return out
 
 
 def run(db: Session, action: Callable[[], AuthResult], status: int = 200) -> JSONResponse:
@@ -117,6 +140,12 @@ def run(db: Session, action: Callable[[], AuthResult], status: int = 200) -> JSO
         db.commit()
         if exc.verify_token is None:
             raise
+        if request_is_mobile.get():
+            return JSONResponse(
+                {"detail": exc.detail, "verification_token": exc.verify_token},
+                status_code=exc.status_code,
+                headers=exc.headers,
+            )
         response = JSONResponse(
             {"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers
         )
@@ -192,7 +221,7 @@ def signup(body: SignupBody, request: Request, db: Session = Depends(get_db)) ->
 @router.post("/verify-otp")
 def verify_otp(body: VerifyBody, request: Request, db: Session = Depends(get_db)) -> JSONResponse:
     """Confirms the code, activates the account, assigns its data and starts a session."""
-    pending = request.cookies.get(VERIFY_COOKIE)
+    pending = verification_token(request)
     key, _ = _pending_identity(db, pending, ratelimit.client_ip(request))
     ratelimit.consume(db, "otp_verify", key)
     # Whatever session this browser had before, it ends here (no session fixation).
@@ -202,7 +231,7 @@ def verify_otp(body: VerifyBody, request: Request, db: Session = Depends(get_db)
 
 @router.post("/resend-otp")
 def resend_otp(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
-    pending = request.cookies.get(VERIFY_COOKIE)
+    pending = verification_token(request)
     ip = ratelimit.client_ip(request)
     _, email = _pending_identity(db, pending, ip)
     return run(db, counted_send(db, ip, email, lambda: service.resend_otp(db, pending)))
@@ -253,7 +282,7 @@ def logout(
     request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> JSONResponse:
     """Ends this browser's session on the server: the cookie stops working immediately."""
-    service.logout(db, user, request.cookies.get(SESSION_COOKIE))
+    service.logout(db, user, session_token(request))
     db.commit()
     response = JSONResponse({"signed_out": True})
     clear_session_cookie(response)

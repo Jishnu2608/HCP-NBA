@@ -235,7 +235,7 @@ def hcp_candidates(
                         content,
                         channel,
                         pop.as_of,
-                        [],
+                        pop.hcp_contact.get(hcp_id, []),
                         state,
                         settings["frequency_caps"],
                         hcp.country,
@@ -519,7 +519,7 @@ def _persist(
         nba.id,
         nba_id=nba.id,
         compliance_ok=gates.compliance_ok(c.failures),
-        consent_ok=gates.consent_ok(c.failures) if c.target_type == TargetType.PATIENT else None,
+        consent_ok=gates.consent_ok(c.failures),
         reason=block_reason or "All gates passed",
         detail={
             "target": f"{c.target_type}:{c.target_id}",
@@ -674,7 +674,14 @@ def run_cycle(db: Session, pop: Population | None = None) -> CycleResult:
         scheduled = None
         if decision.outcome == "deferred":
             scheduled = schedule_deferred(
-                pop, candidates, TargetType.HCP, state, [], hcp.country, settings, min_score
+                pop,
+                candidates,
+                TargetType.HCP,
+                state,
+                pop.hcp_contact.get(hcp_id, []),
+                hcp.country,
+                settings,
+                min_score,
             )
             if scheduled:
                 decision = scheduled[1]

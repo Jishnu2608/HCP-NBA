@@ -19,6 +19,7 @@ from app.core.permissions import ROLE_PERMISSIONS, Permission, can
 from app.models import Content, Hcp, HcpTask, Interaction, RepHcp, User
 from app.models.enums import AccountStatus, Channel, Outcome, TargetType
 from app.models.tables import utcnow
+from app.nba import gates
 
 KINDS = ("hcp_request", "follow_up", "meeting")
 # Roles that work an assigned HCP panel (from the permission map, never a role name).
@@ -231,6 +232,7 @@ def _parse_when(when: str, tz: str) -> tuple[datetime, str]:
 
 def create(db: Session, user: User, body: dict) -> HcpTask:
     """A follow-up, a meeting or a call the representative records."""
+    from app.commercial import hcp_contact
     from app.commercial.contact import meeting_window
 
     hcp = assigned_hcp(db, user, body.get("hcp_id") or "")
@@ -271,6 +273,9 @@ def create(db: Session, user: User, body: dict) -> HcpTask:
         if mode not in MODES:
             raise error("invalid_field", "Choose in person, phone or video.", 422)
         requested = _exempting_request(source)
+        # An opted-out HCP is not approached; a meeting they asked for themselves is theirs.
+        if not requested and hcp_contact.opted_out(db, hcp, MODES[mode]):
+            raise error("hcp_opted_out", gates.GATE_TEXT[gates.HCP_OPTED_OUT] + ".")
         if not requested:
             ok, first = meeting_window(db, hcp, at.date())
             if not ok:

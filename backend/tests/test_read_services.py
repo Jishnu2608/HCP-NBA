@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app import cycle
 from app.core.db import get_db
+from app.core.responses import mark_utc
 from app.datagen.generate import GenConfig, generate
 from app.engagement import delivery
 from app.main import app
@@ -201,7 +202,9 @@ def test_api_answers_through_the_services(env):
     cm = user(db, "cm01")
     pid = own_patient(db, cm)
     api = client.get(f"/api/patients/{pid}", headers=auth(client, "cm01")).json()
-    service = json.loads(patients.patient_profile(db, cm, pid).model_dump_json(exclude_unset=True))
+    service = json.loads(
+        mark_utc(patients.patient_profile(db, cm, pid).model_dump_json(exclude_unset=True).encode())
+    )
     for volatile in ("last_cycle_at",):
         api.pop(volatile, None), service.pop(volatile, None)
     assert api == service

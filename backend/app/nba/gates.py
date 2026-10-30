@@ -8,12 +8,19 @@ still stops the message.
 
 from datetime import date, timedelta
 
+from app.core import jurisdiction
 from app.features.engagement import EngagementState
 from app.models import Consent, Content
-from app.models.enums import ConsentPurpose, MlrStatus, TargetType
+from app.models.enums import Channel, ConsentPurpose, MlrStatus, TargetType
 
 MLR_PREFIX = "mlr_"
 CONSENT_MISSING = "consent_missing"
+# HCP contact preferences (owner decision 2026-10-30): an opt-out stops contact at once; where
+# the law asks for an opt-in, electronic contact waits for one.
+HCP_OPTED_OUT = "hcp_opted_out"
+HCP_OPT_IN_MISSING = "hcp_opt_in_missing"
+CONSENT_CODES = frozenset({CONSENT_MISSING, HCP_OPTED_OUT, HCP_OPT_IN_MISSING})
+ELECTRONIC_CHANNELS = frozenset({Channel.EMAIL, Channel.SMS, Channel.PHONE})
 # A recommendation about a medication the care team has since stopped or not confirmed.
 THERAPY_INACTIVE = "therapy_inactive"
 FREQUENCY_CODES = frozenset({"frequency_cap", "min_gap"})
@@ -31,6 +38,9 @@ GATE_TEXT = {
     "mlr_not_effective": "Content approval is not yet effective",
     "mlr_expired": "Content approval has expired",
     CONSENT_MISSING: "Patient has not consented to outreach on this channel",
+    HCP_OPTED_OUT: "The HCP opted out of contact on this channel",
+    HCP_OPT_IN_MISSING: "The HCP has not opted in to contact on this channel (required where "
+    "they practise)",
     "frequency_cap": "Contact frequency cap reached",
     "min_gap": "Too soon after the previous contact",
     THERAPY_INACTIVE: "The medication is no longer active (stopped or not confirmed)",
@@ -70,6 +80,32 @@ def has_consent(consents: list[Consent], channel: str, day: date) -> bool:
     )
 
 
+def hcp_preferences_in_force(prefs: list, day: date) -> dict:
+    """channel (None: all promotional contact) -> the latest recorded preference on or before
+    `day`."""
+    current: dict = {}
+    for p in sorted(prefs, key=lambda p: (p.recorded_at, p.id or 0)):
+        if p.recorded_at.date() <= day:
+            current[p.channel] = p
+    return current
+
+
+def hcp_contact_failures(prefs: list, channel: str, day: date, country: str | None) -> list[str]:
+    """An opt-out (of everything, or of this channel) always stops the contact; a channel the
+    HCP opted in to is open; with nothing recorded, electronic channels need an opt-in where the
+    HCP practises in an opt-in jurisdiction, and are open elsewhere."""
+    current = hcp_preferences_in_force(prefs, day)
+    everything = current.get(None)
+    if everything is not None and not everything.granted:
+        return [HCP_OPTED_OUT]
+    own = current.get(channel)
+    if own is not None:
+        return [] if own.granted else [HCP_OPTED_OUT]
+    if channel in ELECTRONIC_CHANNELS and jurisdiction.hcp_opt_in_required(country):
+        return [HCP_OPT_IN_MISSING]
+    return []
+
+
 def frequency_failures(state: EngagementState, day: date, cap: dict) -> list[str]:
     failures = []
     if state.recent(day, cap["window_days"] - 1) >= cap["max_touches"]:
@@ -99,10 +135,13 @@ def evaluate(
     caps: dict,
     country: str | None = None,
 ) -> list[str]:
-    """All gate failures for one proposed touch. Empty list means it may proceed."""
+    """All gate failures for one proposed touch. Empty list means it may proceed. `consents`
+    are the patient's consents, or the HCP's recorded contact preferences."""
     failures = content_failures(content, target_type, channel, day, country)
     if target_type == TargetType.PATIENT and not has_consent(consents, channel, day):
         failures.append(CONSENT_MISSING)
+    if target_type == TargetType.HCP:
+        failures += hcp_contact_failures(consents, channel, day, country)
     failures += frequency_failures(state, day, caps[target_type])
     return failures
 
@@ -120,7 +159,7 @@ def compliance_ok(failures: list[str]) -> bool:
 
 
 def consent_ok(failures: list[str]) -> bool:
-    return CONSENT_MISSING not in failures
+    return not any(f in CONSENT_CODES for f in failures)
 
 
 def frequency_limited(failures: list[str]) -> bool:

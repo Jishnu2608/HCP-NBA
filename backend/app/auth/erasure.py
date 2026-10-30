@@ -41,6 +41,7 @@ from app.models import (
     FeatureSnapshot,
     HealthReading,
     HistoryArchive,
+    IdempotencyRecord,
     Interaction,
     Invitation,
     LeaderboardProfile,
@@ -229,6 +230,7 @@ def erase_patient(
     # A demo account's generated record stays: it is demo data, not this person's.
 
     db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+    db.execute(delete(IdempotencyRecord).where(IdempotencyRecord.user_id == user.id))
     db.execute(delete(OtpChallenge).where(OtpChallenge.user_id == user.id))
     db.execute(delete(PasswordReset).where(PasswordReset.user_id == user.id))
     db.execute(delete(ConsentRecord).where(ConsentRecord.user_id == user.id))

@@ -30,9 +30,10 @@ from app.api import (
     users,
 )
 from app.api.deps import read_errors
-from app.core import http_security, observability
+from app.core import http_security, idempotency, observability
 from app.core.config import REPO_ROOT, get_settings
 from app.core.db import SessionLocal, engine, has_table, require_existing
+from app.core.responses import UtcJSONResponse
 
 settings = get_settings()
 observability.configure_logging(settings.effective_log_format, settings.log_level)
@@ -78,6 +79,8 @@ async def lifespan(_: FastAPI):
 # The interactive API reference is a development aid: it is not served outside a local run.
 app = FastAPI(
     lifespan=lifespan,
+    # Timestamps in every response end in Z: stored instants are UTC (app/core/responses.py).
+    default_response_class=UtcJSONResponse,
     title=settings.app_name,
     version="0.1.0",
     description="Explainable, compliance-gated next-best-action engine "
@@ -101,9 +104,13 @@ app.include_router(users.requests_router)
 # One deployable unit: when the frontend has been built, this process serves it too.
 FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
 
+# Innermost: a create request's answer is kept for its Idempotency-Key after every check ran.
+app.add_middleware(idempotency.Idempotency, api=app)
 http_security.install(app, FRONTEND_DIST / "index.html")
-# Outermost: request id, timing and metrics cover every other layer.
+# Request id, timing and metrics cover every other layer.
 app.add_middleware(observability.ObservabilityMiddleware)
+# Outermost: /api/v1/... is served by the /api/... routes.
+app.add_middleware(idempotency.ApiVersion)
 read_errors(app)
 
 

@@ -1799,8 +1799,8 @@ export function num(value: number | null | undefined, digits = 0) {
 }
 
 /** A value from the API as a Date. Date-only values ("2026-10-05") are calendar days;
- *  timestamps are UTC instants (the API sends them without an offset) and are shown in the
- *  viewer's local time. */
+ *  timestamps are UTC instants (the API marks them with "Z"; a value without an offset is read
+ *  as UTC too) and are shown in the viewer's local time. */
 export function toDate(value: string): Date {
   if (value.length === 10) return new Date(`${value}T00:00:00`);
   const hasZone = /(Z|[+-]\d\d:?\d\d)$/.test(value);

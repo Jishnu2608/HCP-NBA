@@ -11,12 +11,13 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import not_found, require_permission
 from app.api.schemas import StrictBody
-from app.commercial import contact, tasks
+from app.commercial import contact, hcp_contact, tasks
 from app.core import clock, rbac
 from app.core.db import get_db
 from app.core.permissions import Permission
 from app.models import Content, Hcp, HcpTask, Interaction, Nba, User
 from app.models.enums import TargetType
+from app.services import hcps as hcps_service
 from app.services import serializers as out
 
 router = APIRouter(prefix="/api", tags=["commercial"])
@@ -26,6 +27,14 @@ reps = require_permission(Permission.NBA_REVIEW_HCP)
 class ContactBody(StrictBody):
     content_id: str = Field(max_length=16)
     channel: Literal["email", "portal", "rep_visit"]
+
+
+class ContactPreferenceBody(StrictBody):
+    # None: all promotional contact.
+    channel: Literal["email", "sms", "phone", "portal", "rep_visit"] | None = None
+    granted: bool
+    # The HCP's own words, or the reference of their written request.
+    statement: str | None = Field(default=None, max_length=500)
 
 
 class TaskBody(StrictBody):
@@ -68,6 +77,31 @@ def propose_contact(
     nba = contact.propose(db, user, hcp, body.content_id, body.channel)
     db.commit()
     return out.nba_detail(db, nba, clock.get_today(db))
+
+
+recorders = require_permission(Permission.HCP_CONTACT_RECORD)
+
+
+@router.get("/hcps/{hcp_id}/contact-preferences")
+def contact_preferences(
+    hcp_id: str, user: User = Depends(recorders), db: Session = Depends(get_db)
+) -> dict:
+    return hcp_contact.view(db, hcps_service.scoped_hcp(db, user, hcp_id))
+
+
+@router.post("/hcps/{hcp_id}/contact-preferences")
+def record_contact_preference(
+    hcp_id: str,
+    body: ContactPreferenceBody,
+    user: User = Depends(recorders),
+    db: Session = Depends(get_db),
+) -> dict:
+    """A representative records what the HCP told them; an administrator records a written
+    request. An opt-in needs the HCP's statement; an opt-out stops contact at once."""
+    hcp = hcps_service.scoped_hcp(db, user, hcp_id)
+    result = hcp_contact.record(db, user, hcp, **body.model_dump(), on_behalf=True)
+    db.commit()
+    return result
 
 
 def _rows(db: Session, user: User, query) -> list[dict]:

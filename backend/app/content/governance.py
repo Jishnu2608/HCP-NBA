@@ -475,6 +475,11 @@ def decide(
 ) -> ContentReview:
     if decision not in DECISION_STATUS:
         raise error("invalid_field", "Unknown decision.", 422)
+    # Re-read the version under a row lock (PostgreSQL: SELECT ... FOR UPDATE; SQLite has a
+    # single writer): a reviewer who decided while this one had it open wins, and this
+    # decision is checked against that, never applied over it.
+    db.flush()
+    db.refresh(c, with_for_update=True)
     if (expected_status is not None and c.mlr_status != expected_status) or (
         expected_version is not None and c.version != expected_version
     ):

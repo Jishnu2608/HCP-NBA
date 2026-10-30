@@ -21,6 +21,9 @@ DATABASE_FILES = {
 request_from_this_computer: ContextVar[bool] = ContextVar(
     "request_from_this_computer", default=True
 )
+# Whether the request comes from a native (mobile) client, which sends `X-Client: mobile` and
+# holds its session as a bearer token instead of a cookie (set per request by http_security).
+request_is_mobile: ContextVar[bool] = ContextVar("request_is_mobile", default=False)
 
 # The only model providers a process may be configured with (local inference, or none).
 AI_PROVIDERS = frozenset({"ollama", "off"})

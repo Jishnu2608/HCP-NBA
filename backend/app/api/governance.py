@@ -5,7 +5,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,6 +22,7 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.engine_config import DEFAULTS, get_config, set_config, validate_value
 from app.core.permissions import Permission
+from app.core.responses import UtcJSONResponse as JSONResponse
 from app.datagen.generate import GenConfig, generate
 from app.models import EngineCycle, Job, ModelVersion, User
 from app.services import audit as audit_service

@@ -1,7 +1,7 @@
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.auth.sessions import SESSION_COOKIE, sessions
+from app.auth.sessions import resolve_request
 from app.core.db import get_db
 from app.core.permissions import Permission, can_any
 from app.legal import consents
@@ -9,11 +9,11 @@ from app.models import User
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    """The identity seam. The session comes from the HttpOnly cookie and is checked against
-    the server-side session table; everything downstream depends only on the returned
-    account, so an enterprise identity provider replaces `sessions.resolve` and nothing else
-    changes."""
-    user = sessions.resolve(db, request.cookies.get(SESSION_COOKIE))
+    """The identity seam. The session comes from the HttpOnly cookie (a native client: the
+    bearer token) and is checked against the server-side session table; everything downstream
+    depends only on the returned account, so an enterprise identity provider replaces
+    `sessions.resolve` and nothing else changes."""
+    user = resolve_request(db, request)
     if user is None:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,

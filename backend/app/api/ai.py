@@ -14,7 +14,6 @@ account without it gets 403 and a record outside its scope gets 404, as everywhe
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, status
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.ai import orchestrator
@@ -23,6 +22,7 @@ from app.ai.registry import UnknownOperation, resolve
 from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.core.permissions import can
+from app.core.responses import UtcJSONResponse as JSONResponse
 from app.models import User
 from app.services import patients
 from app.services.errors import Forbidden, NotFound

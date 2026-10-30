@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.core import clock
 from app.core.engine_config import get_config
 from app.features.engagement import EngagementState
+from app.features.population import hcp_contact_preferences
 from app.models import Consent, Content, Hcp, Interaction, Nba, Patient, PatientTherapy
 from app.models.enums import ReviewStatus, TargetType
 from app.nba import gates
@@ -47,6 +48,8 @@ def current_failures_many(
     if patient_ids:
         for c in db.scalars(select(Consent).where(Consent.patient_id.in_(patient_ids))):
             consents[c.patient_id].append(c)
+    if hcp_ids:
+        consents.update(hcp_contact_preferences(db, hcp_ids))
     states: dict[tuple[str, str], EngagementState] = defaultdict(EngagementState)
     if include_frequency:
         targets = {(n.target_type, n.target_id) for n in nbas}
@@ -67,7 +70,7 @@ def current_failures_many(
             contents.get(nba.content_id),
             nba.channel,
             today,
-            consents.get(nba.target_id, []) if nba.target_type == TargetType.PATIENT else [],
+            consents.get(nba.target_id, []),
             states[(nba.target_type, nba.target_id)],
             caps,
             target.country if target else None,

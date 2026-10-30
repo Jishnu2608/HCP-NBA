@@ -51,3 +51,6 @@ backend/evals/case_brief_app/results/
 *.delivery.json
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
+
+# Playwright MCP snapshots and console logs (written by the browser-audit tool)
+.playwright-mcp/

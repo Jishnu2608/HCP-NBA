@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -8,6 +8,7 @@ from app.core.clock import get_today
 from app.core.config import get_settings
 from app.core.db import get_db, has_table, present_tables
 from app.core.permissions import Permission
+from app.core.responses import UtcJSONResponse as JSONResponse
 from app.models import Job, User
 
 router = APIRouter(prefix="/api", tags=["system"])

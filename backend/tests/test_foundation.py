@@ -23,6 +23,7 @@ EXPECTED_TABLES = {
     "sim_latent", "otp_challenge", "user_session", "invitation", "rate_limit_hit",
     "consent_record", "privacy_request", "patient_number", "patient_condition",
     "care_request", "care_note", "hcp_specialty", "hcp_number", "specialty_change_request",
+    "hcp_contact_preference", "idempotency_record",
 }  # fmt: skip
 
 

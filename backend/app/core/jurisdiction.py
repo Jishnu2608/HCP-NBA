@@ -116,6 +116,16 @@ def is_eu_eea(country: str | None) -> bool:
     return country in EU_EEA
 
 
+# Electronic contact with an HCP (email, text, phone) needs their recorded opt-in here (EU / EEA
+# ePrivacy rules, UK PECR, Swiss UWG); elsewhere it is allowed until they opt out (US CAN-SPAM).
+# Owner decision 2026-10-30. TO BE CONFIRMED BY COUNSEL.
+HCP_OPT_IN_COUNTRIES = frozenset(EU_EEA | {"GB", "CH"})
+
+
+def hcp_opt_in_required(country: str | None) -> bool:
+    return country in HCP_OPT_IN_COUNTRIES
+
+
 def label(country: str | None, region: str | None) -> str | None:
     """Readable place of residence, exactly as given: "Ireland", "California, United States"."""
     if not country:

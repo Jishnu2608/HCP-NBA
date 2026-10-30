@@ -16,6 +16,7 @@ from app.api.deps import get_current_user, require_permission
 from app.api.schemas import StrictBody
 from app.clinical import activity, care, records, vocabulary, workload
 from app.clinical import hcps as hcp_records
+from app.commercial import hcp_contact
 from app.core import clock, ratelimit, rbac
 from app.core.db import get_db
 from app.core.permissions import Permission
@@ -91,6 +92,41 @@ OUTREACH_CHANNELS = (Channel.SMS, Channel.EMAIL, Channel.PORTAL, Channel.PHONE)
 
 class ConsentChange(StrictBody):
     granted: bool
+
+
+class ContactPreferenceChange(StrictBody):
+    # None: all promotional contact.
+    channel: Literal["email", "sms", "phone", "portal", "rep_visit"] | None = None
+    granted: bool
+
+
+contact_managers = require_permission(Permission.SELF_CONTACT_PREFERENCES)
+
+
+@router.get("/contact-preferences")
+def my_contact_preferences(
+    user: User = Depends(contact_managers), db: Session = Depends(get_db)
+) -> dict:
+    """An HCP's own contact preferences: each channel, and promotional contact as a whole."""
+    if user.hcp_id is None:
+        raise no_assignment()
+    return hcp_contact.view(db, db.get(Hcp, user.hcp_id))
+
+
+@router.put("/contact-preferences")
+def set_my_contact_preference(
+    body: ContactPreferenceChange,
+    user: User = Depends(contact_managers),
+    db: Session = Depends(get_db),
+) -> dict:
+    if user.hcp_id is None:
+        raise no_assignment()
+    result = hcp_contact.record(
+        db, user, db.get(Hcp, user.hcp_id), channel=body.channel, granted=body.granted,
+        statement=None, on_behalf=False,
+    )  # fmt: skip
+    db.commit()
+    return result
 
 
 @router.get("/profile")

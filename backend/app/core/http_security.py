@@ -22,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.gzip import GZipMiddleware
 
-from app.core.config import get_settings, request_from_this_computer
+from app.core.config import get_settings, request_from_this_computer, request_is_mobile
 from app.core.security import derived_key
 
 CSRF_COOKIE = "nba_csrf"
@@ -83,6 +83,18 @@ def from_this_computer(request: Request) -> bool:
     except ValueError:
         return False
     return loopback and not any(h in request.headers for h in FORWARDING_HEADERS)
+
+
+def native_client(request: Request) -> bool:
+    """A native (mobile) client: it says so (`X-Client: mobile`) or presents a bearer token, and
+    sends no cookies. A browser on another site cannot add either header without a CORS
+    preflight, which this API never grants, and a browser request from this site carries the
+    CSRF cookie; so such a request cannot be a forged browser request, and the double-submit
+    check (which needs a cookie) does not apply to it."""
+    if "cookie" in request.headers:
+        return False
+    mobile = request.headers.get("x-client", "").strip().lower() == "mobile"
+    return mobile or request.headers.get("authorization", "").lower().startswith("bearer ")
 
 
 def _refuse(message: str) -> JSONResponse:
@@ -239,7 +251,12 @@ def install(app: FastAPI, index_html: Path) -> None:
     async def protect(request: Request, call_next):
         settings = get_settings()
         csrf_cookie = request.cookies.get(CSRF_COOKIE)
-        if request.url.path.startswith("/api/") and request.method not in SAFE_METHODS:
+        native = native_client(request)
+        if (
+            request.url.path.startswith("/api/")
+            and request.method not in SAFE_METHODS
+            and not native
+        ):
             if not origin_allowed(request):
                 return _refuse("This request did not come from this site.")
             header = request.headers.get(CSRF_HEADER)
@@ -250,10 +267,12 @@ def install(app: FastAPI, index_html: Path) -> None:
             ):
                 return _refuse("Your session security check failed. Reload the page and try again.")
         local = request_from_this_computer.set(from_this_computer(request))
+        mobile = request_is_mobile.set(native)
         try:
             response = await call_next(request)
         finally:
             request_from_this_computer.reset(local)
+            request_is_mobile.reset(mobile)
         for name, value in headers.items():
             response.headers.setdefault(name, value)
         if not settings.is_local:
@@ -265,7 +284,7 @@ def install(app: FastAPI, index_html: Path) -> None:
         else:
             # index.html and client routes: always revalidate, so a new build is picked up at once.
             response.headers.setdefault("Cache-Control", "no-cache")
-        if not csrf_token_valid(csrf_cookie):
+        if not native and not csrf_token_valid(csrf_cookie):
             response.set_cookie(
                 CSRF_COOKIE,
                 new_csrf_token(),

@@ -127,8 +127,8 @@ def test_api_dates_and_instants_keep_their_format(env):
     db.commit()
     row = client.get("/api/admin/cycles", headers=auth(client, "admin")).json()[0]
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["as_of_date"])
-    # Instants: ISO 8601, UTC, no offset (the web client reads them as UTC).
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?", row["started_ts"])
+    # Instants: ISO 8601 in UTC, marked "Z" so no client reads them as local time.
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z", row["started_ts"])
 
 
 # --- Sending the same recommendation twice ---------------------------------------------------

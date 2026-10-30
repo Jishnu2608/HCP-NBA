@@ -23,7 +23,7 @@ import jwt
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.core.config import get_settings, request_is_mobile
 from app.core.security import new_token, token_hash
 from app.models import User, UserSession
 from app.models.enums import AccountStatus
@@ -31,9 +31,46 @@ from app.models.tables import utcnow
 
 SESSION_COOKIE = "nba_session"
 VERIFY_COOKIE = "nba_verify"
+# A native client says so with this header and holds its tokens itself: the session as a
+# bearer token (`Authorization: Bearer ...`), backed by the same `user_session` row, expiry and
+# revocation as a browser's cookie; the verification token the same way while it signs in.
+CLIENT_HEADER = "x-client"
+MOBILE = "mobile"
 VERIFY = "verify"
 # last_seen_at is written at most this often, so reads do not all become writes.
 TOUCH_EVERY = timedelta(seconds=60)
+
+
+def is_mobile(request) -> bool:
+    return request.headers.get(CLIENT_HEADER, "").strip().lower() == MOBILE
+
+
+def bearer(request) -> str | None:
+    header = request.headers.get("authorization", "")
+    if not header.lower().startswith("bearer "):
+        return None
+    return header[7:].strip() or None
+
+
+def session_token(request) -> str | None:
+    """The browser's session cookie, or a native client's bearer token."""
+    return request.cookies.get(SESSION_COOKIE) or bearer(request)
+
+
+def resolve_request(db: Session, request) -> User | None:
+    """The account behind a request: a browser session only from its HttpOnly cookie, a mobile
+    session only as a bearer token. A browser's session token presented as a bearer header is
+    refused, so the cookie's protections (HttpOnly, SameSite) cannot be stepped around."""
+    cookie = request.cookies.get(SESSION_COOKIE)
+    if cookie:
+        return sessions.resolve(db, cookie, client="web")
+    return sessions.resolve(db, bearer(request), client=MOBILE)
+
+
+def verification_token(request) -> str | None:
+    """The pending sign-in's verification token: a cookie, or a mobile client's bearer token."""
+    cookie = request.cookies.get(VERIFY_COOKIE)
+    return cookie or (bearer(request) if is_mobile(request) else None)
 
 
 @dataclass
@@ -56,6 +93,7 @@ class SessionService:
 
     def issue(self, db: Session, user: User, user_agent: str | None = None) -> str:
         settings = get_settings()
+        client = MOBILE if request_is_mobile.get() else "web"
         token, now = new_token(), self._now()
         db.add(
             UserSession(
@@ -65,17 +103,19 @@ class SessionService:
                 last_seen_at=now,
                 expires_at=now + timedelta(minutes=settings.access_token_minutes),
                 user_agent=(user_agent or "")[:160] or None,
+                client=client,
             )
         )
         db.flush()
         return token
 
-    def resolve(self, db: Session, token: str | None) -> User | None:
-        """The active, verified account behind a session cookie, or None."""
+    def resolve(self, db: Session, token: str | None, client: str | None = None) -> User | None:
+        """The active, verified account behind a session token, or None. With `client`, only a
+        session issued to that kind of client counts."""
         if not token:
             return None
         row = db.scalar(select(UserSession).where(UserSession.token_hash == token_hash(token)))
-        if row is None:
+        if row is None or (client is not None and row.client != client):
             return None
         now = self._now()
         idle = timedelta(minutes=get_settings().session_idle_minutes)

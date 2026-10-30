@@ -36,6 +36,7 @@ import {
 } from "../charts";
 import { BentoGrid, BentoSplit } from "../layout";
 import { HealthPlanSection } from "./HealthPlan";
+import { ContactPreferencesPanel } from "./ContactPreferences";
 import { HealthReportButtons } from "./HealthReport";
 import { useChangeHighlight } from "../motion";
 import { useAuth } from "../auth";
@@ -1547,6 +1548,11 @@ export function MyProfile() {
         )
         }
       />
+      {can(P.SELF_CONTACT_PREFERENCES) && (
+        <Card className="mt-6" title="Contact preferences" description="How pharmaceutical representatives and their outreach may contact you. Changes apply at once.">
+          <ContactPreferencesPanel onBehalf={false} />
+        </Card>
+      )}
       {asking && (
         <Drawer title="Request specialty change" onClose={close}>
           <SpecialtyRequestForm current={p.specialties ?? []} onDone={close} />

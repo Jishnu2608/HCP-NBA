@@ -34,6 +34,8 @@ class Population:
     fills: dict[int, list[tuple[date, int]]] = field(default_factory=dict)
     interactions: dict[tuple[str, str], list[Interaction]] = field(default_factory=dict)
     consents: dict[str, list[Consent]] = field(default_factory=dict)
+    # Recorded contact preferences per HCP (a gate; nba/gates.hcp_contact_failures).
+    hcp_contact: dict[str, list] = field(default_factory=dict)
     # Every specialty each HCP holds (`hcp_specialty`).
     hcp_specialties: dict[str, set[str]] = field(default_factory=dict)
     # Open commercial work per HCP (their request, a follow-up, a meeting): while any is open
@@ -86,6 +88,18 @@ def _hcp_specialties(db: Session) -> dict[str, set[str]]:
     return dict(out)
 
 
+def hcp_contact_preferences(db: Session, hcp_ids=None) -> dict[str, list]:
+    from app.models import HcpContactPreference
+
+    query = select(HcpContactPreference)
+    if hcp_ids is not None:
+        query = query.where(HcpContactPreference.hcp_id.in_(hcp_ids))
+    out: dict[str, list] = defaultdict(list)
+    for p in db.scalars(query.order_by(HcpContactPreference.recorded_at, HcpContactPreference.id)):
+        out[p.hcp_id].append(p)
+    return dict(out)
+
+
 def load_population(db: Session, *, patient_id: str | None = None) -> Population:
     """Everything the engine may observe. With `patient_id`, only that patient's data (used to
     refresh one patient's adherence at once); HCPs and content are then left empty."""
@@ -127,6 +141,7 @@ def load_population(db: Session, *, patient_id: str | None = None) -> Population
         hcp_specialties=({} if patient_id else _hcp_specialties(db)),
         hcp_open_work=({} if patient_id else _hcp_open_work(db)),
         hcp_patients=({} if patient_id else _hcp_patients(db)),
+        hcp_contact=({} if patient_id else hcp_contact_preferences(db)),
         contents={} if patient_id else {c.content_id: c for c in db.scalars(select(Content))},
         therapies=therapies,
         fills=fills,

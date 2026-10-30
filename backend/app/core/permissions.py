@@ -68,6 +68,13 @@ class Permission(StrEnum):
     SELF_SPECIALTY_REQUEST = "self:specialty:request"
     # An HCP seeing and answering the consultations care managers routed to them.
     SELF_CONSULTATIONS_MANAGE = "self:consultations:manage"
+    # An HCP setting their own contact preferences: each channel, and all promotional contact.
+    SELF_CONTACT_PREFERENCES = "self:contact_preferences:manage"
+    # Recording an HCP's contact preferences on their behalf (what they said, or their written
+    # request); scope is the HCPs the account may read (core/rbac.hcp_filter). An opt-in so
+    # recorded always carries the HCP's statement; nobody but the HCP lifts an opt-out without
+    # one (commercial/hcp_contact.py).
+    HCP_CONTACT_RECORD = "hcp:contact_preferences:record"
     # Onboarding authority: who may invite whom. One permission per target role, so the
     # whole authority matrix is the set of these permissions in ROLE_PERMISSIONS below.
     # It grants no data access; it is not an organisational hierarchy.
@@ -124,6 +131,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
         {
             P.PATIENT_READ_ALL,
             P.HCP_READ_ALL,
+            P.HCP_CONTACT_RECORD,
             P.NBA_READ_ALL,
             P.NBA_REVIEW_PATIENT,
             P.NBA_REVIEW_HCP,
@@ -172,6 +180,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
     Role.MEDICAL_REP: frozenset(
         {
             P.HCP_READ_ASSIGNED,
+            P.HCP_CONTACT_RECORD,
             P.NBA_READ_HCP_ASSIGNED,
             P.NBA_REVIEW_HCP,
             P.CONTENT_READ_APPROVED_HCP,
@@ -216,6 +225,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.INVITE_CARE_MANAGER,
             P.SELF_SPECIALTY_REQUEST,
             P.SELF_CONSULTATIONS_MANAGE,
+            P.SELF_CONTACT_PREFERENCES,
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,

@@ -38,7 +38,10 @@ from app.models.tables import utcnow
 
 log = logging.getLogger("nba.auth")
 
-EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# One plain mailbox: no character that means something in a mail header (a comma or semicolon
+# adds a second recipient; angle brackets, quotes, brackets and colons change what is parsed).
+_MAILBOX_CHAR = r'[^@\s,;:<>()\[\]"\\\x00-\x1f\x7f]'
+EMAIL = re.compile(rf"^{_MAILBOX_CHAR}+@{_MAILBOX_CHAR}+\.{_MAILBOX_CHAR}+$")
 PASSWORD_MIN = 10
 # Compared against when the email is unknown, so both failure paths cost the same.
 _DUMMY_HASH = hash_password("not-a-real-password")

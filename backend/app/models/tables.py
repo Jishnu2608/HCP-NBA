@@ -69,6 +69,31 @@ class HcpSpecialty(Base):
     specialty: Mapped[str] = mapped_column(String(64), primary_key=True)
 
 
+class HcpContactPreference(Base):
+    """One recorded change to an HCP's contact preferences; never edited or deleted. The latest
+    row per (HCP, channel) is in force; channel None is the HCP's promotional contact as a
+    whole (an opt-out there stops every channel). With nothing recorded the jurisdiction
+    decides (nba/gates.py). An opt-in recorded by anyone but the HCP carries the HCP's own
+    statement or the reference of their written request."""
+
+    __tablename__ = "hcp_contact_preference"
+    __table_args__ = (
+        Index("ix_hcp_contact_preference_hcp", "hcp_id", "recorded_at"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    hcp_id: Mapped[str] = mapped_column(ForeignKey("hcp.hcp_id"))
+    channel: Mapped[str | None] = mapped_column(String(16))
+    granted: Mapped[bool] = mapped_column(Boolean)
+    previous_granted: Mapped[bool | None] = mapped_column(Boolean)
+    # hcp_self, rep_recorded or admin_documented.
+    source: Mapped[str] = mapped_column(String(24))
+    recorded_by_user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    statement: Mapped[str | None] = mapped_column(String(500))
+
+
 class HcpNumber(Base):
     """Issues the number in an invited HCP's id (HCP_R000001). Never reused."""
 
@@ -263,6 +288,8 @@ class UserSession(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     user_agent: Mapped[str | None] = mapped_column(String(160))
+    # "web" (cookie) or "mobile" (bearer token); the same lifetime and revocation either way.
+    client: Mapped[str] = mapped_column(String(8), default="web", server_default="web")
 
 
 class ConsentRecord(Base):
@@ -303,6 +330,30 @@ class PrivacyRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     respond_by: Mapped[date | None] = mapped_column(Date)
+
+
+class IdempotencyRecord(Base):
+    """The answer to one create request sent with an `Idempotency-Key`, kept for a day so a
+    client that retries (a phone losing signal) gets the same answer instead of a second
+    record (core/idempotency.py). Scoped to the session that sent it, stored as a hash."""
+
+    __tablename__ = "idempotency_record"
+    __table_args__ = (
+        UniqueConstraint("scope_hash", "key", name="uq_idempotency_record_scope_key"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scope_hash: Mapped[str] = mapped_column(String(64))
+    key: Mapped[str] = mapped_column(String(128))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"), index=True)
+    method: Mapped[str] = mapped_column(String(8))
+    path: Mapped[str] = mapped_column(String(255))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    status_code: Mapped[int | None] = mapped_column(Integer)
+    response_body: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class RateLimitHit(Base):

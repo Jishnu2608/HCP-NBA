@@ -9,7 +9,6 @@ rate limited, and it only ever leads to a code sent to the invited email.
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy.orm import Session
 
@@ -21,6 +20,7 @@ from app.auth.errors import AuthError
 from app.core import ratelimit
 from app.core.db import get_db
 from app.core.permissions import INVITE_PERMISSION, ROLE_DESCRIPTIONS, ROLE_LABELS, invitable_roles
+from app.core.responses import UtcJSONResponse as JSONResponse
 from app.core.security import token_hash
 from app.models import User
 
