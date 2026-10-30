@@ -241,7 +241,8 @@ def test_names_outside_latin_1_print_in_the_report(env, mailbox):
     # Letters every candidate font has (DejaVu Sans, Arial and the bundled Vera alike).
     name = "Łucja Čech-Ğül"  # Łucja Čech-Ğül
     assert _text(name) == name
-    assert _text("😀") == "?"  # an emoji no report font has
+    # An unassigned code point: no font maps it (DejaVu Sans on CI even has some emoji).
+    assert _text("͸") == "?"
     assert report_font()["regular"] != "Helvetica"
     client, _ = env
     response = download(client, join(client, "report.unicode@example.org", name=name))
