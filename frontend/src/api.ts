@@ -54,7 +54,7 @@ export const setAcceptanceRequiredHandler = (handler: () => void) => {
 
 export async function api<T = Json>(
   path: string,
-  options: { method?: string; body?: unknown; blob?: boolean } = {},
+  options: { method?: string; body?: unknown; blob?: boolean; form?: FormData } = {},
 ): Promise<T> {
   const method = (options.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = {};
@@ -65,7 +65,9 @@ export async function api<T = Json>(
     if (token) headers["X-CSRF-Token"] = token;
   }
   let body: BodyInit | undefined;
-  if (options.body !== undefined) {
+  // A file upload: the browser sets the multipart boundary itself.
+  if (options.form !== undefined) body = options.form;
+  else if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(options.body);
   }
@@ -88,6 +90,14 @@ export async function api<T = Json>(
   // A file (a PDF, for example): the caller saves or shares it. Errors above are still JSON.
   if (options.blob) return (await response.blob()) as T;
   return payload as T;
+}
+
+/** Uploads one file as multipart form data (field "file"). */
+export function uploadFile<T = Json>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
+  const form = new FormData();
+  form.append("file", file);
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  return api<T>(path, { method: "POST", form });
 }
 
 /** POST that answers with a file. */

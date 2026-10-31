@@ -36,7 +36,7 @@ export const EXPECTED: Record<Exclude<Persona, "cm2">, { home: string; nav: stri
   rep: { home: "/queue", nav: ["My HCPs", "My HCP work", "CRM hand-off"] },
   hcp: { home: "/inbox", nav: ["Inbox", "Medical representative", "My patients", "Invitations"] },
   patient: { home: "/medications", nav: ["My health", "Messages", "Consent & preferences"] },
-  reviewer: { home: "/content", nav: ["Audit log", "Invitations"] },
+  reviewer: { home: "/content", nav: ["Audit log", "Invitations", "Products"] },
 };
 
 async function apiFor(p: Persona): Promise<APIRequestContext> {

@@ -312,6 +312,14 @@ def test_real_hcp_receives_approved_content_from_their_rep_and_responds(env, mir
     assert assigned.status_code == 200
     pop = load_population(db)
     assert mira["hcp_id"] in pop.hcps
+    # Mira practises in the UK: HCP library content is cleared for the US only (default deny,
+    # BIZ-11), so it is explicitly cleared for GB here.
+    for item in db.scalars(
+        select(Content).where(Content.audience == "HCP", Content.origin == "library")
+    ):
+        if item.classification == "educational" and "GB" not in (item.jurisdictions or []):
+            item.jurisdictions = [*(item.jurisdictions or []), "GB"]
+    db.commit()
     cycle.run(db)
     db.commit()
     nba = db.scalar(

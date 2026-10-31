@@ -82,6 +82,13 @@ def login(client, email: str, password: str):
 
 
 REVIEWERS = {"compliance1": "Priya Nair", "compliance2": "Jon Becker"}
+# The MLR review context every submission states (BIZ-06).
+REVIEW_CONTEXT = {
+    "purpose": "Synthetic test: help HCPs discuss adherence barriers.",
+    "intended_audience": "Primary-care HCPs managing type 2 diabetes",
+    "target_all_specialties": True,
+    "estimated_reach": 40,
+}
 
 
 def sign_in(client, username: str) -> str:

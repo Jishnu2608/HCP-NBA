@@ -8,7 +8,7 @@ labelled an estimate, with MLR turnaround reported apart and never added."""
 from datetime import timedelta
 
 import pytest
-from conftest import ApiClient, auth, new_session
+from conftest import REVIEW_CONTEXT, ApiClient, auth, new_session
 from sqlalchemy import select
 
 from app import cycle
@@ -162,6 +162,7 @@ def test_measures_and_estimate_from_recorded_activity(env):
         "body": "Three short questions that help patients talk about barriers.",
         "measure": "diabetes",
         "claims": [{"text": "Asking helps", "reference": "Synthetic S-1"}], "jurisdictions": ["US"],
+        **REVIEW_CONTEXT,
         "indication": "Adults with type 2 diabetes", "safety_info": "No product claim.",
     }  # fmt: skip
     draft = client.post("/api/content", json=proposal, headers=auth(client, rep)).json()

@@ -1,6 +1,8 @@
 // Portal pages for the two audiences themselves: an HCP and a patient. Plain language,
 // own record only.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RepresentativeCard } from "./Territories";
+import { MaterialLinks } from "./ContentFiles";
 import {
   AlertTriangle,
   BarChart3,
@@ -615,6 +617,7 @@ function ContentQuestion({ item }: { item: Json }) {
   const thread: Json[] = item.conversation ?? [];
   return (
     <div className="mt-3">
+      <MaterialLinks files={item.attachments} />
       {thread.length > 0 && (
         <ul className="mb-2 space-y-2 rounded-xl border border-line p-3 text-sm">
           {thread.map((t) => (
@@ -775,6 +778,7 @@ function MessageInbox() {
         }
       />
       <ErrorNote error={respond.error} className="mb-4" />
+      {!isPatient && can(P.SELF_COMMERCIAL_INBOX) && <RepresentativeCard />}
       {!isPatient && can(P.SELF_MEETINGS) && <MyMeetings />}
       {!isPatient && can(P.SELF_CONSULTATIONS_MANAGE) && <ReachedByProduct />}
       {waitingConsultations > 0 && (

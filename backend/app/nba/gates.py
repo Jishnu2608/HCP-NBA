@@ -24,6 +24,50 @@ ELECTRONIC_CHANNELS = frozenset({Channel.EMAIL, Channel.SMS, Channel.PHONE})
 # A recommendation about a medication the care team has since stopped or not confirmed.
 THERAPY_INACTIVE = "therapy_inactive"
 FREQUENCY_CODES = frozenset({"frequency_cap", "min_gap"})
+# Promotional content (BIZ-02): it names a catalogue product, promotable only in a country where
+# that product is approved (no status recorded: not approved).
+PRODUCT_MISSING = "product_missing"
+PRODUCT_NOT_APPROVED = "product_not_approved"
+
+
+def product_status(product, country: str | None, region: str | None) -> str:
+    """A product's status for a place: a region's own record wins over the country's; nothing
+    recorded is not approved (BIZ-11)."""
+    rows = {(a.country, a.region): a.status for a in product.approvals}
+    if region is not None and (country, region) in rows:
+        return rows[(country, region)]
+    return rows.get((country, None), "not_approved")
+
+
+def product_failures(content: Content, country: str | None, region: str | None = None) -> list[str]:
+    if getattr(content, "classification", "educational") != "promotional":
+        return []
+    product = content.product_ref
+    if product is None:
+        return [PRODUCT_MISSING]
+    approved = product_status(product, country, region) == "approved"
+    return [] if approved else [PRODUCT_NOT_APPROVED]
+
+
+# Care content (BIZ-11): the hospital's own clinical, legal and governance clearance for the
+# patient's place, separate from MLR approval.
+CARE_CLEARANCE_MISSING = "care_clearance_missing"
+JURISDICTION_MISSING = "jurisdiction_missing"
+
+
+def care_failures(content: Content, country: str | None, region: str | None) -> list[str]:
+    if content.audience != TargetType.PATIENT:
+        return []
+    cleared = any(
+        c.decision == "cleared"
+        and c.revoked_at is None
+        and jurisdiction.covers(
+            [jurisdiction.jurisdiction_code(c.country, c.region)], country, region
+        )
+        for c in getattr(content, "care_clearances", None) or []
+    )
+    return [] if cleared else [CARE_CLEARANCE_MISSING]
+
 
 GATE_TEXT = {
     "audience_mismatch": "Content is not intended for this audience",
@@ -44,14 +88,21 @@ GATE_TEXT = {
     "frequency_cap": "Contact frequency cap reached",
     "min_gap": "Too soon after the previous contact",
     THERAPY_INACTIVE: "The medication is no longer active (stopped or not confirmed)",
+    PRODUCT_MISSING: "Promotional content names no product",
+    JURISDICTION_MISSING: "Content is cleared for no country (none means nowhere)",
+    CARE_CLEARANCE_MISSING: "The hospital has not cleared this content for the patient's place",
+    PRODUCT_NOT_APPROVED: "The product is not approved in this country",
 }
 
 
 def content_failures(
-    content: Content, audience: str, channel: str, day: date, country: str | None = None
+    content: Content, audience: str, channel: str, day: date, country=None, region=None
 ) -> list[str]:
-    """`country` is the recipient's country where known (HCPs); content restricted to a list
-    of countries is not used elsewhere, nor for a recipient whose country is unknown."""
+    """`country` (or a (country, region) pair) is the recipient's place. Default deny
+    (BIZ-11): content is used only where its permitted places cover the recipient's; an empty
+    list covers nobody, as does an unknown place."""
+    if isinstance(country, tuple):
+        country, region = country
     failures = []
     if content.audience != audience:
         failures.append("audience_mismatch")
@@ -63,9 +114,15 @@ def content_failures(
         failures.append("mlr_not_effective")
     elif content.expiry_date is not None and content.expiry_date <= day:
         failures.append("mlr_expired")
-    if content.jurisdictions and country not in content.jurisdictions:
+    if not content.jurisdictions:
+        failures.append(JURISDICTION_MISSING)
+    elif not jurisdiction.covers(content.jurisdictions, country, region):
         failures.append("jurisdiction_mismatch")
-    return failures
+    return (
+        failures
+        + product_failures(content, country, region)
+        + care_failures(content, country, region)
+    )
 
 
 def has_consent(consents: list[Consent], channel: str, day: date) -> bool:
@@ -133,11 +190,15 @@ def evaluate(
     consents: list[Consent],
     state: EngagementState,
     caps: dict,
-    country: str | None = None,
+    country=None,
 ) -> list[str]:
     """All gate failures for one proposed touch. Empty list means it may proceed. `consents`
-    are the patient's consents, or the HCP's recorded contact preferences."""
-    failures = content_failures(content, target_type, channel, day, country)
+    are the patient's consents, or the HCP's recorded contact preferences. `country` is the
+    recipient's country or (country, region)."""
+    region = None
+    if isinstance(country, tuple):
+        country, region = country
+    failures = content_failures(content, target_type, channel, day, country, region)
     if target_type == TargetType.PATIENT and not has_consent(consents, channel, day):
         failures.append(CONSENT_MISSING)
     if target_type == TargetType.HCP:
@@ -151,6 +212,8 @@ def is_compliance(code: str) -> bool:
         "audience_mismatch",
         "channel_not_allowed",
         "jurisdiction_mismatch",
+        JURISDICTION_MISSING,
+        CARE_CLEARANCE_MISSING,
     )
 
 
@@ -173,6 +236,10 @@ def is_content_failure(code: str) -> bool:
         "audience_mismatch",
         "channel_not_allowed",
         "jurisdiction_mismatch",
+        PRODUCT_MISSING,
+        PRODUCT_NOT_APPROVED,
+        JURISDICTION_MISSING,
+        CARE_CLEARANCE_MISSING,
     )
 
 

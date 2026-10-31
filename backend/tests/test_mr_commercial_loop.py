@@ -5,7 +5,7 @@ representative, follow-ups and meetings, richer outcomes, engine signals, reassi
 from datetime import datetime, time, timedelta
 
 import pytest
-from conftest import ApiClient, cookie_header, engine_job, new_session, sign_in
+from conftest import REVIEW_CONTEXT, ApiClient, cookie_header, engine_job, new_session, sign_in
 from sqlalchemy import select
 
 from app import cycle, pipeline
@@ -329,6 +329,7 @@ def test_product_travels_with_the_proposal(env):
         "action_type": "program_info", "channels": ["email"], "measure": "diabetes",
         "product": "Synthformin 500 mg", "claims": [{"text": "Pack contents", "reference": "S-9"}],
         "indication": "Adults with type 2 diabetes", "safety_info": "No efficacy claim.",
+        **REVIEW_CONTEXT,
     }  # fmt: skip
     c = call(env, "rep", "POST", "/api/content", json=proposal).json()
     assert c["product"] == "Synthformin 500 mg"

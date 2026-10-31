@@ -396,3 +396,5 @@ class InboxItem(Contract):
     sent_by: str | None = None
     conversation: list[InboxMessage] | None = None
     can_ask: bool | None = None
+    # Files of the delivered material the HCP may open now (BIZ-02).
+    attachments: list[dict[str, Any]] | None = None

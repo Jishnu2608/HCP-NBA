@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RepCrossTerritory } from "./Territories";
 import { CommercialMeasures } from "./CommercialMeasures";
 import { CalendarClock, CalendarPlus, CheckCircle2, ClipboardList, Hand, Send, XCircle } from "lucide-react";
 import { useRef, useState } from "react";
@@ -95,6 +96,11 @@ export function TaskForm({
   const [tz, setTz] = useState(LOCAL_TZ);
   const [mode, setMode] = useState("in_person");
   const [note, setNote] = useState("");
+  // An approved pitch to present (BIZ-02): usable HCP material; the server checks it may be
+  // shown to this HCP (country, product approval, channel).
+  const [pitch, setPitch] = useState("");
+  const library = useQuery({ queryKey: ["content", "pitchable"], queryFn: () => api<Json[]>("/content"), enabled: kind === "meeting" });
+  const pitchable = (library.data ?? []).filter((c) => c.usable && c.audience === "HCP");
   const save = useMutation({
     mutationFn: () =>
       post("/hcp-work", {
@@ -108,6 +114,7 @@ export function TaskForm({
         timezone: kind === "meeting" ? tz : null,
         mode: kind === "meeting" ? mode : null,
         source_task_id: source?.id ?? null,
+        pitch_content_id: kind === "meeting" && pitch ? pitch : null,
       }),
     onSuccess: () => {
       toast(kind === "meeting" ? "Meeting scheduled." : "Follow-up added.");
@@ -157,6 +164,20 @@ export function TaskForm({
             </select>
           </label>
         </div>
+      )}
+      {kind === "meeting" && (
+        <label className="block text-sm font-medium text-ink">
+          Approved material to present (optional)
+          <select className={cx(select, "mt-1.5")} value={pitch} onChange={(e) => setPitch(e.target.value)}>
+            <option value="">None</option>
+            {pitchable.map((c) => (
+              <option key={c.content_id} value={c.content_id}>
+                {c.title} (v{c.version}){c.classification === "promotional" ? " · promotional" : ""}
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 block text-[13px] font-normal text-ink-subtle">The HCP can open its files from the meeting while it stays approved for them.</span>
+        </label>
       )}
       <TextArea label="Note (optional)" rows={2} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
       <div className="flex gap-2">
@@ -326,6 +347,7 @@ export function TaskRow({ t, showHcp = true }: { t: Json; showHcp?: boolean }) {
       <p className="mt-1 text-[13px] text-ink-subtle">
         {when(t)}
         {t.mode ? ` · ${MODE[t.mode]}` : ""}
+        {t.pitch ? ` · presenting ${t.pitch.title} (v${t.pitch.version})` : ""}
         {t.content ? ` · ${t.content.product ? `${t.content.product}: ` : ""}${t.content.title} (v${t.content.version})` : ""}
         {t.owner ? ` · owner ${t.owner}` : " · no representative assigned"}
         {t.from_hcp ? " · from the HCP" : ""}
@@ -767,6 +789,7 @@ export default function HcpWork() {
         }
       />
       <RepInsights onView={setView} />
+      <RepCrossTerritory />
       <CommercialMeasures />
     </>
   );

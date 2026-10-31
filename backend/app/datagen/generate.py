@@ -688,10 +688,19 @@ def generate(
     sessions.revoke_everyone(db)
     ensure_system_admin(db)
 
-    contents = content_governance.restore_content(governance_saved) or build_content(cfg.as_of)
+    catalogue = content_governance.restore_catalogue(governance_saved)
+    db.add_all(catalogue)
+    db.flush()
+    restored = content_governance.restore_content(governance_saved)
+    contents = restored or build_content(cfg.as_of)
     hcps, hcp_traits = build_hcps(cfg)
     db.add_all(contents + hcps)
     db.flush()
+    if not restored and not catalogue:
+        # A fresh build: the synthetic product catalogue and two promotional demo items.
+        from app.datagen import products as demo_products
+
+        demo_products.seed(db, cfg.as_of)
     db.add_all(HcpSpecialty(hcp_id=h.hcp_id, specialty=h.specialty) for h in hcps)
 
     hcps_by_state = _hcps_by_state(hcps)
@@ -788,7 +797,10 @@ def generate(
                 )
             )
 
-    interactions.extend(build_hcp_history(cfg, hcps, hcp_traits, contents))
+    # The synthetic history predates the demo pitches: promotional items (fresh or restored)
+    # never shape it, so the generated world stays the same with or without them.
+    history_content = [c for c in contents if c.classification != "promotional"]
+    interactions.extend(build_hcp_history(cfg, hcps, hcp_traits, history_content))
     interactions.sort(key=lambda x: x.int_ts)
     db.add_all(interactions)
 
@@ -821,6 +833,11 @@ def generate(
     content_governance.restore_records(db, governance_saved)
     records.restore_links(db, registered.get("real_patients", {}))
     hcps_module.restore_links(db, registered.get("real_hcps", {}))
+    # Places (BIZ-11): synthetic content for the US, the demo hospital's clearance of synthetic
+    # patient content, and territories from the assignments.
+    from app.datagen import geography
+
+    geography.apply(db)
 
     # The outcome simulator has played the population up to its generation day.
     clock.set_simulated_through(db, cfg.as_of)

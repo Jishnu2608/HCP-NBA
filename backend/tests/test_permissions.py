@@ -110,6 +110,9 @@ def test_admin_has_every_staff_permission_except_content_approval():
     # Content decisions belong to Compliance and proposals to representatives (separation of
     # duties: the administrator neither writes nor approves governed material).
     content = {P.CONTENT_APPROVE, P.CONTENT_PROPOSE}
+    # Products and their approval per country are regulatory data kept by Compliance (owner
+    # decision 2026-10-31, BIZ-02).
+    content |= {P.PRODUCT_MANAGE}
     assert set(P) - admin == self_scoped | narrower | care | content
     assert [r for r, perms in ROLE_PERMISSIONS.items() if P.CONTENT_APPROVE in perms] == [
         Role.COMPLIANCE

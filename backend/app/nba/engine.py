@@ -12,7 +12,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import audit, panel_adherence, pipeline
-from app.core import clock, institution
+from app.core import clock, institution, jurisdiction
 from app.features import engagement as eng
 from app.features.adherence import Adherence, compute_adherence, coverage_intervals
 from app.features.population import Population, load_population
@@ -131,7 +131,7 @@ def patient_candidates(
                         pop.consents.get(pid, []),
                         ctx.state,
                         settings["frequency_caps"],
-                        patient.country,
+                        jurisdiction.place_of(patient),
                     ),
                 )
             )
@@ -238,7 +238,7 @@ def hcp_candidates(
                         pop.hcp_contact.get(hcp_id, []),
                         state,
                         settings["frequency_caps"],
-                        hcp.country,
+                        jurisdiction.place_of(hcp),
                     ),
                 )
             )
@@ -705,7 +705,7 @@ def run_cycle(db: Session, pop: Population | None = None) -> CycleResult:
                 TargetType.HCP,
                 state,
                 pop.hcp_contact.get(hcp_id, []),
-                hcp.country,
+                jurisdiction.place_of(hcp),
                 settings,
                 min_score,
             )

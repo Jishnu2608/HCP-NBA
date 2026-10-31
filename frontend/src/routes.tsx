@@ -24,6 +24,8 @@ import {
   UserRound,
   ScanSearch,
   Users,
+  MapPinned,
+  Package,
 } from "lucide-react";
 import { lazy } from "react";
 import type { ComponentType, ReactNode } from "react";
@@ -45,6 +47,8 @@ function page<T extends { default: ComponentType }>(load: () => Promise<T>) {
 const Admin = page(() => import("./pages/Admin"));
 const Audit = page(() => import("./pages/Audit"));
 const ContentLibrary = page(() => import("./pages/Content"));
+const ProductsPage = page(() => import("./pages/Products"));
+const TerritoriesPage = page(() => import("./pages/Territories"));
 const ContentDetail = page(() => import("./pages/ContentDetail"));
 const NewContent = page(() => import("./pages/ContentDetail").then((m) => ({ default: m.NewContent })));
 const Dashboard = page(() => import("./pages/Dashboard"));
@@ -207,6 +211,25 @@ export const ROUTES: AppRoute[] = [
     group: "governance",
     // Submissions to review (MLR); decisions and messages on my proposals (representative).
     badge: "content",
+  },
+  {
+    // Cross-territory authorisations and territories (BIZ-11).
+    path: "/territories",
+    anyOf: [P.TERRITORY_AUTHORISE],
+    element: <TerritoriesPage />,
+    label: () => "Territories",
+    icon: icon(MapPinned),
+    group: "admin",
+    badge: "territory_requests",
+  },
+  {
+    // The product catalogue and each product's approval per country (BIZ-02).
+    path: "/products",
+    anyOf: [P.PRODUCT_MANAGE],
+    element: <ProductsPage />,
+    label: () => "Products",
+    icon: icon(Package),
+    group: "governance",
   },
   {
     path: "/audit",

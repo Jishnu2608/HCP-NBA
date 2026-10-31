@@ -164,8 +164,17 @@ class RedactInviteTokens(logging.Filter):
 # --- Installation ----------------------------------------------------------------------
 
 
-# No endpoint accepts uploads; the largest JSON body (content proposals) is a few kilobytes.
+# The largest JSON body (content proposals) is a few kilobytes. The one upload route (a content
+# version's files, BIZ-02) allows a file of up to 15 MB plus its form framing.
 MAX_BODY_BYTES = 256 * 1024
+UPLOAD_BODY_BYTES = 15 * 1024 * 1024 + 64 * 1024
+UPLOAD_PATH = re.compile(r"^/api(/v1)?/content/[A-Za-z0-9_]+/attachments$")
+
+
+def _limit_for(scope) -> int:
+    if scope.get("method") == "POST" and UPLOAD_PATH.match(scope.get("path", "")):
+        return UPLOAD_BODY_BYTES
+    return MAX_BODY_BYTES
 
 
 class BodyLimit:
@@ -178,8 +187,9 @@ class BodyLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        limit = _limit_for(scope)
         declared = dict(scope.get("headers") or []).get(b"content-length")
-        if declared is not None and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        if declared is not None and declared.isdigit() and int(declared) > limit:
             return await self._too_large(scope, receive, send)
         # Read the body first (bodies here are small JSON), refusing it once it is too large,
         # then hand the application a receive that replays it.
@@ -190,7 +200,7 @@ class BodyLimit:
                 return await self.app(scope, _replay([message]), send)
             body += message.get("body", b"")
             more = message.get("more_body", False)
-            if len(body) > MAX_BODY_BYTES:
+            if len(body) > limit:
                 return await self._too_large(scope, receive, send)
         return await self.app(
             scope, _replay([{"type": "http.request", "body": body, "more_body": False}], receive),

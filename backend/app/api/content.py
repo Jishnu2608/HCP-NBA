@@ -7,7 +7,7 @@ their own proposals in any state. The lifecycle rules live in `app.content.gover
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import not_found, require_permission
 from app.api.schemas import StrictBody
 from app.clinical import vocabulary
+from app.content import attachments as files
 from app.content import governance as gov
-from app.core import clock, ratelimit, rbac
+from app.core import clock, jurisdiction, ratelimit, rbac
 from app.core.db import get_db
 from app.core.jurisdiction import COUNTRIES
 from app.core.permissions import Permission, can
@@ -50,6 +51,9 @@ proposers = require_permission(Permission.CONTENT_PROPOSE, Permission.CONTENT_AP
 class Claim(StrictBody):
     text: str = Field(default="", max_length=500)
     reference: str = Field(default="", max_length=500)
+    # BIZ-06: a stable key, and the ids of this version's files that support the claim.
+    key: str | None = Field(default=None, max_length=12)
+    evidence: list[int] = Field(default_factory=list, max_length=10)
 
 
 class ProposalBody(StrictBody):
@@ -65,6 +69,14 @@ class ProposalBody(StrictBody):
     labelling_note: str | None = Field(default=None, max_length=2000)
     product: str | None = Field(default=None, max_length=120)
     jurisdictions: list[str] | None = Field(default=None, max_length=40)
+    # BIZ-02: promotional material names a catalogue product; educational names none.
+    classification: Literal["promotional", "educational"] = "educational"
+    product_id: str | None = Field(default=None, max_length=16)
+    # MLR review context (BIZ-06): internal to the author and MLR.
+    purpose: str | None = Field(default=None, max_length=2000)
+    intended_audience: str | None = Field(default=None, max_length=500)
+    estimated_reach: int | None = None
+    target_all_specialties: bool = False
 
 
 class Perspective(StrictBody):
@@ -153,6 +165,8 @@ def summary(db: Session, user: User, c: Content, today, names: dict[int, str]) -
             "submitted_at": c.submitted_at,
             "decided_at": c.decided_at,
             "jurisdictions": c.jurisdictions,
+            "classification": c.classification,
+            "product_id": c.product_id,
             "withdrawn_reason": c.withdrawn_reason,
             "review_owner_user_id": c.review_owner_user_id
             if can(user, Permission.CONTENT_APPROVE)
@@ -244,7 +258,7 @@ def _get(db: Session, user: User, content_id: str) -> Content:
 
 FIELDS = (
     "title", "body", "claims", "indication", "safety_info", "labelling_note", "jurisdictions",
-    "channels", "specialty", "measure", "action_type", "product",
+    "channels", "specialty", "measure", "action_type", "product", "classification", "product_id",
 )  # fmt: skip
 
 
@@ -394,6 +408,7 @@ def content_detail(
     if four_eyes:
         allowed = [d for d in allowed if d not in ("approve", "confirm_minor")]
     open_version = next((v for v in lineage if v.mlr_status in gov.OPEN), None)
+    links = files.supports(db, c.content_id)
     result = {
         **summary(db, user, c, today, names),
         "claims": c.claims or [],
@@ -401,7 +416,9 @@ def content_detail(
         "safety_info": c.safety_info,
         "labelling_note": c.labelling_note,
         "jurisdiction_names": [COUNTRIES.get(j, j) for j in (c.jurisdictions or [])],
-        "missing_for_review": gov.missing_for_review(c) if involved else [],
+        "missing_for_review": gov.missing_for_review(c) + gov.missing_context(c)
+        if involved
+        else [],
         "revision": {
             "kind": c.revision_kind,
             "changed_fields": c.changed_fields or [],
@@ -441,6 +458,22 @@ def content_detail(
             "message": involved,
         },
         "deliveries": gov.deliveries(db, c.lineage_id) if reviewer else None,
+        # The version's files, and for reviewers the set the approval covered (BIZ-02).
+        "attachments": [
+            files.attachment_out(a, links.get(a.id))
+            for a in files.of(db, c.content_id)
+            # Evidence is internal: the author and MLR only (BIZ-06).
+            if a.kind == "material" or involved
+        ],
+        # The review context, for the author and MLR only; never in an HCP view (BIZ-06).
+        "context": _context(db, c, reviewer) if involved else None,
+        "approved_attachments": files.approved_set(db, c) if reviewer else None,
+        "attachment_limits": {"max_bytes": files.MAX_BYTES, "max_files": files.MAX_PER_VERSION},
+        # The hospital's clearances of patient content, per place (BIZ-11).
+        "care_clearances": [_clearance(x) for x in c.care_clearances]
+        if c.audience == TargetType.PATIENT
+        else None,
+        "jurisdiction_labels": [jurisdiction.jurisdiction_label(j) for j in c.jurisdictions or []],
     }
     if reviewer:
         result["recommendations_waiting"] = _waiting_on(db).get(c.content_id, 0)
@@ -569,3 +602,164 @@ def post_message(
     if not _readable(db, user, c, clock.get_today(db)):
         return {"posted": True}
     return content_detail(c.content_id, user, db)
+
+
+# --- Review context (BIZ-06) --------------------------------------------------------------
+
+
+def _context(db: Session, c: Content, reviewer: bool) -> dict:
+    """Purpose, audience, target specialty and estimated reach; for reviewers also how many HCPs
+    the material could reach now (specialty and countries), as a check on the estimate."""
+    from app.models import Hcp, HcpSpecialty
+
+    out = {
+        "purpose": c.purpose,
+        "intended_audience": c.intended_audience,
+        "target_specialty": c.specialty,
+        "target_specialty_label": vocabulary.specialty_label(c.specialty) if c.specialty else None,
+        "target_all_specialties": c.target_all_specialties,
+        "estimated_reach": c.estimated_reach,
+        "eligible_hcps_now": None,
+    }
+    if reviewer:
+        query = select(func.count(func.distinct(Hcp.hcp_id)))
+        if c.specialty:
+            query = query.join(HcpSpecialty, HcpSpecialty.hcp_id == Hcp.hcp_id).where(
+                HcpSpecialty.specialty == c.specialty
+            )
+        if c.jurisdictions:
+            query = query.where(Hcp.country.in_(c.jurisdictions))
+        out["eligible_hcps_now"] = db.scalar(query)
+    return out
+
+
+# --- Attachments (BIZ-02) -----------------------------------------------------------------
+
+
+def _file_response(a, data: bytes) -> Response:
+    """A download, never rendered in the browser: the type is the one recognised at upload."""
+    safe = "".join(ch for ch in a.file_name if ch.isalnum() or ch in "._- ") or "file"
+    return Response(
+        data,
+        media_type=a.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _attachment(db: Session, c: Content, attachment_id: int):
+    from app.models import ContentAttachment
+
+    a = db.get(ContentAttachment, attachment_id)
+    if a is None or a.content_id != c.content_id:
+        raise not_found("File not found")
+    return a
+
+
+@router.post("/{content_id}/attachments", status_code=201)
+async def upload_attachment(
+    content_id: str,
+    file: UploadFile = File(...),  # noqa: B008 (FastAPI form field)
+    kind: Literal["material", "evidence"] = Form("material"),
+    user: User = Depends(proposers),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Adds a PDF or PowerPoint file to a draft version (its author only): material HCPs may
+    open once approved, or evidence supporting claims (internal to the author and MLR)."""
+    data = await file.read(files.MAX_BYTES + 1)
+    c = _authored(db, user, content_id)
+    files.add(db, user, c, file.filename or "", data, kind)
+    return _done(db, user, c)
+
+
+@router.delete("/{content_id}/attachments/{attachment_id}")
+def remove_attachment(
+    content_id: str,
+    attachment_id: int,
+    user: User = Depends(proposers),
+    db: Session = Depends(get_db),
+) -> dict:
+    c = _authored(db, user, content_id)
+    files.remove(db, user, c, _attachment(db, c, attachment_id))
+    return _done(db, user, c)
+
+
+@router.get("/{content_id}/attachments/{attachment_id}")
+def download_attachment(
+    content_id: str,
+    attachment_id: int,
+    user: User = Depends(readers),
+    db: Session = Depends(get_db),
+) -> Response:
+    """A file of content the reader may open (same scope as the content itself), checked
+    against its checksum and, when approved, against the approved set."""
+    c = _get(db, user, content_id)
+    a = _attachment(db, c, attachment_id)
+    if a.kind == "evidence" and not (
+        can(user, Permission.CONTENT_APPROVE) or gov.is_author(user, c)
+    ):
+        raise not_found("File not found")  # evidence: the author and MLR only (BIZ-06)
+    return _file_response(a, files.read(db, c, a, user))
+
+
+# --- Care clearance (BIZ-11) ---------------------------------------------------------------
+
+
+def _clearance(x) -> dict:
+    from app.content import care_clearance
+
+    return care_clearance.clearance_out(x)
+
+
+class ClearanceBody(StrictBody):
+    place: str = Field(max_length=16)
+    authority: str = Field(max_length=200)
+    reference: str = Field(max_length=200)
+
+
+class RevokeBody(StrictBody):
+    reason: str = Field(max_length=500)
+
+
+clearers = require_permission(Permission.CARE_CLEARANCE_RECORD)
+
+
+@router.post("/{content_id}/care-clearance", status_code=201)
+def record_care_clearance(
+    content_id: str,
+    body: ClearanceBody,
+    user: User = Depends(clearers),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The hospital's clinical, legal and governance clearance of patient content for a place,
+    recorded on the hospital's behalf. Separate from MLR approval."""
+    from app.content import care_clearance
+
+    c = db.get(Content, content_id)
+    if c is None:
+        raise not_found("Content not found")
+    care_clearance.record(db, user, c, body.place, body.authority, body.reference)
+    return _done(db, user, c)
+
+
+@router.post("/{content_id}/care-clearance/{clearance_id}/revoke")
+def revoke_care_clearance(
+    content_id: str,
+    clearance_id: int,
+    body: RevokeBody,
+    user: User = Depends(clearers),
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.content import care_clearance
+    from app.models import CareClearance
+
+    c = db.get(Content, content_id)
+    row = db.get(CareClearance, clearance_id)
+    if c is None or row is None or row.content_id != content_id:
+        raise not_found("Clearance not found")
+    care_clearance.revoke(db, user, c, row, body.reason)
+    return _done(db, user, c)

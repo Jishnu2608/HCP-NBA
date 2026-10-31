@@ -82,10 +82,11 @@ def hcp_profile(db: Session, user: User, hcp_id: str) -> HcpProfile:
         sources=HcpSources(**unify.for_hcp(db, h)),
         # When the contact limits allow the next touch, and the open commercial work.
         contact_window=ContactWindow(**contact.contact_window(db, h)),
+        # Open work the reader may see (an authorised external representative: only their own).
         open_work=[
             tasks.task_out(db, user, t)
             for t in db.scalars(
-                select(HcpTask)
+                tasks.visible(user)
                 .where(HcpTask.hcp_id == hcp_id, HcpTask.status.in_(tasks.OPEN))
                 .order_by(HcpTask.due_date, HcpTask.id)
             )

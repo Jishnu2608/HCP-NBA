@@ -95,6 +95,7 @@ function ContentRow({ c, reviewer }: { c: Json; reviewer: boolean }) {
             </Badge>
           )}
           {c.delivered_by_you && !c.mine && <Badge>Delivered to your HCPs</Badge>}
+          {c.classification === "promotional" && <Badge tone="warn">Promotional</Badge>}
           {c.product && <Badge tone="info">{c.product}</Badge>}
         </div>
         <p className="mt-3 line-clamp-2 max-w-3xl text-sm leading-6 text-ink-muted">

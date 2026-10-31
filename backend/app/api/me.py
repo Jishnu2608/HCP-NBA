@@ -907,7 +907,18 @@ def attention(user: User = Depends(get_current_user), db: Session = Depends(get_
         # A representative: recommendations to review or send and visits awaiting an outcome
         # (the queue), and the HCP work owed (requests, follow-ups and meetings due).
         counts["outreach"] = sum(workload.hcp_outreach(db, user).values())
-        counts["hcp_work"] = workload.hcp_work_due(db, user)
+        from app.commercial import territories as terr
+
+        # Plus representatives from other territories newly authorised for my HCPs (BIZ-11).
+        counts["hcp_work"] = workload.hcp_work_due(db, user) + terr.unseen_notices(db, user)
+    if can(user, Permission.TERRITORY_AUTHORISE):
+        from app.models import CrossTerritoryRequest
+
+        counts["territory_requests"] = db.scalar(
+            select(func.count())
+            .select_from(CrossTerritoryRequest)
+            .where(CrossTerritoryRequest.status == "pending")
+        )
     if can(user, Permission.PRIVACY_MANAGE):
         counts["privacy_requests"] = db.scalar(
             select(func.count())
@@ -922,3 +933,95 @@ def attention(user: User = Depends(get_current_user), db: Session = Depends(get_
         )
         counts["patients_without_care_manager"] = len(records.unassigned_real_patients(db))
     return counts
+
+
+@router.get("/materials/{attachment_id}")
+def open_material(
+    attachment_id: int,
+    user: User = Depends(require_permission(Permission.SELF_COMMERCIAL_INBOX)),
+    db: Session = Depends(get_db),
+) -> Response:
+    """A file of approved material delivered to the HCP or pitched in a meeting with them,
+    only while it stays approved, in date, cleared for them and its product approved in their
+    country (BIZ-02). Anything else looks missing."""
+    from app.api.content import _file_response
+    from app.content import attachments
+    from app.models import ContentAttachment
+
+    if user.hcp_id is None:
+        raise no_assignment()
+    a = db.get(ContentAttachment, attachment_id)
+    c = attachments.hcp_route(db, user.hcp_id, a) if a is not None else None
+    if c is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+    return _file_response(a, attachments.read(db, c, a, user))
+
+
+class TerritoryAsk(StrictBody):
+    territory_id: str = Field(max_length=16)
+    details: str = Field(max_length=1000)
+
+
+@router.get("/representative")
+def my_representative(
+    user: User = Depends(require_permission(Permission.SELF_COMMERCIAL_INBOX)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The HCP's assigned representatives: name and territory, never contact details (BIZ-11).
+    A representative authorised from another territory is not shown as theirs."""
+    from app.commercial import territories as terr
+
+    if user.hcp_id is None:
+        raise no_assignment()
+    hcp = db.get(Hcp, user.hcp_id)
+    home = terr.hcp_territory(db, hcp) if hcp else None
+    return {
+        "assigned": terr.assigned_card(db, user.hcp_id),
+        "your_territory": terr.territory_label(home) if home else None,
+    }
+
+
+@router.get("/territory-requests")
+def my_territory_requests(
+    user: User = Depends(require_permission(Permission.SELF_COMMERCIAL_INBOX)),
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.commercial import territories as terr
+    from app.models import CrossTerritoryRequest
+
+    if user.hcp_id is None:
+        raise no_assignment()
+    mine = db.scalars(
+        select(CrossTerritoryRequest)
+        .where(CrossTerritoryRequest.requested_by_user_id == user.id)
+        .order_by(CrossTerritoryRequest.id.desc())
+    )
+    return {
+        "requests": [
+            {k: v for k, v in terr.request_out(db, r, user).items() if k in HCP_REQUEST_FIELDS}
+            for r in mine
+        ],
+        "territories": [
+            {"territory_id": t["territory_id"], "label": t["label"]} for t in terr.territories(db)
+        ],
+    }
+
+
+# What an HCP sees of their own request: never internal notes about representatives.
+HCP_REQUEST_FIELDS = ("id", "territory", "reason", "status", "created_at", "decided_at")
+
+
+@router.post("/territory-requests", status_code=201)
+def ask_other_territory(
+    body: TerritoryAsk,
+    user: User = Depends(require_permission(Permission.SELF_COMMERCIAL_INBOX)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """An HCP asks for engagement or information from another territory (BIZ-11)."""
+    from app.commercial import territories as terr
+
+    if user.hcp_id is None:
+        raise no_assignment()
+    req = terr.request_by_hcp(db, user, body.territory_id, body.details)
+    db.commit()
+    return {k: v for k, v in terr.request_out(db, req, user).items() if k in HCP_REQUEST_FIELDS}

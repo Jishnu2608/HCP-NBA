@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -114,7 +114,18 @@ def visible(user: User) -> Select:
     query = select(HcpTask)
     if can(user, Permission.HCP_READ_ALL):
         return query
-    return query.where(HcpTask.hcp_id.in_(rbac.assigned_hcp_ids(user)))
+    from app.commercial.territories import authorised_hcp_ids
+
+    # An authorised external representative sees only their own work for that HCP (BIZ-11).
+    return query.where(
+        or_(
+            HcpTask.hcp_id.in_(rbac.assigned_hcp_ids(user)),
+            and_(
+                HcpTask.hcp_id.in_(authorised_hcp_ids(user)),
+                HcpTask.created_by_user_id == user.id,
+            ),
+        )
+    )
 
 
 def assigned_hcp(db: Session, user: User, hcp_id: str) -> Hcp:
@@ -294,6 +305,8 @@ def create(db: Session, user: User, body: dict) -> HcpTask:
                 raise _contact_gap(first)
         task.status, task.scheduled_at, task.timezone, task.mode = "scheduled", at, tz, mode
         task.requested_by_hcp = requested
+        if body.get("pitch_content_id"):
+            task.pitch_content_id = _pitch(db, hcp, body["pitch_content_id"], mode)
         task.due_date = at.date()
     if source is not None:
         task.interaction_id, task.nba_id = source.interaction_id, source.nba_id
@@ -308,6 +321,24 @@ def create(db: Session, user: User, body: dict) -> HcpTask:
         source.outcome = "answered"
         _audit(db, user, "hcp_task_completed", source, answered_by=task.id)
     return task
+
+
+def _pitch(db: Session, hcp: Hcp, content_id: str, mode: str) -> str:
+    """The approved pitch for a meeting: material that may be shown to this HCP now (approved,
+    in date, cleared for the meeting's channel and the HCP's country, its product approved
+    there). Re-checked whenever the HCP opens it."""
+    from app.content import attachments
+
+    c = db.get(Content, content_id)
+    if c is None or c.audience != TargetType.HCP:
+        raise error("invalid_field", "Unknown HCP content.", 422)
+    if not attachments.open_for_hcp(db, hcp.hcp_id, c, MODES[mode]):
+        raise error(
+            "pitch_not_allowed",
+            "This material cannot be presented to this HCP: it must be approved, in date, cleared "
+            "for this kind of meeting and the HCP's country, and its product approved there.",
+        )
+    return c.content_id
 
 
 def update(db: Session, user: User, task: HcpTask, body: dict) -> HcpTask:
@@ -543,7 +574,29 @@ def hcp_meeting_out(db: Session, t: HcpTask) -> dict:
         "responded_at": t.hcp_responded_at,
         "response_note": t.hcp_response_note,
         "can_respond": state in ("waiting", "accepted"),
+        "pitch": _hcp_pitch(db, t),
     }
+
+
+def _pitch_out(db: Session, content_id: str | None) -> dict | None:
+    if not content_id:
+        return None
+    c = db.get(Content, content_id)
+    return {"content_id": c.content_id, "title": c.title, "version": c.version} if c else None
+
+
+def _hcp_pitch(db: Session, t: HcpTask) -> dict | None:
+    """What the HCP sees of the pitch: its title and files while it stays open for them;
+    otherwise only that it is no longer available. Never the internal purpose or targeting."""
+    if not t.pitch_content_id or t.status == "cancelled":
+        return None
+    from app.content import attachments
+
+    c = db.get(Content, t.pitch_content_id)
+    files = attachments.hcp_files(db, t.hcp_id, c, MODES.get(t.mode or "in_person"))
+    if files is None:
+        return {"available": False, "title": None, "files": []}
+    return {"available": True, "title": c.title, "files": files}
 
 
 def _ics_text(value: str) -> str:
@@ -629,6 +682,7 @@ def task_out(db: Session, user: User, t: HcpTask, names: dict[int, str] | None =
         "mode": t.mode,
         "mode_label": MODE_LABELS.get(t.mode) if t.mode else None,
         "requested_by_hcp": t.requested_by_hcp,
+        "pitch": _pitch_out(db, t.pitch_content_id),
         "hcp_response": t.hcp_response,
         "hcp_responded_at": t.hcp_responded_at,
         "hcp_response_note": t.hcp_response_note,

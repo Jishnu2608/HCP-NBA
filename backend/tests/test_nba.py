@@ -11,7 +11,16 @@ from app.core import clock
 from app.core.engine_config import DEFAULTS
 from app.datagen.generate import GenConfig, generate
 from app.features.engagement import EngagementState
-from app.models import AuditLog, Consent, Content, ModelVersion, Nba, NbaCandidate
+from app.models import (
+    AuditLog,
+    CareClearance,
+    Consent,
+    Content,
+    Hcp,
+    ModelVersion,
+    Nba,
+    NbaCandidate,
+)
 from app.models.enums import MlrStatus, NbaStatus
 from app.nba import gates
 from app.nba.engine import Candidate, decide, run_cycle
@@ -37,8 +46,14 @@ def content(**overrides) -> Content:
         mlr_status=MlrStatus.APPROVED,
         effective_date=TODAY - timedelta(days=30),
         expiry_date=TODAY + timedelta(days=300),
+        # Cleared for the US (default deny, BIZ-11).
+        jurisdictions=["US"],
     )
-    return Content(**{**base, **overrides})
+    item = Content(**{**base, **overrides})
+    if item.audience == "PATIENT":
+        # Care content also needs the hospital's clearance for the patient's place (BIZ-11).
+        item.care_clearances = [CareClearance(country="US", decision="cleared", authority="Test")]
+    return item
 
 
 def consent(channel="sms", granted=True, start=-100, end=None, purpose="outreach") -> Consent:
@@ -64,11 +79,13 @@ def consent(channel="sms", granted=True, start=-100, end=None, purpose="outreach
         ({"expiry_date": TODAY}, "email", ["mlr_expired"]),
         ({"effective_date": TODAY + timedelta(days=1)}, "email", ["mlr_not_effective"]),
         ({"audience": "PATIENT"}, "email", ["audience_mismatch"]),
+        ({"jurisdictions": None}, "email", ["jurisdiction_missing"]),
+        ({"jurisdictions": ["GB"]}, "email", ["jurisdiction_mismatch"]),
         ({}, "sms", ["channel_not_allowed"]),
     ],
 )
 def test_content_gate(overrides, channel, expected):
-    assert gates.content_failures(content(**overrides), "HCP", channel, TODAY) == expected
+    assert gates.content_failures(content(**overrides), "HCP", channel, TODAY, "US") == expected
 
 
 @pytest.mark.parametrize(
@@ -103,10 +120,11 @@ def test_frequency_gate():
 def test_patient_touch_needs_both_content_and_consent():
     item = content(audience="PATIENT", channels=["sms"])
     state = EngagementState()
-    assert gates.evaluate("PATIENT", item, "sms", TODAY, [consent()], state, CAPS) == []
-    assert gates.evaluate("PATIENT", item, "sms", TODAY, [], state, CAPS) == ["consent_missing"]
+    us = ("US", "TX")
+    assert gates.evaluate("PATIENT", item, "sms", TODAY, [consent()], state, CAPS, us) == []
+    assert gates.evaluate("PATIENT", item, "sms", TODAY, [], state, CAPS, us) == ["consent_missing"]
     pending = content(audience="PATIENT", channels=["sms"], mlr_status=MlrStatus.PENDING)
-    failures = gates.evaluate("PATIENT", pending, "sms", TODAY, [], state, CAPS)
+    failures = gates.evaluate("PATIENT", pending, "sms", TODAY, [], state, CAPS, us)
     assert failures == ["mlr_pending", "consent_missing"]
     assert not gates.compliance_ok(failures) and not gates.consent_ok(failures)
 
@@ -174,9 +192,19 @@ def test_ready_recommendations_never_violate_a_gate(cycled):
     contents = {c.content_id: c for c in db.scalars(select(Content))}
     ready = db.scalars(select(Nba).where(Nba.status == NbaStatus.READY_FOR_REVIEW)).all()
     assert len(ready) > 200
+    from app.core import jurisdiction
+    from app.models import Patient
+
+    # The engine checks the recipient's place: jurisdiction, the product's approval there
+    # (BIZ-02) and, for patients, the hospital's clearance (BIZ-11).
+    places = {h.hcp_id: jurisdiction.place_of(h) for h in db.scalars(select(Hcp))}
+    places |= {p.patient_id: jurisdiction.place_of(p) for p in db.scalars(select(Patient))}
     for nba in ready:
         item = contents[nba.content_id]
-        assert gates.content_failures(item, nba.target_type, nba.channel, TODAY) == [], nba.id
+        failures = gates.content_failures(
+            item, nba.target_type, nba.channel, TODAY, places[nba.target_id]
+        )
+        assert failures == [], nba.id
         if nba.target_type == "PATIENT":
             records = db.scalars(select(Consent).where(Consent.patient_id == nba.target_id)).all()
             assert gates.has_consent(records, nba.channel, TODAY), nba.id

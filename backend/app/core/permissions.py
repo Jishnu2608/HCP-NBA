@@ -46,6 +46,15 @@ class Permission(StrEnum):
     # The institutional customer's settings (core/institution.py, BIZ-03): which domains are
     # enabled and whether data may cross between them, each change with a stated reason.
     INSTITUTION_MANAGE = "institution:manage"
+    # The product catalogue and each product's approval status per country (BIZ-02):
+    # regulatory data, kept by Compliance.
+    PRODUCT_MANAGE = "product:manage"
+    # Authorising a representative to engage an HCP outside their territory (BIZ-11). An
+    # engagement decision, never a content decision; a Territory Manager role is production.
+    TERRITORY_AUTHORISE = "territory:authorise"
+    # Recording the hospital's clinical, legal and governance clearance of care content for a
+    # place (BIZ-11), separate from MLR approval.
+    CARE_CLEARANCE_RECORD = "care:clearance:record"
     USER_MANAGE = "user:manage"
     # Permanently delete a patient account and the patient's own data (patients only).
     USER_DELETE = "user:delete"
@@ -148,6 +157,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.ENGINE_OPERATE,
             P.CONFIG_MANAGE,
             P.INSTITUTION_MANAGE,
+            P.TERRITORY_AUTHORISE,
+            P.CARE_CLEARANCE_RECORD,
             P.USER_MANAGE,
             P.USER_DELETE,
             P.AUDIT_READ_IDENTIFIED,
@@ -171,6 +182,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
         {
             P.CONTENT_READ_ALL,
             P.CONTENT_APPROVE,
+            P.PRODUCT_MANAGE,
             # Reviewers onboard further reviewers (peers); see the ADMIN note above.
             P.INVITE_COMPLIANCE,
             P.NBA_READ_GATED,
@@ -321,6 +333,7 @@ CARE_PERMISSIONS = frozenset(
         P.SELF_CONSULTATIONS_MANAGE,
         P.INVITE_CARE_MANAGER,
         P.INVITE_PATIENT,
+        P.CARE_CLEARANCE_RECORD,
         P.AI_CASE_BRIEF,
         P.AI_DECISION_TRACE,
         P.AI_QUEUE_BRIEF,
@@ -341,6 +354,8 @@ PHARMA_PERMISSIONS = frozenset(
         P.HCP_CONTACT_RECORD,
         P.INVITE_MEDICAL_REP,
         P.AI_ENGAGEMENT_BRIEF,
+        P.PRODUCT_MANAGE,
+        P.TERRITORY_AUTHORISE,
     }
 )
 DOMAIN_PERMISSIONS = {"care": CARE_PERMISSIONS, "pharma": PHARMA_PERMISSIONS}

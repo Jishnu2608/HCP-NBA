@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # accepted, so a deployment can never start on a SQLite file by accident.
     database_profile: str = ""
     database_url: str = ""
+    # Where attachment bytes live (app/storage). "database" is the only store in the POC; an
+    # object-storage adapter would add another value once approved.
+    attachment_store: str = "database"
     # PostgreSQL connection pool (per process) and safety limits. On PostgreSQL the request
     # threads are limited to the pool size (`request_threads`), so threads do not pile up
     # waiting for connections. A request can still hold its connection between the steps it

@@ -4,6 +4,7 @@
  *  representative. A scheduled meeting can be saved as a calendar file; nothing is sent.
  *  The server decides everything (GET /api/me/meetings, POST …/respond). */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { MaterialLinks } from "./ContentFiles";
 import { CalendarDays, CalendarPlus } from "lucide-react";
 import { useState } from "react";
 import { api, post } from "../api";
@@ -83,6 +84,18 @@ function Meeting({ m }: { m: Json }) {
         {m.requested_by_hcp && <> · you asked for this meeting</>}
       </div>
       {m.response_note && <div className="mt-1 text-[13px] text-ink-subtle">Your note: {m.response_note}</div>}
+      {m.pitch && (
+        <div className="mt-2 rounded-lg bg-subtle px-3 py-2 text-[13px]">
+          {m.pitch.available ? (
+            <>
+              <span className="font-semibold text-ink">Material for this meeting: {m.pitch.title}</span>
+              <MaterialLinks files={m.pitch.files} />
+            </>
+          ) : (
+            <span className="text-ink-muted">The material planned for this meeting is no longer available.</span>
+          )}
+        </div>
+      )}
       <ErrorNote error={respond.error} className="mt-2" />
       {m.can_respond && (
         <div className="mt-3 flex flex-wrap items-center gap-2">

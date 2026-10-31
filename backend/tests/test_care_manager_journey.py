@@ -425,8 +425,8 @@ def test_a_refill_logged_today_is_never_stamped_in_the_future(env):
 # --- CM-11 / CM-12 / CM-16: outreach is current, responses reach the CM, errors are structured
 
 
-def _content(db, channel, measure="hypertension"):
-    return next(
+def _content(db, channel, measure="hypertension", clear_in=None):
+    cid = next(
         c.content_id
         for c in db.scalars(
             select(Content).where(
@@ -438,6 +438,9 @@ def _content(db, channel, measure="hypertension"):
         )  # fmt: skip
         if channel in c.channels
     )
+    if clear_in:
+        clear_for(db, cid, clear_in)
+    return cid
 
 
 def _nba(db, p, status, channel="portal") -> Nba:
@@ -446,7 +449,7 @@ def _nba(db, p, status, channel="portal") -> Nba:
     nba = Nba(
         cycle_id=cycle_id, target_type=TargetType.PATIENT, target_id=p["pid"],
         therapy_id=p["therapy"], action="refill_nudge", channel=channel,
-        content_id=_content(db, channel), status=status, score=1.0, priority=1.0,
+        content_id=_content(db, channel, clear_in="GB"), status=status, score=1.0, priority=1.0,
         scheduled_for=today, as_of_date=today, rationale="Test.", reason_codes=[],
     )  # fmt: skip
     db.add(nba)
@@ -641,3 +644,25 @@ def test_a_condition_is_routed_to_one_hcp_only(env):
     # The patient sees which HCP their condition went to.
     [mine] = [c for c in health(client, p["session"])["conditions"] if c["id"] == cond]
     assert mine["routed_hcp"] == options[0]["name"]
+
+
+def clear_for(db, content_id: str, country: str) -> None:
+    """Content cleared for a country and, for patient content, the hospital's clearance there
+    (default deny, BIZ-11): these test patients live in the UK, the synthetic content is US."""
+    from app.models import CareClearance, Content
+
+    c = db.get(Content, content_id)
+    if country not in (c.jurisdictions or []):
+        c.jurisdictions = [*(c.jurisdictions or []), country]
+    if c.audience == "PATIENT" and not any(x.country == country for x in c.care_clearances):
+        db.add(
+            CareClearance(
+                content_id=content_id,
+                country=country,
+                decision="cleared",
+                authority="Test hospital governance",
+                reference="TEST-1",
+            )
+        )
+    db.commit()
+    db.expire(c)

@@ -44,6 +44,9 @@ export function LegalLinks({ className, light = false }: { className?: string; l
 interface Jurisdictions {
   countries: Array<{ code: string; name: string }>;
   us_states: Array<{ code: string; name: string }>;
+  /** Every country with regions (US states; India's states and union territories), BIZ-11. */
+  regions?: Record<string, Array<{ code: string; name: string }>>;
+  region_words?: Record<string, string>;
 }
 
 export function useJurisdictions() {
@@ -86,7 +89,7 @@ export function ResidenceFields({
           className={selectClass}
           value={country}
           aria-invalid={errors.country ? true : undefined}
-          onChange={(e) => onChange(e.target.value, e.target.value === "US" ? region : null)}
+          onChange={(e) => onChange(e.target.value, e.target.value === country ? region : null)}
         >
           <option value="">Choose a country</option>
           {(options.data?.countries ?? []).map((c) => (
@@ -96,8 +99,8 @@ export function ResidenceFields({
           ))}
         </select>
       </FormField>
-      {country === "US" ? (
-        <FormField label="State" htmlFor={regionId} required error={errors.region}>
+      {(options.data?.regions?.[country] ?? (country === "US" ? options.data?.us_states : undefined))?.length ? (
+        <FormField label={options.data?.region_words?.[country] ?? "State"} htmlFor={regionId} required error={errors.region}>
           <select
             id={regionId}
             className={selectClass}
@@ -105,8 +108,8 @@ export function ResidenceFields({
             aria-invalid={errors.region ? true : undefined}
             onChange={(e) => onChange(country, e.target.value || null)}
           >
-            <option value="">Choose a state</option>
-            {(options.data?.us_states ?? []).map((s) => (
+            <option value="">Choose</option>
+            {(options.data?.regions?.[country] ?? options.data?.us_states ?? []).map((s) => (
               <option key={s.code} value={s.code}>
                 {s.name}
               </option>

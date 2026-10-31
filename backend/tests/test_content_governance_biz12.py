@@ -10,7 +10,7 @@
 from types import SimpleNamespace
 
 import pytest
-from conftest import ApiClient, auth, new_session
+from conftest import REVIEW_CONTEXT, ApiClient, auth, new_session
 from sqlalchemy import select
 
 from app import cycle
@@ -65,10 +65,20 @@ def fields_of(c: Content, **changes) -> dict:
         "labelling_note": c.labelling_note, "jurisdictions": c.jurisdictions,
         "product": c.product,
     }  # fmt: skip
-    return {**{k: v for k, v in body.items() if v is not None}, **changes}
+    # A library item that names a specialty targets it, not all specialties.
+    context = {**REVIEW_CONTEXT, "target_all_specialties": not c.specialty}
+    return {**{k: v for k, v in body.items() if v is not None}, **context, **changes}
 
 
 def new_version(client, who, old: Content, **changes) -> dict:
+    # Library items predate the review context (BIZ-06): give the approved version the same
+    # context, so only the requested change differs.
+    from sqlalchemy.orm import object_session
+
+    for key, value in {**REVIEW_CONTEXT, "target_all_specialties": not old.specialty}.items():
+        if getattr(old, key) in (None, False):
+            setattr(old, key, value)
+    object_session(old).commit()
     v2 = client.post(f"/api/content/{old.content_id}/revise", headers=auth(client, who))
     assert v2.status_code == 201, v2.text
     cid = v2.json()["content_id"]
@@ -223,7 +233,7 @@ def test_a_representatives_minor_revision_is_confirmed_by_mlr(env):
     facts = {
         "title": "Adherence conversations", "action_type": "hcp_education",
         "body": "Three short questions that help patients talk about barriers.",
-        "channels": ["portal"], "measure": "diabetes", "jurisdictions": ["US"],
+        "channels": ["portal"], "measure": "diabetes", "jurisdictions": ["US"], **REVIEW_CONTEXT,
         "claims": [{"text": "Asking helps disclosure", "reference": "Synthetic study S-1"}],
         "indication": "Adults with type 2 diabetes", "safety_info": "No product claim.",
     }  # fmt: skip

@@ -75,7 +75,10 @@ def _hcp_source(db: Session, i: Interaction, content: Content | None) -> dict:
             .order_by(ContentMessage.id)
         )
     )
+    from app.content import attachments
+
     return {
+        "attachments": attachments.hcp_files(db, i.target_id, content, i.channel),
         "content_title": content.title if content else None,
         "content_version": content.version if content else None,
         "sent_by": sender.display_name if sender else None,

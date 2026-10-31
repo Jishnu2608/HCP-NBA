@@ -11,7 +11,7 @@ from collections import defaultdict
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
-from app.core import clock
+from app.core import clock, jurisdiction
 from app.core.engine_config import get_config
 from app.features.engagement import EngagementState
 from app.features.population import hcp_contact_preferences
@@ -73,7 +73,7 @@ def current_failures_many(
             consents.get(nba.target_id, []),
             states[(nba.target_type, nba.target_id)],
             caps,
-            target.country if target else None,
+            jurisdiction.place_of(target) if target else None,
         )
         if not include_frequency:
             failures = [f for f in failures if f not in gates.FREQUENCY_CODES]

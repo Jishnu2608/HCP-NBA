@@ -4,7 +4,7 @@ and the day's view of it. Scope is the HCPs currently assigned to the account.""
 from datetime import datetime, time, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,8 +14,8 @@ from app.api.schemas import StrictBody
 from app.commercial import contact, hcp_contact, tasks
 from app.core import clock, rbac
 from app.core.db import get_db
-from app.core.permissions import Permission
-from app.models import Content, Hcp, HcpTask, Interaction, Nba, User
+from app.core.permissions import Permission, can
+from app.models import Content, Hcp, HcpTask, Interaction, Nba, RepHcp, User
 from app.models.enums import TargetType
 from app.services import hcps as hcps_service
 from app.services import serializers as out
@@ -49,6 +49,8 @@ class TaskBody(StrictBody):
     mode: Literal["in_person", "phone", "video"] | None = None
     # The HCP request (or earlier follow-up) this answers.
     source_task_id: int | None = None
+    # A meeting's approved pitch: approved content the representative will present (BIZ-02).
+    pitch_content_id: str | None = Field(default=None, max_length=16)
 
 
 class TaskUpdate(StrictBody):
@@ -99,6 +101,13 @@ def record_contact_preference(
     """A representative records what the HCP told them; an administrator records a written
     request. An opt-in needs the HCP's statement; an opt-out stops contact at once."""
     hcp = hcps_service.scoped_hcp(db, user, hcp_id)
+    if not can(user, Permission.HCP_READ_ALL) and db.get(RepHcp, (user.id, hcp_id)) is None:
+        # Only the HCP's own representative records what the HCP said (BIZ-11): a
+        # representative authorised from another territory does not.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {"code": "not_owner", "message": "Only the HCP's own representative records this."},
+        )
     result = hcp_contact.record(db, user, hcp, **body.model_dump(), on_behalf=True)
     db.commit()
     return result

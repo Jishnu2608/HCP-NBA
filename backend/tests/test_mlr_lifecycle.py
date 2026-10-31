@@ -6,7 +6,7 @@ reviewer ownership and a demo reset that keeps governance."""
 from datetime import date
 
 import pytest
-from conftest import ApiClient, cookie_header, engine_job, new_session, sign_in
+from conftest import REVIEW_CONTEXT, ApiClient, cookie_header, engine_job, new_session, sign_in
 from sqlalchemy import func, select
 
 from app import cycle
@@ -45,6 +45,7 @@ FACTS = {
     "indication": "Adults with type 2 diabetes on long-term medication",
     "safety_info": "No product claim; patients follow their prescriber's advice.",
     "jurisdictions": ["US"],
+    **REVIEW_CONTEXT,
 }
 
 
@@ -190,6 +191,7 @@ def test_new_version_supersedes_old_and_engine_stops_using_it(env):
         "action_type": old.action_type, "channels": old.channels, "measure": old.measure,
         "specialty": old.specialty, "claims": old.claims, "indication": old.indication,
         "safety_info": old.safety_info,
+        **REVIEW_CONTEXT, "target_all_specialties": not old.specialty,
     }  # fmt: skip
     assert (
         call(env, "mlr", "PATCH", f"/api/content/{v2['content_id']}", json=body).status_code == 200

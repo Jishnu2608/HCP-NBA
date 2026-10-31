@@ -38,7 +38,11 @@ def hcp_filter(user: User, column) -> ColumnElement[bool]:
     if can(user, P.HCP_READ_ALL):
         return true()
     if can(user, P.HCP_READ_ASSIGNED):
-        return column.in_(assigned_hcp_ids(user))
+        from app.commercial.territories import authorised_hcp_ids
+
+        # Assigned HCPs, and HCPs this representative is authorised to engage outside their
+        # territory for now (BIZ-11). Ownership stays with the assignment.
+        return or_(column.in_(assigned_hcp_ids(user)), column.in_(authorised_hcp_ids(user)))
     return false()
 
 
@@ -67,8 +71,25 @@ def _nba_scope(user: User) -> ColumnElement[bool]:
     if can(user, P.NBA_READ_GATED):
         clauses.append(or_(Nba.status == NbaStatus.BLOCKED, Nba.withheld.is_not(None)))
     if can(user, P.NBA_READ_HCP_ASSIGNED):
+        from app.commercial.territories import authorised_hcp_ids
+        from app.models import AuditLog
+
         clauses.append(
             and_(Nba.target_type == TargetType.HCP, Nba.target_id.in_(assigned_hcp_ids(user)))
+        )
+        # An authorised external representative sees only the proposals they made (BIZ-11).
+        clauses.append(
+            and_(
+                Nba.target_type == TargetType.HCP,
+                Nba.target_id.in_(authorised_hcp_ids(user)),
+                Nba.origin == "rep",
+                Nba.id.in_(
+                    select(AuditLog.nba_id).where(
+                        AuditLog.action == "nba_proposed_by_rep",
+                        AuditLog.actor_user_id == user.id,
+                    )
+                ),
+            )
         )
     if can(user, P.NBA_READ_PATIENT_ASSIGNED):
         clauses.append(

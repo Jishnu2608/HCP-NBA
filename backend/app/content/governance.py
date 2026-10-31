@@ -23,6 +23,18 @@ Governance rules (owner decisions 2026-10-31, BIZ-12):
   MLR can instead review it in full. Nothing is ever approved automatically.
 - The approved version stays deliverable while its next version is in review, until that one is
   approved (or the approved one expires or is withdrawn).
+
+Review context and evidence (BIZ-06): a submission states its purpose, intended audience,
+target specialty (or every specialty, chosen deliberately) and estimated reach; only the author
+and MLR see them. Each claim has a stable key and may name the files of the same version that
+support it (`evidence`: attachment ids). A new version carries the links over to its copied
+files; any change to a claim, its evidence or the context is a material revision.
+
+Classification and products (BIZ-02): every version is promotional or educational. Promotional
+material names a catalogue product and is approved only for countries where that product is
+approved; educational material names none. Files (content/attachments.py) belong to a version,
+change only in a draft, are part of what MLR approves, and a changed file set is always a
+material change.
 """
 
 import difflib
@@ -36,12 +48,16 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.clinical import vocabulary
-from app.core import clock, rbac
+from app.content import attachments
+from app.core import clock, jurisdiction, rbac
 from app.core.jurisdiction import COUNTRIES
 from app.core.permissions import Permission, can
 from app.llm.validator import CONTENT_ID, URL
 from app.models import (
+    AttachmentBlob,
+    CareClearance,
     Content,
+    ContentAttachment,
     ContentMessage,
     ContentMessageRead,
     ContentReview,
@@ -50,6 +66,8 @@ from app.models import (
     Interaction,
     MessageDraft,
     Nba,
+    Product,
+    ProductApproval,
     User,
 )
 from app.models.enums import ActionType, Channel, Measure, MlrStatus, NbaStatus, TargetType
@@ -114,7 +132,11 @@ DECISION_AUDIT = {
 VERSION_FIELDS = (
     "title", "body", "audience", "action_type", "topic", "measure", "specialty", "channels",
     "claims", "indication", "safety_info", "labelling_note", "jurisdictions", "product",
+    "classification", "product_id",
+    "purpose", "intended_audience", "estimated_reach", "target_all_specialties",
 )  # fmt: skip
+REACH_MAX = 1_000_000
+CLASSIFICATIONS = ("promotional", "educational")
 # Only these may change in a possibly minor revision, and only a little.
 MINOR_FIELDS = ("title", "body")
 MINOR_MAX_CHANGED_CHARS = 20
@@ -178,12 +200,47 @@ def _small_text_change(before: str | None, after: str | None) -> bool:
 
 def classify_revision(previous: Content, c: Content) -> tuple[str, list[str]]:
     """How a new version differs from the one it revises. A hint for MLR, never a decision."""
-    changed = [f for f in VERSION_FIELDS if getattr(previous, f) != getattr(c, f)]
+
+    def value(v: Content, f: str):
+        if f == "claims":
+            return [(x.get("text"), x.get("reference")) for x in v.claims or []]
+        return getattr(v, f)
+
+    changed = [f for f in VERSION_FIELDS if value(previous, f) != value(c, f)]
     minor = all(
         f in MINOR_FIELDS and _small_text_change(getattr(previous, f), getattr(c, f))
         for f in changed
     )
     return (POSSIBLY_MINOR if minor else MATERIAL), changed
+
+
+def _promotable(db: Session, c: Content) -> None:
+    """Promotional material is approved only with a product approved in every country it is
+    for, and only for named countries (approval in one country never implies another)."""
+    if c.classification != "promotional":
+        return
+    from app.content import products
+
+    if not c.product_id:
+        raise error("product_required", "Promotional material must name a product.", 422)
+    if not c.jurisdictions:
+        raise error(
+            "jurisdiction_required",
+            "Promotional material must name the countries it is for.",
+            422,
+        )
+    missing = [
+        j
+        for j in c.jurisdictions
+        if products.status_in(db, c.product_id, *jurisdiction.parse_jurisdiction(j)) != "approved"
+    ]
+    if missing:
+        raise error(
+            "product_not_approved",
+            "The product is not approved in " + ", ".join(missing) + ": remove those countries "
+            "or record the product's approval first.",
+            409,
+        )
 
 
 def light_review_basis(db: Session, c: Content) -> Content | None:
@@ -269,9 +326,37 @@ def clean_fields(body: dict) -> dict:
         if not claim or len(claim) > 500 or len(reference) > 500:
             raise error("invalid_field", "Each claim needs its text (500 characters at most).", 422)
         _governed_text(claim, "A claim")
-        claims.append({"text": claim, "reference": reference})
+        evidence = item.get("evidence") or []
+        if not isinstance(evidence, list) or any(not isinstance(i, int) for i in evidence):
+            raise error("invalid_field", "Evidence is a list of file ids.", 422)
+        claims.append(
+            {
+                "key": str(item.get("key") or "")[:12] or None,
+                "text": claim,
+                "reference": reference,
+                "evidence": list(dict.fromkeys(evidence)),
+            }
+        )
+    keys = [c["key"] for c in claims if c["key"]]
+    taken, n = set(keys), 0
+    for c in claims:
+        if not c["key"] or keys.count(c["key"]) > 1:
+            n += 1
+            while f"c{n}" in taken:
+                n += 1
+            c["key"] = f"c{n}"
+            taken.add(c["key"])
+    if body.get("target_all_specialties") and specialty:
+        raise error("invalid_field", "Choose one specialty or all specialties, not both.", 422)
+    reach = body.get("estimated_reach")
+    if reach is not None and (
+        not isinstance(reach, int) or isinstance(reach, bool) or not 1 <= reach <= REACH_MAX
+    ):
+        raise error("invalid_field", f"Estimated reach is a number from 1 to {REACH_MAX}.", 422)
     jurisdictions = list(dict.fromkeys(body.get("jurisdictions") or [])) or None
-    if jurisdictions and any(j not in COUNTRIES for j in jurisdictions):
+    jurisdictions = [j.strip().upper() for j in jurisdictions or []] or None
+    # A country ("US") or a region of one ("IN-MH"), BIZ-11.
+    if jurisdictions and any(jurisdiction.parse_jurisdiction(j) is None for j in jurisdictions):
         raise error("invalid_field", "Unknown country in where the material may be used.", 422)
     family = HCP_ACTIONS[action]
     topic = (
@@ -294,7 +379,79 @@ def clean_fields(body: dict) -> dict:
         "safety_info": _text(body, "safety_info", 2000),
         "labelling_note": _text(body, "labelling_note", 2000),
         "jurisdictions": jurisdictions,
+        **_classification(body),
+        "purpose": _text(body, "purpose", 2000),
+        "intended_audience": _text(body, "intended_audience", 500),
+        "estimated_reach": reach,
+        "target_all_specialties": bool(body.get("target_all_specialties")),
     }
+
+
+def _classification(body: dict) -> dict:
+    """Promotional material names a catalogue product; educational material names none."""
+    kind = body.get("classification") or "educational"
+    if kind not in CLASSIFICATIONS:
+        raise error("invalid_field", "Choose promotional or educational.", 422)
+    product_id = (body.get("product_id") or "").strip() or None
+    if kind == "promotional" and not product_id:
+        raise error(
+            "product_required", "Promotional material must name a product from the catalogue.", 422
+        )
+    if kind == "educational" and product_id:
+        raise error(
+            "educational_with_product",
+            "Educational material names no product. Material about a product is promotional.",
+            422,
+        )
+    return {"classification": kind, "product_id": product_id}
+
+
+def _with_catalogue_product(db: Session, fields: dict) -> dict:
+    """The named product exists; its catalogue name is shown as the product."""
+    from app.models import Product
+
+    if fields.get("product_id"):
+        product = db.get(Product, fields["product_id"])
+        if product is None:
+            raise error("invalid_field", "Unknown product.", 422)
+        fields["product"] = product.name
+    return fields
+
+
+def missing_context(c: Content) -> list[str]:
+    """The review context a submission states (BIZ-06). Asked at submission; versions
+    submitted before it existed are still decided on their facts."""
+    missing = []
+    if not c.purpose:
+        missing.append("the purpose")
+    if not c.intended_audience:
+        missing.append("the intended audience")
+    if not c.specialty and not c.target_all_specialties:
+        missing.append("the target specialty (or all specialties)")
+    if not c.estimated_reach:
+        missing.append("the estimated reach")
+    return missing
+
+
+def _check_evidence(db: Session, c: Content, claims: list | None = None) -> None:
+    """Every file a claim names belongs to this version (`claims`: proposed, else current)."""
+    own = {a.id for a in attachments.of(db, c.content_id)}
+    for claim in (c.claims if claims is None else claims) or []:
+        if any(i not in own for i in claim.get("evidence") or []):
+            raise error(
+                "evidence_not_in_version",
+                "A claim names a file that is not part of this version.",
+                422,
+            )
+
+
+def claims_signature(db: Session, c: Content) -> list:
+    """The claims with their evidence by content (SHA-256), comparable across versions."""
+    sha = {a.id: a.sha256 for a in attachments.of(db, c.content_id)}
+    return [
+        (x.get("text"), x.get("reference"), sorted(sha.get(i, "") for i in x.get("evidence") or []))
+        for x in c.claims or []
+    ]
 
 
 def missing_for_review(c: Content) -> list[str]:
@@ -331,7 +488,7 @@ OPEN_DRAFT_LIMIT = 25
 
 
 def create_draft(db: Session, user: User, body: dict) -> Content:
-    fields = clean_fields(body)
+    fields = _with_catalogue_product(db, clean_fields(body))
     in_progress = db.scalar(
         select(func.count())
         .select_from(Content)
@@ -356,6 +513,7 @@ def create_draft(db: Session, user: User, body: dict) -> Content:
     )
     db.add(c)
     db.flush()
+    _check_evidence(db, c)  # a new draft has no files yet
     _audit(db, user, "content_drafted", c, None)
     return c
 
@@ -369,7 +527,7 @@ def update_draft(db: Session, user: User, c: Content, body: dict) -> Content:
             f"{label(c)} is {NOT_EDITABLE.get(c.mlr_status, 'decided')}, so it no longer "
             "changes. Open a new version to change it.",
         )
-    fields = clean_fields(body)
+    fields = _with_catalogue_product(db, clean_fields(body))
     if c.origin == "library":
         # Library material keeps its audience and routing; MLR edits its wording and facts.
         fields = {
@@ -377,6 +535,8 @@ def update_draft(db: Session, user: User, c: Content, body: dict) -> Content:
             for k, v in fields.items()
             if k not in ("audience", "action_type", "topic", "measure", "specialty", "channels")
         }
+    # Checked before anything changes: a refused update leaves the draft as it was.
+    _check_evidence(db, c, fields.get("claims"))
     for key, value in fields.items():
         setattr(c, key, value)
     _edited_by(c, user)
@@ -389,7 +549,7 @@ def submit(db: Session, user: User, c: Content) -> Content:
         raise error("forbidden", "Only the author can submit this proposal.", 403)
     if c.mlr_status != MlrStatus.DRAFT:
         raise error("not_a_draft", f"{label(c)} was already submitted.")
-    missing = missing_for_review(c)
+    missing = missing_for_review(c) + missing_context(c)
     if missing:
         raise error(
             "incomplete_submission",
@@ -397,12 +557,22 @@ def submit(db: Session, user: User, c: Content) -> Content:
             422,
             missing=missing,
         )
+    _check_evidence(db, c)
     previous = c.mlr_status
     c.mlr_status, c.submitted_at, c.review_owner_user_id = MlrStatus.PENDING, utcnow(), None
     _edited_by(c, user)
     revised = db.get(Content, c.previous_id) if c.previous_id else None
     if revised is not None:
         c.revision_kind, c.changed_fields = classify_revision(revised, c)
+        # A changed file set is always material (BIZ-02).
+        if attachments.signature(db, revised.content_id) != attachments.signature(db, c.content_id):
+            c.revision_kind = MATERIAL
+            c.changed_fields = [*c.changed_fields, "attachments"]
+        # Claims compared with their evidence by content: copied files have new ids (BIZ-06).
+        if claims_signature(db, revised) != claims_signature(db, c):
+            c.revision_kind = MATERIAL
+            if "claims" not in c.changed_fields:
+                c.changed_fields = [*c.changed_fields, "claims"]
     _audit(
         db,
         user,
@@ -448,6 +618,12 @@ def revise(db: Session, user: User, c: Content) -> Content:
     )
     db.add(new)
     db.flush()
+    moved = attachments.copy_to(db, c, new, user)
+    # Each claim keeps its evidence, now pointing at the new version's copies of the files.
+    new.claims = [
+        {**x, "evidence": [moved[i] for i in x.get("evidence") or [] if i in moved]}
+        for x in c.claims or []
+    ] or None
     _audit(db, user, "content_revision_opened", new, None, revises=c.content_id)
     return new
 
@@ -610,6 +786,10 @@ def decide(
     comment = (comment or "").strip() or None
     if feedback and len(feedback) > 2000 or comment and len(comment) > 2000:
         raise error("invalid_field", "Feedback and notes are limited to 2,000 characters.", 422)
+    if decision in ("approve", "confirm_minor"):
+        _promotable(db, c)
+        _check_evidence(db, c)
+        attachments.verify_all(db, c)
     if decision == "approve":
         missing = missing_for_review(c)
         if missing:
@@ -702,6 +882,8 @@ def decide(
     review = ContentReview(
         content_id=c.content_id,
         content_version=c.version,
+        # The exact file set this decision covered (BIZ-02).
+        attachments=attachments.snapshot(db, c.content_id),
         reviewer_user_id=reviewer.id,
         decision=decision,
         previous_status=previous,
@@ -930,11 +1112,30 @@ def deliveries(db: Session, lineage_id: str) -> dict:
 # --- Demo reset ----------------------------------------------------------------------
 
 _USER_COLUMNS = {
+    # The catalogue and the files are governance records too (BIZ-02).
+    Product: ("created_by_user_id",),
+    ProductApproval: ("recorded_by_user_id",),
+    AttachmentBlob: (),
     Content: ("author_user_id", "review_owner_user_id", "approved_by_user_id"),
+    ContentAttachment: ("uploaded_by_user_id",),
+    # The hospital's clearances of care content (BIZ-11).
+    CareClearance: ("recorded_by_user_id", "revoked_by_user_id"),
     ContentReview: ("reviewer_user_id",),
     ContentMessage: ("author_user_id",),
     ContentMessageRead: ("user_id",),
 }
+
+
+def restore_catalogue(saved: dict) -> list:
+    """Products and their approvals, before content (which names them) and before accounts."""
+    rows = []
+    for model in (Product, ProductApproval):
+        for item in saved.get(model.__tablename__, []):
+            row = dict(item["row"])
+            for column in _USER_COLUMNS[model]:
+                row[column] = None
+            rows.append(model(**row))
+    return rows
 
 
 def snapshot(db: Session) -> dict:
@@ -978,6 +1179,19 @@ def restore_records(db: Session, saved: dict) -> None:
             setattr(c, column, ids.get(email))
         editors = [ids[e] for e in item.get("editor_emails", []) if e in ids]
         c.editor_user_ids = editors or None
+    for model, key in ((Product, "product_id"), (ProductApproval, "id")):
+        for item in saved.get(model.__tablename__, []):
+            obj = db.get(model, item["row"][key])
+            for column, email in item["emails"].items():
+                setattr(obj, column, ids.get(email))
+    # Files keep their ids: the approvals recorded which files (by id and checksum) they covered.
+    for model in (AttachmentBlob, ContentAttachment, CareClearance):
+        for item in saved.get(model.__tablename__, []):
+            row = dict(item["row"])
+            for column, email in item["emails"].items():
+                row[column] = ids.get(email)
+            db.add(model(**row))
+    db.flush()
     message_ids: dict[int, int] = {}
     for model in (ContentReview, ContentMessage, ContentMessageRead):
         for item in saved.get(model.__tablename__, []):

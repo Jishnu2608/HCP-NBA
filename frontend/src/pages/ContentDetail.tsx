@@ -1,4 +1,6 @@
 import { Steps } from "../charts";
+import { useJurisdictions } from "../legal";
+import { ContentFiles } from "./ContentFiles";
 import type { Step } from "../charts";
 import { DUR, Morph, changedSinceSeen, gsap, reducedMotion, useChangeHighlight, useGSAP } from "../motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -102,17 +104,166 @@ function show(value: unknown): string {
   return String(value);
 }
 
+/* ------------------------------------------------------------------ care clearance (BIZ-11) */
+
+/** The hospital's clinical, legal and governance clearance of patient content, per place.
+ *  Separate from MLR approval; recorded by an administrator on the hospital's behalf. */
+export function CareClearancePanel({ c, onDone }: { c: Json; onDone: (d: Json) => void }) {
+  const { can } = useAuth();
+  const [place, setPlace] = useState("US");
+  const [authority, setAuthority] = useState("");
+  const [reference, setReference] = useState("");
+  const record = useMutation({
+    mutationFn: () => post(`/content/${c.content_id}/care-clearance`, { place, authority, reference }),
+    onSuccess: (d: Json) => {
+      setAuthority("");
+      setReference("");
+      onDone(d);
+    },
+  });
+  const rows: Json[] = c.care_clearances ?? [];
+  return (
+    <Card title="Hospital clearance" description="Patient content reaches only patients in places the hospital's clinical, legal and governance body has cleared. MLR approval does not stand in for it.">
+      {rows.length ? (
+        <ul className="space-y-1 text-sm">
+          {rows.map((r) => (
+            <li key={r.id}>
+              <span className="font-semibold text-ink">{r.jurisdiction_label}</span> · {r.authority} · {r.reference}
+              {r.active ? <span className="ml-2 text-ok">Cleared</span> : <span className="ml-2 text-ink-subtle">Revoked</span>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-bad">Not cleared anywhere: it is not sent to any patient.</p>
+      )}
+      {can(P.CARE_CLEARANCE_RECORD) && (
+        <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <TextField label="Place (e.g. US, IN-MH)" value={place} maxLength={16} onChange={(e) => setPlace(e.target.value.toUpperCase())} />
+          <TextField label="Hospital body" value={authority} maxLength={200} onChange={(e) => setAuthority(e.target.value)} />
+          <TextField label="Decision reference" value={reference} maxLength={200} onChange={(e) => setReference(e.target.value)} />
+          <ErrorNote error={record.error} className="sm:col-span-3" />
+          <Button className="sm:col-span-3 sm:justify-self-start" disabled={!authority.trim() || !reference.trim()} busy={record.isPending} onClick={() => record.mutate()}>
+            Record clearance
+          </Button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ regions (BIZ-11) */
+
+/** Adds or removes single regions ("IN-MH") to the places content is cleared for. */
+function RegionPicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const geo = useJurisdictions();
+  const [country, setCountry] = useState("IN");
+  const regions = geo.data?.regions ?? {};
+  const regional = value.filter((v) => v.includes("-"));
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-sm font-medium text-ink">
+          Region of
+          <select className="mt-1.5 block h-10 rounded-lg border border-line bg-surface px-2 text-sm" value={country} onChange={(e) => setCountry(e.target.value)}>
+            {Object.keys(regions).map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </label>
+        <label className="text-sm font-medium text-ink">
+          Add a region
+          <select
+            className="mt-1.5 block h-10 rounded-lg border border-line bg-surface px-2 text-sm"
+            value=""
+            onChange={(e) => e.target.value && !value.includes(e.target.value) && onChange([...value, e.target.value])}
+          >
+            <option value="">Choose</option>
+            {(regions[country] ?? []).map((r) => (
+              <option key={r.code} value={`${country}-${r.code}`}>{r.name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {regional.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {regional.map((v) => (
+            <button key={v} type="button" className="rounded-full bg-subtle px-2.5 py-1 text-xs" onClick={() => onChange(value.filter((x) => x !== v))} aria-label={`Remove ${v}`}>
+              {v} ×
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ review context (BIZ-06) */
+
+/** Purpose, audience, target specialty and estimated reach: for the author and MLR only (the
+ *  server sends them to no one else). Reviewers also see how many HCPs match now. */
+export function ReviewContext({ context }: { context: Json | null | undefined }) {
+  if (!context) return null;
+  const specialty = context.target_all_specialties ? "All specialties" : context.target_specialty_label ?? "Not stated";
+  return (
+    <Card title="Review context" description="Internal to the author and MLR: never shown to HCPs or other representatives.">
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <dt className="font-semibold text-ink">Purpose</dt>
+          <dd className={context.purpose ? "text-ink-muted" : "text-bad"}>{context.purpose ?? "Not stated"}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-ink">Intended audience</dt>
+          <dd className={context.intended_audience ? "text-ink-muted" : "text-bad"}>{context.intended_audience ?? "Not stated"}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-ink">Target specialty</dt>
+          <dd className="text-ink-muted">{specialty}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-ink">Estimated reach</dt>
+          <dd className="text-ink-muted">
+            {context.estimated_reach ? `${context.estimated_reach} HCPs` : "Not stated"}
+            {context.eligible_hcps_now != null && (
+              <span className="block text-[13px] text-ink-subtle">{context.eligible_hcps_now} HCPs match the specialty and countries now.</span>
+            )}
+          </dd>
+        </div>
+      </dl>
+    </Card>
+  );
+}
+
+/** The files a claim names, openable by the author and MLR from the claim itself. */
+export function ClaimEvidence({ c, claim }: { c: Json; claim: Json }) {
+  const named = (c.attachments ?? []).filter((a: Json) => (claim.evidence ?? []).includes(a.id));
+  if (!named.length) return null;
+  return (
+    <span className="mt-0.5 flex flex-wrap gap-x-3 text-[13px]">
+      {named.map((a: Json) => (
+        <a key={a.id} className="font-medium text-primary-ink hover:underline" href={`/api/content/${c.content_id}/attachments/${a.id}`} download>
+          {a.kind === "evidence" ? "Evidence" : "Material"}: {a.file_name}
+        </a>
+      ))}
+    </span>
+  );
+}
+
 /* ------------------------------------------------------------------ proposal form */
 
 type Form = {
-  product: string;
+  classification: "promotional" | "educational";
+  product_id: string;
   title: string;
   body: string;
   action_type: string;
   channels: string[];
   measure: string;
   specialty: string;
-  claims: Array<{ text: string; reference: string }>;
+  claims: Array<{ key?: string; text: string; reference: string; evidence?: number[] }>;
+  purpose: string;
+  intended_audience: string;
+  estimated_reach: string;
+  target_all_specialties: boolean;
   indication: string;
   safety_info: string;
   labelling_note: string;
@@ -121,7 +272,8 @@ type Form = {
 
 function toForm(c?: Json): Form {
   return {
-    product: c?.product ?? "",
+    classification: c?.classification ?? "educational",
+    product_id: c?.product_id ?? "",
     title: c?.title ?? "",
     body: c?.body ?? "",
     action_type: c?.action_type ?? "hcp_education",
@@ -133,6 +285,10 @@ function toForm(c?: Json): Form {
     safety_info: c?.safety_info ?? "",
     labelling_note: c?.labelling_note ?? "",
     jurisdictions: c?.jurisdictions ?? [],
+    purpose: c?.context?.purpose ?? "",
+    intended_audience: c?.context?.intended_audience ?? "",
+    estimated_reach: c?.context?.estimated_reach ? String(c.context.estimated_reach) : "",
+    target_all_specialties: Boolean(c?.context?.target_all_specialties),
   };
 }
 
@@ -145,6 +301,8 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
 }) {
   const [f, setF] = useState<Form>(() => toForm(initial));
   const options = useQuery({ queryKey: ["content-options"], queryFn: () => api("/content/options") });
+  // The product catalogue (BIZ-02): promotional material names one of these.
+  const catalogue = useQuery({ queryKey: ["products"], queryFn: () => api<Json[]>("/products") });
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
   const toggle = (k: "channels" | "jurisdictions", v: string) =>
     set(k, f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v]);
@@ -156,11 +314,17 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
         e.preventDefault();
         onSave({
           ...f,
-          product: f.product || null,
+          // Educational material names no product; promotional names a catalogue product.
+          product_id: f.classification === "promotional" ? f.product_id || null : null,
           measure: f.measure || null,
           specialty: f.specialty || null,
           jurisdictions: f.jurisdictions.length ? f.jurisdictions : null,
           claims: f.claims.filter((c) => c.text.trim() || c.reference.trim()),
+          purpose: f.purpose || null,
+          intended_audience: f.intended_audience || null,
+          estimated_reach: f.estimated_reach ? Number(f.estimated_reach) : null,
+          // "All specialties" is a deliberate choice, recorded apart from a named specialty.
+          target_all_specialties: f.target_all_specialties && !f.specialty,
           indication: f.indication || null,
           safety_info: f.safety_info || null,
           labelling_note: f.labelling_note || null,
@@ -168,13 +332,50 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
       }}
     >
       <TextField label="Title" required value={f.title} onChange={(e) => set("title", e.target.value)} maxLength={200} />
-      <TextField
-        label="Product or medicine (optional)"
-        hint="What the material is about, as named in the approved labelling."
-        value={f.product}
-        onChange={(e) => set("product", e.target.value)}
-        maxLength={120}
-      />
+      <fieldset className="space-y-3 rounded-xl border border-line p-4">
+        <legend className="px-1 text-sm font-semibold text-ink">For MLR review (internal)</legend>
+        <p className="text-[13px] text-ink-subtle">Only you and the MLR reviewers see this. It is never shown to HCPs or to other representatives.</p>
+        <TextArea label="Purpose" hint="Why this material is being created." rows={2} maxLength={2000} value={f.purpose} onChange={(e) => set("purpose", e.target.value)} />
+        <TextField label="Intended audience" hint="Which HCPs it is for." maxLength={500} value={f.intended_audience} onChange={(e) => set("intended_audience", e.target.value)} />
+        <TextField label="Estimated reach" hint="About how many HCPs it would reach." type="number" min={1} value={f.estimated_reach} onChange={(e) => set("estimated_reach", e.target.value)} />
+        {library && (
+          <label className="inline-flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={f.target_all_specialties} onChange={(e) => set("target_all_specialties", e.target.checked)} /> Targets all specialties
+          </label>
+        )}
+      </fieldset>
+      <fieldset>
+        <legend className="text-sm font-medium text-ink">Classification</legend>
+        <div className="mt-2 flex flex-wrap gap-4 text-sm">
+          {(["educational", "promotional"] as const).map((k) => (
+            <label key={k} className="inline-flex items-center gap-2">
+              <input type="radio" name="classification" checked={f.classification === k} onChange={() => set("classification", k)} />
+              {k === "educational" ? "Educational (names no product)" : "Promotional (about a product)"}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {f.classification === "promotional" && (
+        <label className="block text-sm font-medium text-ink">
+          Product
+          <select
+            className="mt-1.5 h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm"
+            value={f.product_id}
+            required
+            onChange={(e) => set("product_id", e.target.value)}
+          >
+            <option value="">Choose a product from the catalogue</option>
+            {(catalogue.data ?? []).map((p: Json) => (
+              <option key={p.product_id} value={p.product_id}>
+                {p.name} · approved in {p.approvals.filter((a: Json) => a.status === "approved").map((a: Json) => a.country).join(", ") || "no country yet"}
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 block text-[13px] font-normal text-ink-subtle">
+            MLR approves it only for countries where the product is approved.
+          </span>
+        </label>
+      )}
       <TextArea
         label="HCP-facing wording"
         hint="Exactly what the HCP will read. After approval nobody can change it; a change is a new version reviewed again. No links or placeholders."
@@ -205,8 +406,15 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
           </label>
           <label className="text-sm font-medium text-ink">
             Specialty
-            <select className="mt-1.5 h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm" value={f.specialty} onChange={(e) => set("specialty", e.target.value)}>
-              <option value="">Any specialty</option>
+            <select
+              className="mt-1.5 h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm"
+              value={f.target_all_specialties && !f.specialty ? "__all__" : f.specialty}
+              onChange={(e) =>
+                setF((x) => ({ ...x, specialty: e.target.value === "__all__" ? "" : e.target.value, target_all_specialties: e.target.value === "__all__" }))
+              }
+            >
+              <option value="">Choose</option>
+              <option value="__all__">All specialties</option>
               {o.specialties.map((s: Json) => (
                 <option key={s.code} value={s.code}>{s.label}</option>
               ))}
@@ -236,6 +444,30 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
             <Button variant="ghost" className="self-end" aria-label={`Remove claim ${n + 1}`} onClick={() => set("claims", f.claims.filter((_, i) => i !== n))}>
               <Trash2 className="h-4 w-4" aria-hidden />
             </Button>
+            {(initial?.attachments ?? []).length > 0 && (
+              <fieldset className="sm:col-span-3">
+                <legend className="text-[13px] font-medium text-ink">Supporting files</legend>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                  {(initial?.attachments ?? []).map((a: Json) => (
+                    <label key={a.id} className="inline-flex items-center gap-2 text-[13px]">
+                      <input
+                        type="checkbox"
+                        checked={(c.evidence ?? []).includes(a.id)}
+                        onChange={() =>
+                          set(
+                            "claims",
+                            f.claims.map((x, i) =>
+                              i === n ? { ...x, evidence: (x.evidence ?? []).includes(a.id) ? (x.evidence ?? []).filter((v) => v !== a.id) : [...(x.evidence ?? []), a.id] } : x,
+                            ),
+                          )
+                        }
+                      />
+                      {a.file_name} <span className="text-ink-subtle">({a.kind})</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
           </div>
         ))}
         <Button variant="secondary" size="sm" onClick={() => set("claims", [...f.claims, { text: "", reference: "" }])}>
@@ -248,7 +480,9 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
       {o && (
         <fieldset>
           <legend className="text-sm font-medium text-ink">Where it may be used</legend>
-          <p className="text-[13px] text-ink-subtle">Leave all unticked for no country restriction. HCPs elsewhere will not receive it.</p>
+          <p className="text-[13px] text-ink-subtle">
+            Tick every country it is cleared for, or add regions below. Nothing ticked means it is used nowhere.
+          </p>
           <div className="mt-2 grid max-h-44 grid-cols-2 gap-x-4 gap-y-1 overflow-y-auto rounded-lg border border-line p-3 sm:grid-cols-3">
             {o.countries.map((c: Json) => (
               <label key={c.code} className="inline-flex items-center gap-2 text-sm">
@@ -256,6 +490,7 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
               </label>
             ))}
           </div>
+          <RegionPicker value={f.jurisdictions} onChange={(v) => set("jurisdictions", v)} />
         </fieldset>
       )}
       <div className="flex flex-wrap gap-2">
@@ -982,6 +1217,7 @@ export default function ContentDetail() {
               </span>
             </div>
           </Card>
+          <ReviewContext context={c.context} />
           <Card title="For MLR review">
             <dl className="space-y-4 text-sm">
               <div>
@@ -995,6 +1231,7 @@ export default function ContentDetail() {
                           <span className={cx("block text-[13px]", x.reference ? "text-ink-subtle" : "text-bad")}>
                             {x.reference ? `Reference: ${x.reference}` : "No reference"}
                           </span>
+                          <ClaimEvidence c={c} claim={x} />
                         </li>
                       ))}
                     </ol>
@@ -1005,7 +1242,9 @@ export default function ContentDetail() {
               </div>
               <div>
                 <dt className="font-semibold text-ink">Product or medicine</dt>
-                <dd className="text-ink-muted">{c.product ?? "General material (no product named)"}</dd>
+                <dd className="text-ink-muted">
+                  {c.classification === "promotional" ? "Promotional" : "Educational"} · {c.product ?? "no product named"}
+                </dd>
               </div>
               <div>
                 <dt className="font-semibold text-ink">Indication</dt>
@@ -1022,6 +1261,8 @@ export default function ContentDetail() {
             </dl>
           </Card>
           {c.changes.length > 0 && <ChangesCard c={c} />}
+          <ContentFiles c={c} editable={Boolean(c.actions.edit)} reviewer={reviewer} onDone={(d) => refresh(d)} />
+          {c.care_clearances && <CareClearancePanel c={c} onDone={(d) => refresh(d)} />}
           <Card title="Version history" description="Each version of this material and the MLR decisions on it, oldest first.">
             <VersionTimeline versions={c.versions} reviews={c.reviews} current={c.content_id} />
           </Card>
@@ -1078,6 +1319,7 @@ export default function ContentDetail() {
                           <span className={cx("block text-[13px]", x.reference ? "text-ink-subtle" : "text-bad")}>
                             {x.reference ? `Reference: ${x.reference}` : "No reference"}
                           </span>
+                          <ClaimEvidence c={c} claim={x} />
                         </li>
                       ))}
                     </ol>
@@ -1088,7 +1330,9 @@ export default function ContentDetail() {
               </div>
               <div>
                 <dt className="font-semibold text-ink">Product or medicine</dt>
-                <dd className="text-ink-muted">{c.product ?? "General material (no product named)"}</dd>
+                <dd className="text-ink-muted">
+                  {c.classification === "promotional" ? "Promotional" : "Educational"} · {c.product ?? "no product named"}
+                </dd>
               </div>
               <div>
                 <dt className="font-semibold text-ink">Indication</dt>
@@ -1105,6 +1349,7 @@ export default function ContentDetail() {
             </dl>
           </Card>
           {c.changes.length > 0 && <ChangesCard c={c} />}
+          <ContentFiles c={c} editable={Boolean(c.actions.edit)} reviewer={reviewer} onDone={(d) => refresh(d)} />
       </div>
       )}
       {!reviewer && (

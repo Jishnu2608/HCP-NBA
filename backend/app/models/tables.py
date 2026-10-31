@@ -10,11 +10,12 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
 
@@ -576,6 +577,150 @@ class Consent(Base):
 # --- Content and MLR ----------------------------------------------------------
 
 
+class Product(Base):
+    """A product in the catalogue (BIZ-02). Promotional content names one; whether it may be
+    promoted is decided per country by `product_approval` (no row: not approved). Maintained
+    by Compliance. `synthetic` marks invented demo products."""
+
+    __tablename__ = "product"
+
+    product_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    therapy_area: Mapped[str] = mapped_column(String(64))
+    indication: Mapped[str] = mapped_column(Text)
+    synthetic: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Read with the product, so the delivery gates need no query of their own.
+    approvals: Mapped[list["ProductApproval"]] = relationship(lazy="selectin", viewonly=True)
+
+
+class ProductApproval(Base):
+    """A product's regulatory status in one country (and, later, region): approved, pending or
+    not approved, with the reference it rests on. Approval in one country never implies
+    another."""
+
+    __tablename__ = "product_approval"
+    __table_args__ = (
+        UniqueConstraint("product_id", "country", "region", name="uq_product_approval"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[str] = mapped_column(ForeignKey("product.product_id"), index=True)
+    country: Mapped[str] = mapped_column(String(8))
+    region: Mapped[str | None] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(16))
+    reference: Mapped[str | None] = mapped_column(String(200))
+    recorded_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AttachmentBlob(Base):
+    """File bytes for the POC's database attachment store (app/storage), addressed by their
+    SHA-256. Business logic never reads this table: it goes through the store interface, so an
+    object-storage adapter can replace it."""
+
+    __tablename__ = "attachment_blob"
+
+    storage_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ContentAttachment(Base):
+    """A file attached to one content version (BIZ-02). A version's attachments change only
+    while it is a draft; a new version copies the references. `sha256` is checked against the
+    stored bytes on every read, so approved material can be shown to be unchanged."""
+
+    __tablename__ = "content_attachment"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    content_id: Mapped[str] = mapped_column(ForeignKey("content.content_id"), index=True)
+    file_name: Mapped[str] = mapped_column(String(200))
+    media_type: Mapped[str] = mapped_column(String(100))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    storage_key: Mapped[str] = mapped_column(String(64))
+    # "material" (what HCPs may open with approved content) or "evidence" (supports claims;
+    # internal to the author and MLR). Claims name the files supporting them (BIZ-06).
+    kind: Mapped[str] = mapped_column(String(16), default="material", server_default="material")
+    uploaded_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class CareClearance(Base):
+    """The hospital's clinical, legal and governance clearance of a patient-content version for
+    one place (BIZ-11). Separate from MLR approval: patient content is distributed only where a
+    clearance covers the patient's country or region. Recorded on the hospital's behalf, with
+    the approving body and its reference; a clearance is revoked, never edited."""
+
+    __tablename__ = "care_clearance"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    content_id: Mapped[str] = mapped_column(ForeignKey("content.content_id"), index=True)
+    country: Mapped[str] = mapped_column(String(8))
+    region: Mapped[str | None] = mapped_column(String(8))
+    decision: Mapped[str] = mapped_column(String(16))
+    authority: Mapped[str] = mapped_column(String(200))
+    reference: Mapped[str | None] = mapped_column(String(200))
+    recorded_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    revoked_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+
+
+class Territory(Base):
+    """A sales territory: a country, or a region of one (BIZ-11). `territory_id` is the place's
+    code ("US-CA", "IN-MH", or "US" for a whole country)."""
+
+    __tablename__ = "territory"
+
+    territory_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    country: Mapped[str] = mapped_column(String(8))
+    region: Mapped[str | None] = mapped_column(String(8))
+    name: Mapped[str | None] = mapped_column(String(120))
+
+
+class RepTerritory(Base):
+    """A representative covers a territory. HCP ownership stays in `rep_hcp`."""
+
+    __tablename__ = "rep_territory"
+
+    rep_user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), primary_key=True)
+    territory_id: Mapped[str] = mapped_column(
+        ForeignKey("territory.territory_id"), primary_key=True
+    )
+
+
+class CrossTerritoryRequest(Base):
+    """A request for a representative from outside an HCP's territory to engage them (BIZ-11):
+    raised by the HCP (naming a territory) or by the representative (with a reason), decided
+    by an administrator. Approval lets that one representative propose approved content and
+    book meetings for that HCP until `expires_at`; it never changes who owns the HCP, and every
+    content, product, jurisdiction and contact gate still applies."""
+
+    __tablename__ = "cross_territory_request"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    hcp_id: Mapped[str] = mapped_column(ForeignKey("hcp.hcp_id"), index=True)
+    territory_id: Mapped[str] = mapped_column(ForeignKey("territory.territory_id"))
+    requested_by_user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    rep_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"), index=True)
+    reason: Mapped[str] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    decided_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(String(1000))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    owner_seen_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Content(Base):
     __tablename__ = "content"
 
@@ -618,6 +763,21 @@ class Content(Base):
     # "possibly_minor" (wording or formatting only, flagged for a light MLR confirmation) or
     # "material" (full review), with the fields that changed.
     editor_user_ids: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
+    # BIZ-02: promotional (names a catalogue product, promotable only where that product is
+    # approved) or educational (never names a product).
+    classification: Mapped[str] = mapped_column(
+        String(16), default="educational", server_default="educational"
+    )
+    product_id: Mapped[str | None] = mapped_column(ForeignKey("product.product_id"), index=True)
+    product_ref: Mapped["Product | None"] = relationship(lazy="selectin", viewonly=True)
+    care_clearances: Mapped[list["CareClearance"]] = relationship(lazy="selectin", viewonly=True)
+    # MLR review context (BIZ-06): internal to the author and MLR, never shown to an HCP or to
+    # other representatives. Target specialty is `specialty`, or every specialty when
+    # `target_all_specialties` (a deliberate choice).
+    purpose: Mapped[str | None] = mapped_column(Text)
+    intended_audience: Mapped[str | None] = mapped_column(String(500))
+    estimated_reach: Mapped[int | None] = mapped_column(Integer)
+    target_all_specialties: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     revision_kind: Mapped[str | None] = mapped_column(String(16))
     changed_fields: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
 
@@ -641,6 +801,8 @@ class ContentReview(Base):
     # `feedback` is what the representative reads; `comment` stays internal to Compliance.
     feedback: Mapped[str | None] = mapped_column(Text)
     comment: Mapped[str | None] = mapped_column(Text)
+    # The attachment set the decision covered: [{id, file_name, sha256}] (BIZ-02).
+    attachments: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True))
     ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     # When the content's author first saw this decision (drives their menu count).
     seen_by_author_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -820,6 +982,9 @@ class HcpTask(Base):
     hcp_response: Mapped[str | None] = mapped_column(String(16))
     hcp_responded_at: Mapped[datetime | None] = mapped_column(DateTime)
     hcp_response_note: Mapped[str | None] = mapped_column(String(500))
+    # A meeting's approved pitch: the content version the representative will present, whose
+    # materials the HCP can open while it stays usable for them (BIZ-02).
+    pitch_content_id: Mapped[str | None] = mapped_column(ForeignKey("content.content_id"))
     outcome: Mapped[str | None] = mapped_column(String(16))
     outcome_reason: Mapped[str | None] = mapped_column(String(24))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime)

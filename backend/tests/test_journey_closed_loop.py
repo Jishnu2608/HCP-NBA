@@ -342,7 +342,7 @@ def _send_to(client, db, reon, channel="portal") -> Interaction:
         target_id=reon["pid"],
         action="refill_nudge",
         channel=channel,
-        content_id=_content(db, channel),
+        content_id=_content(db, channel, clear_in="GB"),
         therapy_id=reon["therapy"],
         status=NbaStatus.APPROVED,
     )
@@ -362,10 +362,10 @@ def make_nba(**fields) -> Nba:
     )  # fmt: skip
 
 
-def _content(db, channel):
+def _content(db, channel, clear_in=None):
     from app.models import Content
 
-    return next(
+    cid = next(
         c.content_id
         for c in db.scalars(
             select(Content).where(
@@ -377,6 +377,9 @@ def _content(db, channel):
         )
         if channel in c.channels
     )
+    if clear_in:
+        clear_for(db, cid, clear_in)
+    return cid
 
 
 def test_inbox_refill_uses_the_same_checks(env, reon):
@@ -728,3 +731,25 @@ def test_no_reported_medication_or_stopped_therapy_reaches_the_engine(env, reon)
     assert all(t.review_status == "confirmed" for t in pop.therapies[reon["pid"]])
     assert date.today() - clock.today() in (timedelta(0), timedelta(days=1), timedelta(days=-1))
     assert db.scalar(select(PatientTherapy).where(PatientTherapy.id == reon["therapy"]))
+
+
+def clear_for(db, content_id: str, country: str) -> None:
+    """Content cleared for a country and, for patient content, the hospital's clearance there
+    (default deny, BIZ-11): these test patients live in the UK, the synthetic content is US."""
+    from app.models import CareClearance, Content
+
+    c = db.get(Content, content_id)
+    if country not in (c.jurisdictions or []):
+        c.jurisdictions = [*(c.jurisdictions or []), country]
+    if c.audience == "PATIENT" and not any(x.country == country for x in c.care_clearances):
+        db.add(
+            CareClearance(
+                content_id=content_id,
+                country=country,
+                decision="cleared",
+                authority="Test hospital governance",
+                reference="TEST-1",
+            )
+        )
+    db.commit()
+    db.expire(c)
