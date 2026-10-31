@@ -228,6 +228,8 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "interactions": "@interaction",
         "open_nba": "@recommendation_summary",
         "panel_adherence": D.PENDING_REVIEW,  # group adherence of consenting patients
+        # Fixed text saying care data is not shared with pharma users (BIZ-03).
+        "panel_adherence_disabled": D.DETERMINISTIC_ONLY,
         "sources": D.RESTRICTED,  # upstream identity records
         "contact_window": "@contact_window",
         "open_work": "@hcp_task",

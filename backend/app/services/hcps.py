@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app import panel_adherence, pipeline, unify
 from app.clinical import hcps as hcp_records
 from app.commercial import contact, tasks
-from app.core import clock, rbac
+from app.core import clock, institution, rbac
 from app.core.permissions import Permission, can_any
 from app.models import Hcp, HcpTask, User
 from app.models.enums import TargetType
@@ -52,6 +52,7 @@ def panel(db: Session, h: Hcp) -> PanelAdherence:
 def hcp_profile(db: Session, user: User, hcp_id: str) -> HcpProfile:
     h = scoped_hcp(db, user, hcp_id)
     today = clock.get_today(db)
+    shared = institution.sharing(db, "care_data_for_pharma")
     return HcpProfile(
         hcp_id=h.hcp_id,
         npi=h.npi,
@@ -73,8 +74,10 @@ def hcp_profile(db: Session, user: User, hcp_id: str) -> HcpProfile:
         features=out.features_out(db, TargetType.HCP, hcp_id, today),
         interactions=common.history(db, TargetType.HCP, hcp_id, reader=user),
         open_nba=common.open_recommendation(db, TargetType.HCP, hcp_id),
-        # De-identified group adherence of consenting patients (suppressed below the minimum).
-        panel_adherence=panel(db, h),
+        # De-identified group adherence of consenting patients (suppressed below the minimum),
+        # only when the institution has recorded the basis for sharing care data (BIZ-03).
+        panel_adherence=panel(db, h) if shared else None,
+        panel_adherence_disabled=None if shared else institution.DISABLED_SHARING_TEXT,
         # Upstream records resolved to this profile (synthetic identity-resolution feeds).
         sources=HcpSources(**unify.for_hcp(db, h)),
         # When the contact limits allow the next touch, and the open commercial work.

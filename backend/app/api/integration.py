@@ -25,6 +25,9 @@ def field_map(_: User = Depends(exporters)) -> dict:
     return {
         "fields": crm.field_map(),
         "statuses": list(crm.HANDED_OFF),
+        # The HCP-work feed (?feed=hcp_work): requests, follow-ups and meetings.
+        "hcp_work_fields": crm.field_map(crm.HCP_WORK_FIELDS),
+        "hcp_work_statuses": list(crm.HCP_WORK_STATUSES),
         "max_rows": crm.MAX_ROWS,
         "max_range_days": crm.MAX_RANGE_DAYS,
         "default_range_days": crm.DEFAULT_RANGE_DAYS,
@@ -39,19 +42,22 @@ def export_records(
     until: date | None = None,
     limit: int = Query(1000),
     format: Literal["json", "csv"] = "json",
+    feed: Literal["recommendations", "hcp_work"] = "recommendations",
     user: User = Depends(exporters),
     db: Session = Depends(get_db),
 ) -> dict | Response:
-    """Approved recommendations in the reader's scope, with delivery and outcome. Read-only;
+    """Approved recommendations in the reader's scope, with delivery, outcome and what the HCP
+    did next; or, with `feed=hcp_work`, the HCP requests, follow-ups and meetings. Read-only;
     every call is audited (parameters and row count, never the rows)."""
     today = clock.get_today(db)
     try:
-        params = crm.validate(target_type, record_status, since, until, limit, today)
+        params = crm.validate(target_type, record_status, since, until, limit, today, feed)
     except crm.ExportError as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": "invalid_export", "message": str(exc)}
         ) from exc
-    rows = crm.records(db, user, params)
+    work = params.feed == "hcp_work"
+    rows = crm.hcp_work_records(db, user, params) if work else crm.records(db, user, params)
     audit.record(
         db,
         "crm_export",
@@ -61,6 +67,7 @@ def export_records(
         actor_role=user.role,
         detail={
             "format": format,
+            "feed": params.feed,
             "target_type": params.target_type,
             "status": params.status,
             "since": params.since.isoformat(),
@@ -72,11 +79,12 @@ def export_records(
     db.commit()
     if format == "csv":
         return Response(
-            crm.to_csv(rows),
+            crm.to_csv(rows, crm.HCP_WORK_FIELD_NAMES if work else crm.FIELD_NAMES),
             media_type="text/csv; charset=utf-8",
             headers={
                 "Content-Disposition": (
-                    f'attachment; filename="nba-handoff-{params.since}-{params.until}.csv"'
+                    f'attachment; filename="nba-handoff-{"hcp-work-" if work else ""}'
+                    f'{params.since}-{params.until}.csv"'
                 )
             },
         )
@@ -85,6 +93,7 @@ def export_records(
         "until": params.until,
         "count": len(rows),
         "truncated": len(rows) == params.limit,
-        "fields": crm.FIELD_NAMES,
+        "feed": params.feed,
+        "fields": crm.HCP_WORK_FIELD_NAMES if work else crm.FIELD_NAMES,
         "records": rows,
     }

@@ -195,9 +195,15 @@ def test_new_version_supersedes_old_and_engine_stops_using_it(env):
         call(env, "mlr", "PATCH", f"/api/content/{v2['content_id']}", json=body).status_code == 200
     )
     call(env, "mlr", "POST", f"/api/content/{v2['content_id']}/submit")
-    call(
+    # Four-eyes (BIZ-12): the reviewer who wrote the version cannot approve it; another does.
+    own = call(
         env, "mlr", "POST", f"/api/content/{v2['content_id']}/review",
         json={"decision": "approve", **ALL_OK},
+    )  # fmt: skip
+    assert own.status_code == 403 and code(own) == "four_eyes"
+    call(
+        env, "mlr2", "POST", f"/api/content/{v2['content_id']}/review",
+        json={"decision": "approve", "take_over": True, **ALL_OK},
     )  # fmt: skip
     db.refresh(old)
     db.refresh(nba)
@@ -453,6 +459,8 @@ def test_demo_reset_keeps_governance_and_seeds_no_reviewer():
         select(User.id).where(User.username == "rep01")
     )
     assert review.reviewer_user_id == new_reviewer.id and review.feedback == "Add risk text."
+    # The four-eyes editor list follows the rebuilt accounts too (BIZ-12).
+    assert kept.editor_user_ids == [db.scalar(select(User.id).where(User.username == "rep01"))]
     assert (
         db.scalar(
             select(AuditLog).where(AuditLog.action == "content_changes_requested")

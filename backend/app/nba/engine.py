@@ -12,7 +12,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import audit, panel_adherence, pipeline
-from app.core import clock
+from app.core import clock, institution
 from app.features import engagement as eng
 from app.features.adherence import Adherence, compute_adherence, coverage_intervals
 from app.features.population import Population, load_population
@@ -586,6 +586,11 @@ def run_cycle(db: Session, pop: Population | None = None) -> CycleResult:
     settings = pipeline.engine_settings(db)
     stats: Counter = Counter()
     stats["expired_superseded"] = _expire_superseded(db)
+    # The institution's domains and data sharing (BIZ-03): a switched-off domain gets no
+    # recommendations, and no data crosses between the domains unless recorded.
+    care_on, pharma_on = institution.enabled(db, "care"), institution.enabled(db, "pharma")
+    care_for_pharma = institution.sharing(db, "care_data_for_pharma")
+    pharma_for_care = institution.sharing(db, "pharma_data_for_care")
 
     cycle = EngineCycle(as_of_date=pop.as_of)
     db.add(cycle)
@@ -607,7 +612,7 @@ def run_cycle(db: Session, pop: Population | None = None) -> CycleResult:
     contexts: dict[str, PatientContext] = {}
     by_patient: dict[str, list[Candidate]] = {}
     holdout_config = settings["holdout"]
-    for pid in pop.patients:
+    for pid in pop.patients if care_on else ():
         if (TargetType.PATIENT, pid) in in_flight:
             stats["patient_in_flight"] += 1
             continue
@@ -663,7 +668,8 @@ def run_cycle(db: Session, pop: Population | None = None) -> CycleResult:
             withheld=decision.withheld,
             eligible=c.eligible,
         )
-        reasons = _before_timing(reasons, prescriber_context(pop, ctx.therapy))
+        if pharma_for_care:
+            reasons = _before_timing(reasons, prescriber_context(pop, ctx.therapy))
         priority = ctx.risk.score * max(c.p_outcome, 0.01)
         _persist(
             db, cycle, decision, reasons, scheduled_for, timing_note, priority,
@@ -674,7 +680,7 @@ def run_cycle(db: Session, pop: Population | None = None) -> CycleResult:
     # HCPs.
     states = {hcp_id: eng.hcp_state(pop, hcp_id) for hcp_id in pop.hcps}
     by_hcp: dict[str, list[Candidate]] = {}
-    for hcp_id in pop.hcps:
+    for hcp_id in pop.hcps if pharma_on else ():
         if (TargetType.HCP, hcp_id) in in_flight:
             stats["hcp_in_flight"] += 1
             continue
@@ -684,7 +690,7 @@ def run_cycle(db: Session, pop: Population | None = None) -> CycleResult:
             stats["hcp_followup_pending"] += 1
             continue
         by_hcp[hcp_id] = hcp_candidates(pop, hcp_id, states[hcp_id], settings)
-    panels = hcp_panels(pop, settings, by_hcp)
+    panels = hcp_panels(pop, settings, by_hcp) if care_for_pharma else {}
     score_hcp_candidates(db, pop, [c for cs in by_hcp.values() for c in cs], settings, panels)
 
     for hcp_id, candidates in by_hcp.items():

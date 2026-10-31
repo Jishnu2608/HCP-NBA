@@ -6,6 +6,15 @@ import { BentoCard } from "../layout";
 /** HCP 360: how this HCP's patients are getting on with their medicines, as a de-identified
  *  group of consenting patients only (GET /api/hcps/:id → panel_adherence). Never a patient,
  *  never a group below the minimum size. */
+/** Care data for pharma users is off until the institution records a basis (BIZ-03). */
+export function PanelAdherenceOff({ text }: { text: string }) {
+  return (
+    <BentoCard span="wide" icon={<ShieldCheck />} title="Patient adherence context: not shared">
+      <p className="text-sm text-ink-muted">{text}</p>
+    </BentoCard>
+  );
+}
+
 export function PanelAdherenceCard({ panel }: { panel: Json }) {
   const rows: Json[] = panel.measures;
   const shown = rows.filter((r) => !r.suppressed);

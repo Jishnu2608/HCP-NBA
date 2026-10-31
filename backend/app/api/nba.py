@@ -15,7 +15,7 @@ from app.core.permissions import Permission, can
 from app.core.pii import PatientViewer
 from app.engagement import delivery
 from app.llm import service as drafting
-from app.models import Content, Interaction, MessageDraft, Nba, Patient, User
+from app.models import AuditLog, Content, Interaction, MessageDraft, Nba, Patient, User
 from app.models.enums import Channel, NbaStatus, Outcome, PatientOrigin, TargetType
 from app.models.tables import utcnow
 from app.nba import gates
@@ -248,6 +248,18 @@ def approve(
             d.is_selected = d.id == body.draft_id
     nba.status = NbaStatus.APPROVED
     nba.reviewed_by_user_id, nba.reviewed_ts = user.id, utcnow()
+    # A representative approving their own proposal needs no second approver (owner decision
+    # 2026-10-31, BIZ-10): the content's MLR approval and every gate were checked just above.
+    # The audit row says so.
+    proposer = (
+        db.scalar(
+            select(AuditLog.actor_user_id).where(
+                AuditLog.action == "nba_proposed_by_rep", AuditLog.nba_id == nba.id
+            )
+        )
+        if nba.origin == "rep"
+        else None
+    )
     audit.record(
         db,
         "nba_approved",
@@ -259,6 +271,7 @@ def approve(
         compliance_ok=True,
         consent_ok=True,
         reason="Approved after gate re-check",
+        detail={"origin": nba.origin, "self_approved": proposer == user.id},
     )
     db.commit()
     return out.nba_detail(db, nba, clock.get_today(db), viewer=PatientViewer(db, user))

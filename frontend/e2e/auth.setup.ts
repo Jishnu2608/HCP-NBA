@@ -3,6 +3,7 @@
 // screen). The MLR reviewer is not seeded: the invitation the test server created is accepted
 // in the browser (form, agreements, on-screen code), which is itself the reviewer journey (J3).
 import fs from "node:fs";
+import path from "node:path";
 import { test as setup, expect } from "@playwright/test";
 import { AUTH_DIR, EXPECTED, PERSONAS, authFile, devCode, enterCode, tickAll } from "./fixtures";
 import type { Persona } from "./fixtures";
@@ -56,4 +57,37 @@ setup("reviewer accepts the invitation in the browser (J3)", async ({ page }) =>
   await acceptTermsIfAsked(page);
   await expect(page).toHaveURL(/\/content$/);
   await page.context().storageState({ path: authFile("reviewer") });
+});
+
+// A second reviewer (BIZ-12 four-eyes): invited by the first reviewer, as the product requires
+// (the administrator cannot invite reviewers), and onboarded in the browser. Saved apart from
+// the personas so the per-persona sweeps are unchanged.
+setup("first reviewer invites a second reviewer (four-eyes)", async ({ browser }) => {
+  const c = credentials();
+  const inviter = await browser.newContext({ baseURL: c.base_url, storageState: authFile("reviewer") });
+  const csrf = (await inviter.cookies()).find((k) => k.name === "nba_csrf")?.value ?? "";
+  const sent = await inviter.request.post("/api/invitations", {
+    data: { email: c.reviewer2_email, role: "compliance" },
+    headers: { "X-CSRF-Token": csrf },
+  });
+  expect(sent.status()).toBe(201);
+  const link: string = (await sent.json()).dev_link;
+  await inviter.close();
+  const context = await browser.newContext({ baseURL: c.base_url });
+  const page = await context.newPage();
+  await page.goto(new URL(link).pathname);
+  await page.getByLabel("Full name").fill("Sam Second-Reviewer");
+  await page.getByLabel("Date of birth").fill("1986-07-08");
+  await page.getByLabel(/^password/i).fill(c.reviewer2_password);
+  await page.getByLabel(/^confirm password/i).fill(c.reviewer2_password);
+  await page.getByLabel(/country of residence/i).selectOption("US");
+  await page.getByLabel(/^state/i).selectOption({ index: 1 });
+  await tickAll(page);
+  await page.getByRole("button", { name: /accept and continue/i }).click();
+  await enterCode(page, await devCode(page));
+  await page.getByRole("button", { name: /verify and continue/i }).click();
+  await acceptTermsIfAsked(page);
+  await expect(page).toHaveURL(/\/content$/);
+  await context.storageState({ path: path.join(AUTH_DIR, "reviewer2.json") });
+  await context.close();
 });

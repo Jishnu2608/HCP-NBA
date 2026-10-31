@@ -26,6 +26,7 @@ export const P = {
   MODELS_READ: "models:read",
   ENGINE_OPERATE: "engine:operate",
   CONFIG_MANAGE: "config:manage",
+  INSTITUTION_MANAGE: "institution:manage",
   USER_MANAGE: "user:manage",
   USER_DELETE: "user:delete",
   PATIENT_CARE_MANAGE: "patient:care:manage",

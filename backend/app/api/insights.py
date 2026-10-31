@@ -10,15 +10,17 @@ each behind the permission of the page it serves and limited to the caller's own
   /api/insights/simulation  the simulation loop (synthetic world)    engine:operate
 """
 
-from fastapi import APIRouter, Depends
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
 from app.api.me import own_hcp_id, own_patient_id
 from app.core import clock
 from app.core.db import get_db
-from app.core.permissions import Permission
-from app.insights import care, hcp, mlr, ops, patient, rep, simulation
+from app.core.permissions import Permission, can
+from app.insights import care, commercial, hcp, mlr, ops, patient, rep, simulation
 from app.models import User
 from app.models.tables import utcnow
 
@@ -35,16 +37,22 @@ def patient_insights(
 
 @router.get("/hcp")
 def hcp_insights(
-    user: User = Depends(require_permission(Permission.SELF_CONSULTATIONS_MANAGE)),
+    user: User = Depends(
+        require_permission(Permission.SELF_CONSULTATIONS_MANAGE, Permission.SELF_COMMERCIAL_INBOX)
+    ),
     db: Session = Depends(get_db),
 ) -> dict:
+    """An HCP's own figures: consultations (care) and what representatives delivered (pharma),
+    each only while its domain is enabled (BIZ-03)."""
     hcp_id = own_hcp_id(user)
+    care = can(user, Permission.SELF_CONSULTATIONS_MANAGE)
+    pharma = can(user, Permission.SELF_COMMERCIAL_INBOX)
     return {
-        "workload": hcp.consultation_workload(db, hcp_id),
-        "response_times": hcp.response_times(db, hcp_id),
-        "streak": hcp.answered_streak(db, hcp_id),
-        "by_product": hcp.deliveries_by_product(db, hcp_id),
-        "per_week": hcp.consults_per_week(db, hcp_id, clock.get_today(db)),
+        "workload": hcp.consultation_workload(db, hcp_id) if care else None,
+        "response_times": hcp.response_times(db, hcp_id) if care else None,
+        "streak": hcp.answered_streak(db, hcp_id) if care else None,
+        "by_product": hcp.deliveries_by_product(db, hcp_id) if pharma else None,
+        "per_week": hcp.consults_per_week(db, hcp_id, clock.get_today(db)) if care else None,
     }
 
 
@@ -109,6 +117,23 @@ def operations_insights(
         "active_users": ops.active_users(db, today),
         "audit_heatmap": ops.audit_heatmap(db, today),
     }
+
+
+@router.get("/commercial")
+def commercial_insights(
+    since: date | None = None,
+    until: date | None = None,
+    user: User = Depends(require_permission(Permission.NBA_REVIEW_HCP, Permission.HCP_READ_ALL)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Engagement measures and the MR time-saved estimate (insights/commercial.py): a
+    representative's own work, or every representative's for an administrator."""
+    try:
+        return commercial.overview(db, user, since, until)
+    except commercial.RangeError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": "invalid_range", "message": str(exc)}
+        ) from exc
 
 
 @router.get("/simulation")

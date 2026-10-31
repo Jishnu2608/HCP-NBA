@@ -19,7 +19,7 @@ from app.clinical import hcps as hcp_records
 from app.commercial import hcp_contact, tasks
 from app.core import clock, ratelimit, rbac
 from app.core.db import get_db
-from app.core.permissions import Permission
+from app.core.permissions import Permission, can
 from app.core.pii import PatientViewer
 from app.engagement import delivery
 from app.models import (
@@ -363,6 +363,9 @@ def _me(user: User) -> tuple[str, str]:
     """The single record this account is linked to. Never taken from the request."""
     if user.patient_id is not None:
         return TargetType.PATIENT, user.patient_id
+    if user.hcp_id is not None and not can(user, Permission.SELF_COMMERCIAL_INBOX):
+        # An HCP's delivered material is pharma data (BIZ-03).
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "The pharma business part is not enabled.")
     return TargetType.HCP, own_hcp_id(user)
 
 
@@ -420,7 +423,7 @@ def answer_content(
     from app.commercial import tasks as hcp_tasks
     from app.engagement import delivery
 
-    if not user.hcp_id:
+    if not user.hcp_id or not can(user, Permission.SELF_COMMERCIAL_INBOX):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
     i = db.get(Interaction, interaction_id)
     if (
@@ -464,7 +467,7 @@ def ask_about_content(
     reviewers (who see the HCP without identity) and the representative who sent it."""
     from app.content import governance
 
-    if not user.hcp_id:
+    if not user.hcp_id or not can(user, Permission.SELF_COMMERCIAL_INBOX):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
     i = db.get(Interaction, interaction_id)
     if (
@@ -817,7 +820,6 @@ def answer_consultation(
 def attention(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     """Counts for the menu: work waiting for this account, by what it may do. A role learns
     that something arrived without having to know which page to open."""
-    from app.core.permissions import can
 
     counts: dict[str, int] = {}
     if can(user, Permission.PATIENT_CARE_MANAGE):
@@ -844,7 +846,8 @@ def attention(user: User = Depends(get_current_user), db: Session = Depends(get_
                 CareRequest.status == CareRequestStatus.AWAITING_HCP,
             )
         )
-    if can(user, Permission.SELF_INBOX) and (user.patient_id or user.hcp_id):
+    commercial = user.hcp_id and can(user, Permission.SELF_COMMERCIAL_INBOX)
+    if can(user, Permission.SELF_INBOX) and (user.patient_id or commercial):
         target_type, target_id = _me(user)
         # A patient's messages; for an HCP, what their representative delivered (the
         # "Medical representative" tab), kept apart from consultations (the inbox).

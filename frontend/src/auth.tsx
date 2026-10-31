@@ -24,6 +24,8 @@ export interface User {
   verification_source: "invitation" | "system" | null;
   /** What this account must accept before the server serves anything else. */
   pending_consents: string[];
+  /** The domain this account works in, when the institution has switched it off (BIZ-03). */
+  domain_disabled?: "care" | "pharma" | null;
 }
 
 export const ROLE_LABEL: Record<Role, string> = {

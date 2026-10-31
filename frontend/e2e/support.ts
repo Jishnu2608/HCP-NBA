@@ -14,6 +14,8 @@ export interface Credentials {
   reviewer_email: string;
   reviewer_password: string;
   reviewer_invite: string;
+  reviewer2_email: string;
+  reviewer2_password: string;
   db_path: string;
 }
 

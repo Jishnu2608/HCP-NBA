@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CommercialMeasures } from "./CommercialMeasures";
 import { CalendarClock, CalendarPlus, CheckCircle2, ClipboardList, Hand, Send, XCircle } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -766,6 +767,7 @@ export default function HcpWork() {
         }
       />
       <RepInsights onView={setView} />
+      <CommercialMeasures />
     </>
   );
 }

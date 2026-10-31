@@ -101,6 +101,13 @@ def test_hcp_profile_is_typed_scoped_and_carries_no_patient_ids(env):
     mine = list(db.scalars(select(RepHcp.hcp_id).where(RepHcp.rep_user_id == rep.id)))
     profile = hcps.hcp_profile(db, rep, mine[0])
     assert isinstance(profile, HcpProfile)
+    # Care data for pharma users is off by default (BIZ-03).
+    assert profile.panel_adherence is None and profile.panel_adherence_disabled
+    from app.models import InstitutionSetting
+
+    db.add(InstitutionSetting(key="care_data_for_pharma", value=True, reason="Test basis."))
+    db.flush()
+    profile = hcps.hcp_profile(db, rep, mine[0])
     assert "PAT_" not in profile.panel_adherence.model_dump_json()
     for row in profile.panel_adherence.measures:
         assert row.suppressed or row.patients >= profile.panel_adherence.min_cohort

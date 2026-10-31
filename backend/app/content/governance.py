@@ -9,8 +9,24 @@ superseding expires the open recommendations that would have delivered it.
 
 Every transition is validated here and audited with the version, the status before and after
 and the account that acted. The API only maps requests onto these functions.
+
+Governance rules (owner decisions 2026-10-31, BIZ-12):
+
+- Four-eyes: an account that wrote a version (opened it, edited it) never approves it, not even
+  with a light confirmation. Another reviewer does.
+- A new version is compared with the one it revises when it is submitted. Only wording or
+  formatting changes in the title or body, small enough to be a correction, are flagged
+  "possibly_minor"; anything else (claims, indication, safety, evidence, labelling, audience,
+  channels, jurisdiction, product, or larger wording changes) is "material". The flag is a hint:
+  MLR decides. A possibly minor version is approved only by MLR's explicit one-click
+  confirmation ("confirm_minor"), which keeps the approval end date of the version it revises;
+  MLR can instead review it in full. Nothing is ever approved automatically.
+- The approved version stays deliverable while its next version is in review, until that one is
+  approved (or the approved one expires or is withdrawn).
 """
 
+import difflib
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -84,6 +100,7 @@ DECISION_STATUS = {
     "reject": MlrStatus.REJECTED,
     "withdraw": MlrStatus.WITHDRAWN,
     "request_revision": MlrStatus.APPROVED,  # stays deliverable until a new version is approved
+    "confirm_minor": MlrStatus.APPROVED,
 }
 DECISION_AUDIT = {
     "approve": "content_approved",
@@ -91,7 +108,18 @@ DECISION_AUDIT = {
     "reject": "content_rejected",
     "withdraw": "content_withdrawn",
     "request_revision": "content_revision_requested",
+    "confirm_minor": "content_minor_revision_confirmed",
 }
+# The fields a version carries forward to the next (and compares with it).
+VERSION_FIELDS = (
+    "title", "body", "audience", "action_type", "topic", "measure", "specialty", "channels",
+    "claims", "indication", "safety_info", "labelling_note", "jurisdictions", "product",
+)  # fmt: skip
+# Only these may change in a possibly minor revision, and only a little.
+MINOR_FIELDS = ("title", "body")
+MINOR_MAX_CHANGED_CHARS = 20
+MINOR_MIN_SIMILARITY = 0.95
+POSSIBLY_MINOR, MATERIAL = "possibly_minor", "material"
 
 
 def error(code: str, message: str, http: int = status.HTTP_409_CONFLICT, **extra) -> HTTPException:
@@ -120,6 +148,52 @@ def is_author(user: User, c: Content) -> bool:
     if c.origin == "library":
         return can(user, Permission.CONTENT_APPROVE)
     return c.author_user_id == user.id and can(user, Permission.CONTENT_PROPOSE)
+
+
+def _edited_by(c: Content, user: User) -> None:
+    """Records an account that wrote this version (four-eyes)."""
+    editors = list(c.editor_user_ids or [])
+    if user.id not in editors:
+        c.editor_user_ids = [*editors, user.id]
+
+
+def wrote(user: User, c: Content) -> bool:
+    return user.id in (c.editor_user_ids or [])
+
+
+def _small_text_change(before: str | None, after: str | None) -> bool:
+    """A correction, not a rewording: whitespace-only, or a few characters with the same
+    numbers (a changed figure is never a typo fix)."""
+    before, after = before or "", after or ""
+    if " ".join(before.split()) == " ".join(after.split()):
+        return True
+    if re.findall(r"\d+(?:[.,]\d+)?", before) != re.findall(r"\d+(?:[.,]\d+)?", after):
+        return False
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    changed = sum(
+        max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in matcher.get_opcodes() if op != "equal"
+    )
+    return changed <= MINOR_MAX_CHANGED_CHARS and matcher.ratio() >= MINOR_MIN_SIMILARITY
+
+
+def classify_revision(previous: Content, c: Content) -> tuple[str, list[str]]:
+    """How a new version differs from the one it revises. A hint for MLR, never a decision."""
+    changed = [f for f in VERSION_FIELDS if getattr(previous, f) != getattr(c, f)]
+    minor = all(
+        f in MINOR_FIELDS and _small_text_change(getattr(previous, f), getattr(c, f))
+        for f in changed
+    )
+    return (POSSIBLY_MINOR if minor else MATERIAL), changed
+
+
+def light_review_basis(db: Session, c: Content) -> Content | None:
+    """The approved, in-date version a possibly minor revision may be confirmed against."""
+    if c.revision_kind != POSSIBLY_MINOR or not c.previous_id:
+        return None
+    previous = db.get(Content, c.previous_id)
+    if previous is None or previous.mlr_status != MlrStatus.APPROVED or is_expired(previous):
+        return None
+    return previous
 
 
 def _audit(db: Session, user: User | None, action: str, c: Content, previous: str | None, **extra):
@@ -277,6 +351,7 @@ def create_draft(db: Session, user: User, body: dict) -> Content:
         origin="submitted",
         author_user_id=user.id,
         mlr_status=MlrStatus.DRAFT,
+        editor_user_ids=[user.id],
         **fields,
     )
     db.add(c)
@@ -304,6 +379,7 @@ def update_draft(db: Session, user: User, c: Content, body: dict) -> Content:
         }
     for key, value in fields.items():
         setattr(c, key, value)
+    _edited_by(c, user)
     _audit(db, user, "content_draft_updated", c, c.mlr_status)
     return c
 
@@ -323,7 +399,19 @@ def submit(db: Session, user: User, c: Content) -> Content:
         )
     previous = c.mlr_status
     c.mlr_status, c.submitted_at, c.review_owner_user_id = MlrStatus.PENDING, utcnow(), None
-    _audit(db, user, "content_submitted", c, previous)
+    _edited_by(c, user)
+    revised = db.get(Content, c.previous_id) if c.previous_id else None
+    if revised is not None:
+        c.revision_kind, c.changed_fields = classify_revision(revised, c)
+    _audit(
+        db,
+        user,
+        "content_submitted",
+        c,
+        previous,
+        revision_kind=c.revision_kind,
+        changed_fields=c.changed_fields,
+    )
     return c
 
 
@@ -355,15 +443,9 @@ def revise(db: Session, user: User, c: Content) -> Content:
         origin=c.origin,
         author_user_id=c.author_user_id if c.origin == "submitted" else None,
         mlr_status=MlrStatus.DRAFT,
-        **{
-            k: getattr(c, k)
-            for k in (
-                "title", "body", "audience", "action_type", "topic", "measure", "specialty",
-                "channels", "claims", "indication", "safety_info", "labelling_note",
-                "jurisdictions", "product",
-            )
-        },
-    )  # fmt: skip
+        editor_user_ids=[user.id],
+        **{k: getattr(c, k) for k in VERSION_FIELDS},
+    )
     db.add(new)
     db.flush()
     _audit(db, user, "content_revision_opened", new, None, revises=c.content_id)
@@ -453,7 +535,7 @@ def _refusal(c: Content, decision: str) -> HTTPException:
 
 
 ALLOWED = {
-    MlrStatus.PENDING: ("approve", "request_changes", "reject"),
+    MlrStatus.PENDING: ("approve", "confirm_minor", "request_changes", "reject"),
     MlrStatus.APPROVED: ("withdraw", "request_revision"),
 }
 
@@ -500,6 +582,26 @@ def decide(
                 owner_user_id=owner,
             )
         claim_review(db, reviewer, c, take_over=True)
+    if decision in ("approve", "confirm_minor") and wrote(reviewer, c):
+        raise error(
+            "four_eyes",
+            f"You wrote {label(c)}, so another reviewer must approve it.",
+            403,
+        )
+    basis = None
+    if decision == "confirm_minor":
+        basis = light_review_basis(db, c)
+        if basis is None:
+            raise error(
+                "full_review_required",
+                f"{label(c)} needs a full review: "
+                + (
+                    "the system flagged material changes."
+                    if c.revision_kind == MATERIAL
+                    else "a light confirmation applies only to a possibly minor revision of an "
+                    "approved, in-date version."
+                ),
+            )
     views = {
         name: _perspective(raw, name)
         for name, raw in zip(PERSPECTIVES, (medical, legal, regulatory), strict=True)
@@ -530,6 +632,14 @@ def decide(
                 "reject instead.",
                 422,
             )
+    elif decision == "confirm_minor":
+        missing = missing_for_review(c)
+        if missing:
+            raise error(
+                "incomplete_submission",
+                "This version cannot be approved without " + ", ".join(missing) + ".",
+                422,
+            )
     elif not feedback:
         raise error(
             "feedback_required",
@@ -545,10 +655,14 @@ def decide(
     previous = c.mlr_status
     today = clock.get_today(db)
     extra: dict[str, Any] = {}
-    if decision == "approve":
+    if decision in ("approve", "confirm_minor"):
         c.mlr_status = MlrStatus.APPROVED
         c.effective_date = today
-        c.expiry_date = today + timedelta(days=APPROVAL_VALID_DAYS)
+        # A light confirmation carries no new full review, so it keeps the end date of the
+        # approval it corrects.
+        c.expiry_date = (
+            basis.expiry_date if basis is not None else today + timedelta(days=APPROVAL_VALID_DAYS)
+        )
         c.approved_by_user_id = reviewer.id
         superseded = [
             v
@@ -571,6 +685,9 @@ def decide(
                 recommendations_expired=expired,
             )
         extra["supersedes"] = [o.content_id for o in superseded]
+        if basis is not None:
+            extra["light_review_of"] = basis.content_id
+            extra["changed_fields"] = c.changed_fields
     elif decision == "withdraw":
         c.mlr_status = MlrStatus.WITHDRAWN
         c.withdrawn_reason = feedback
@@ -830,7 +947,11 @@ def snapshot(db: Session) -> dict:
         rows = []
         for obj in db.scalars(select(model)):
             row = {c.name: getattr(obj, c.name) for c in model.__table__.columns}
-            rows.append({"row": row, "emails": {c: emails.get(row[c]) for c in columns}})
+            item = {"row": row, "emails": {c: emails.get(row[c]) for c in columns}}
+            if model is Content:
+                # The four-eyes editor list holds account ids too (BIZ-12).
+                item["editor_emails"] = [emails.get(i) for i in row.get("editor_user_ids") or []]
+            rows.append(item)
         saved[model.__tablename__] = rows
     return saved
 
@@ -842,6 +963,7 @@ def restore_content(saved: dict) -> list[Content]:
         row = dict(item["row"])
         for column in _USER_COLUMNS[Content]:
             row[column] = None
+        row["editor_user_ids"] = None
         rows.append(Content(**row))
     return rows
 
@@ -854,6 +976,8 @@ def restore_records(db: Session, saved: dict) -> None:
         c = db.get(Content, item["row"]["content_id"])
         for column, email in item["emails"].items():
             setattr(c, column, ids.get(email))
+        editors = [ids[e] for e in item.get("editor_emails", []) if e in ids]
+        c.editor_user_ids = editors or None
     message_ids: dict[int, int] = {}
     for model in (ContentReview, ContentMessage, ContentMessageRead):
         for item in saved.get(model.__tablename__, []):

@@ -31,7 +31,7 @@ import { ChannelTable, HistoryList, OpenNba } from "./Patients";
 import { specialtyText } from "./HealthForms";
 import { AiArtifactPanel } from "./AiArtifact";
 import { EngagePanel } from "./HcpWork";
-import { PanelAdherenceCard, SourcesCard } from "./HcpContext";
+import { PanelAdherenceCard, PanelAdherenceOff, SourcesCard } from "./HcpContext";
 import { ContactPreferencesPanel } from "./ContactPreferences";
 import { useAuth } from "../auth";
 import { P } from "../permissions";
@@ -88,7 +88,9 @@ export function HcpList() {
       cell: (h) => (
         <div className="ml-auto flex w-28 items-center gap-2">
           <Meter value={(h.value_score ?? 0) / 100} label="Value score" className="flex-1" />
-          <span className="tabular w-7 text-right font-semibold text-ink">{h.value_score?.toFixed(0)}</span>
+          <span className="tabular w-7 text-right font-semibold text-ink" title={h.origin === "synthetic" ? "Synthetic value score" : undefined}>
+            {h.value_score?.toFixed(0)}
+          </span>
         </div>
       ),
     },
@@ -108,7 +110,7 @@ export function HcpList() {
     <>
       <PageHeader
         title="Healthcare professionals"
-        subtitle="Segments combine prescribing volume with how often each HCP engages. Highest value first."
+        subtitle="Segments combine prescribing volume with how often each HCP engages. Highest value first. Prescribing volumes and value scores of the demo population are synthetic, not real prescribing or sales data."
       />
       <Toolbar>
         <p className="text-sm text-ink-subtle">
@@ -211,9 +213,15 @@ export function HcpProfile() {
       />
 
       <KpiGrid>
-        <Stat label="Value score" value={`${h.value_score?.toFixed(0) ?? "—"} / 100`} hint="prescribing volume and engagement" icon={<Award className="h-4 w-4" aria-hidden />} tone="brand" />
         <Stat
-          label="Prescriptions per year"
+          label={h.origin === "synthetic" ? "Value score (synthetic)" : "Value score"}
+          value={`${h.value_score?.toFixed(0) ?? "—"} / 100`}
+          hint={h.origin === "synthetic" ? "synthetic prescribing volume and engagement; not real performance" : "not rated: no prescribing data recorded"}
+          icon={<Award className="h-4 w-4" aria-hidden />}
+          tone="brand"
+        />
+        <Stat
+          label={h.origin === "synthetic" ? "Prescriptions per year (synthetic)" : "Prescriptions per year"}
           value={h.origin === "invited" ? "Not recorded" : num(h.rx_volume_annual)}
           hint={h.npi ? `NPI ${h.npi} (synthetic)` : "Registered HCP: no prescribing data"}
           icon={<FileText className="h-4 w-4" aria-hidden />}
@@ -302,6 +310,7 @@ export function HcpProfile() {
         )}
 
         {h.panel_adherence && <PanelAdherenceCard panel={h.panel_adherence} />}
+        {!h.panel_adherence && h.panel_adherence_disabled && <PanelAdherenceOff text={h.panel_adherence_disabled} />}
         {h.sources && <SourcesCard sources={h.sources} />}
 
         {can(P.HCP_CONTACT_RECORD) && (

@@ -24,9 +24,13 @@ import {
   TextField,
 } from "../ui";
 import type { Column } from "../ui";
+import { P } from "../permissions";
+import { InstitutionSettings } from "./InstitutionSettings";
 import { SimulationCharts } from "./SimulationCharts";
 
 const CONFIG_HELP: Record<string, string> = {
+  mr_time_saved_minutes:
+    "Minutes per unit of work, manual and with the platform, for the six activities of the MR time-saved estimate. Initial illustrative estimates; replace them with the customer's measured values.",
   pdc_window_days: "Rolling window, in days, for proportion of days covered.",
   pdc_threshold: "Days-covered level counted as adherent.",
   risk_weights: "Points each driver can add to the 0-100 adherence risk score.",
@@ -202,7 +206,7 @@ async function runJob(path: string, body?: Json): Promise<Json> {
 export default function Admin() {
   const client = useQueryClient();
   const toast = useToast();
-  const { adopt } = useAuth();
+  const { adopt, can } = useAuth();
   const config = useQuery({ queryKey: ["config"], queryFn: () => api("/admin/config") });
   const cycles = useQuery({ queryKey: ["cycles"], queryFn: () => api<Json[]>("/admin/cycles") });
   const [result, setResult] = useState<{ label: string; data: Json } | null>(null);
@@ -436,6 +440,7 @@ export default function Admin() {
         </Card>
       )}
 
+      {can(P.INSTITUTION_MANAGE) && <InstitutionSettings />}
       <Card
         flush
         className="mt-6"

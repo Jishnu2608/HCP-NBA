@@ -613,6 +613,13 @@ class Content(Base):
     withdrawn_reason: Mapped[str | None] = mapped_column(Text)
     # The product or medicine the material is about (free text in the POC).
     product: Mapped[str | None] = mapped_column(String(120))
+    # Content governance (BIZ-12): the accounts that wrote this version (four-eyes: none of
+    # them approves it), and, for a new version, how it differs from the one it revises:
+    # "possibly_minor" (wording or formatting only, flagged for a light MLR confirmation) or
+    # "material" (full review), with the fields that changed.
+    editor_user_ids: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
+    revision_kind: Mapped[str | None] = mapped_column(String(16))
+    changed_fields: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class ContentReview(Base):
@@ -990,6 +997,21 @@ class EngineConfig(Base):
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[Any] = mapped_column(JSON)
+    updated_ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class InstitutionSetting(Base):
+    """How this deployment's institutional customer uses the platform (BIZ-03, owner decisions
+    2026-10-31): which domains are enabled (care, pharma) and whether data may cross between
+    them. One institution per deployment for the POC; a future tenant key would join `key`.
+    Every change carries the administrator's reason and is audited (core/institution.py)."""
+
+    __tablename__ = "institution_setting"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON)
+    reason: Mapped[str | None] = mapped_column(String(500))
+    updated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     updated_ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 

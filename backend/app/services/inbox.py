@@ -38,6 +38,9 @@ def owner(user: User) -> tuple[str, str]:
     if user.patient_id is not None:
         return TargetType.PATIENT, user.patient_id
     if user.hcp_id is not None:
+        if not can(user, Permission.SELF_COMMERCIAL_INBOX):
+            # An HCP's delivered material is pharma data (BIZ-03).
+            raise Forbidden("The pharma business part is not enabled.")
         return TargetType.HCP, user.hcp_id
     raise NoRecord("No record is linked to this account yet. Ask an administrator.")
 

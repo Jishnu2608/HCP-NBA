@@ -174,8 +174,26 @@ def test_hcp_without_a_us_state_gets_no_area_figure():
         assert all(r["suppressed"] for r in rows)
 
 
+def share_care_data(db) -> None:
+    """Care data for pharma users is off by default (BIZ-03); these tests check what it shows
+    once the institution has recorded a basis."""
+    from app.models import InstitutionSetting
+
+    if db.get(InstitutionSetting, "care_data_for_pharma") is None:
+        db.add(InstitutionSetting(key="care_data_for_pharma", value=True, reason="Test basis."))
+        db.commit()
+
+
 def test_engine_explains_panel_signal_and_never_names_a_patient(env):
     _, db, _ = env
+    latest = db.scalar(select(EngineCycle).order_by(EngineCycle.id.desc()))
+    # Off by default: no care data in HCP scoring.
+    assert latest.stats.get("hcp_panel_signal", 0) == 0
+    share_care_data(db)
+    from app import cycle
+
+    cycle.run(db)
+    db.commit()
     latest = db.scalar(select(EngineCycle).order_by(EngineCycle.id.desc()))
     assert latest.stats.get("hcp_panel_signal", 0) > 0
     nbas = db.scalars(
@@ -195,6 +213,7 @@ def test_engine_explains_panel_signal_and_never_names_a_patient(env):
 def test_hcp_360_shows_deidentified_panel_and_rep_scope_holds(env):
     _, db, _ = env
     mine = rep_hcp_ids(db)
+    share_care_data(db)
     body = call(env, "rep", "GET", f"/api/hcps/{mine[0]}").json()
     panel = body["panel_adherence"]
     assert panel["min_cohort"] == 11 and len(panel["measures"]) == 3

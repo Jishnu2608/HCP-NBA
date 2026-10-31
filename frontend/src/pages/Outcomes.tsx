@@ -3,6 +3,7 @@
 // /api/analytics/* with its sample size; observed, estimated and compared numbers are labelled
 // as such, and small groups are never shown as rates.
 import { useQuery } from "@tanstack/react-query";
+import { CommercialMeasures } from "./CommercialMeasures";
 import { Beaker, BrainCircuit, FlaskConical, Gauge, Info, ListChecks, Target, TrendingUp } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -32,7 +33,7 @@ import type { Column } from "../ui";
 import { BentoCard, BentoGrid } from "../layout";
 import { Sparkline } from "../charts";
 
-type Tab = "measures" | "learning" | "models" | "holdout";
+type Tab = "measures" | "learning" | "models" | "holdout" | "commercial";
 
 /** "61% (n = 240)", or why there is no rate. */
 function Rate({ figure, n, minN }: { figure: Json | null | undefined; n?: number; minN?: number }) {
@@ -73,6 +74,8 @@ export function OutcomesPage() {
           { value: "holdout", label: "Holdout" },
         ] as Array<{ value: Tab; label: string }>)
       : []),
+    // Pharma engagement and the MR time-saved estimate (BIZ-09), for whoever reads every HCP.
+    ...(can(P.HCP_READ_ALL) ? ([{ value: "commercial", label: "Commercial" }] as Array<{ value: Tab; label: string }>) : []),
   ];
   return (
     <>
@@ -93,6 +96,7 @@ export function OutcomesPage() {
       {tab === "learning" && analyst && <Learning />}
       {tab === "models" && analyst && <Models />}
       {tab === "holdout" && analyst && <Holdout />}
+      {tab === "commercial" && can(P.HCP_READ_ALL) && <CommercialMeasures />}
     </>
   );
 }

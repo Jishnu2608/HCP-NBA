@@ -52,6 +52,15 @@ def patient_filter(user: User, column) -> ColumnElement[bool]:
 
 
 def nba_filter(user: User) -> ColumnElement[bool]:
+    """Recommendations the user may see, never those of a domain the institution switched off
+    (BIZ-03): care holds patient recommendations, pharma HCP recommendations."""
+    off = getattr(user, "disabled_domains", ()) or ()
+    hidden = [t for d, t in (("care", TargetType.PATIENT), ("pharma", TargetType.HCP)) if d in off]
+    base = _nba_scope(user)
+    return and_(base, Nba.target_type.not_in(hidden)) if hidden else base
+
+
+def _nba_scope(user: User) -> ColumnElement[bool]:
     if can(user, P.NBA_READ_ALL):
         return true()
     clauses = []

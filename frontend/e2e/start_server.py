@@ -102,6 +102,10 @@ def main() -> int:
         "reviewer_email": reviewer,
         "reviewer_password": f"E2e-{secrets.token_urlsafe(12)}7",
         "reviewer_invite": links[0],
+        # A second reviewer, invited by the first in the browser setup, so content four-eyes
+        # (BIZ-12: whoever wrote a version never approves it) can be exercised.
+        "reviewer2_email": "reviewer2.e2e@example.org",
+        "reviewer2_password": f"E2e-{secrets.token_urlsafe(12)}7",
         # Where this run's data lives: the tests refuse destructive steps unless it is here.
         "db_path": str(database.resolve()),
     }

@@ -32,13 +32,15 @@ CHANNEL_LABEL = {
     Channel.PHONE: "phone call",
     Channel.REP_VISIT: "in-person visit",
 }
+# Rated segments come from the synthetic demo population's prescribing volumes (BIZ-09): the
+# wording says so, so a synthetic figure never reads as real prescribing.
 SEGMENT_LABEL = {
-    "high_value_engaged": "high-volume prescriber who engages regularly",
-    "high_value_dormant": "high-volume prescriber who rarely engages",
-    "medium_value_engaged": "mid-volume prescriber who engages regularly",
-    "medium_value_dormant": "mid-volume prescriber who rarely engages",
-    "low_value_engaged": "lower-volume prescriber who engages regularly",
-    "low_value_dormant": "lower-volume prescriber who rarely engages",
+    "high_value_engaged": "high synthetic prescribing volume, engages regularly",
+    "high_value_dormant": "high synthetic prescribing volume, rarely engages",
+    "medium_value_engaged": "mid synthetic prescribing volume, engages regularly",
+    "medium_value_dormant": "mid synthetic prescribing volume, rarely engages",
+    "low_value_engaged": "lower synthetic prescribing volume, engages regularly",
+    "low_value_dormant": "lower synthetic prescribing volume, rarely engages",
     # Invited HCPs: prescribing volume not recorded.
     "unrated_engaged": "prescribing volume not recorded, engages regularly",
     "unrated_dormant": "prescribing volume not recorded, rarely engages",

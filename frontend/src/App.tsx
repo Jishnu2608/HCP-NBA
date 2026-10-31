@@ -19,6 +19,7 @@ import { AppErrorBoundary, ErrorScreen } from "./pages/ErrorPage";
 import Invite from "./pages/Invite";
 import LegalPage from "./pages/LegalPage";
 import Reaccept from "./pages/Reaccept";
+import DomainOff from "./pages/DomainOff";
 
 const RestrictedPrivacy = lazy(() => import("./pages/Privacy"));
 import Login from "./pages/Login";
@@ -559,6 +560,12 @@ export default function App() {
       );
     }
     return <Reaccept />;
+  }
+
+  // The institution switched off the only domain this account works in (BIZ-03): the server
+  // refuses its pages; this explains why instead of showing errors.
+  if (user.domain_disabled) {
+    return <DomainOff domain={user.domain_disabled} />;
   }
 
   return (

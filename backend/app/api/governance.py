@@ -18,6 +18,7 @@ from app.api.schemas import StrictBody
 from app.auth.repository import SqlUserRepository
 from app.auth.service import account_out
 from app.auth.sessions import sessions
+from app.core import institution
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.engine_config import DEFAULTS, get_config, set_config, validate_value
@@ -51,6 +52,23 @@ class ResetBody(StrictBody):
 
 class ConfigValue(StrictBody):
     value: Any
+
+
+institution_managers = require_permission(Permission.INSTITUTION_MANAGE)
+
+
+class DomainSwitch(StrictBody):
+    care: bool | None = None
+    pharma: bool | None = None
+
+
+class InstitutionChange(StrictBody):
+    domains: DomainSwitch | None = None
+    care_data_for_pharma: bool | None = None
+    pharma_data_for_care: bool | None = None
+    # Why; for turning sharing on, the documented legal, contractual, consent and governance
+    # basis. Required for every change.
+    reason: str | None = Field(default=None, max_length=500)
 
 
 @router.get("/audit")
@@ -340,3 +358,33 @@ def bulk_send(
     manual approval."""
     body = body or BulkSendBody()
     return _queued(db, "bulk_send", user, {"limit": body.limit})
+
+
+# --- Institution settings (BIZ-03) -----------------------------------------------------------
+
+
+@router.get("/admin/institution")
+def institution_settings(
+    _: User = Depends(institution_managers), db: Session = Depends(get_db)
+) -> dict:
+    """Enabled domains and data sharing between them, with who last changed each and why."""
+    return institution.view(db)
+
+
+@router.put("/admin/institution")
+def change_institution_settings(
+    body: InstitutionChange,
+    user: User = Depends(institution_managers),
+    db: Session = Depends(get_db),
+) -> dict:
+    changes: dict[str, Any] = {
+        k: v
+        for k, v in (("care_data_for_pharma", body.care_data_for_pharma),
+                     ("pharma_data_for_care", body.pharma_data_for_care))
+        if v is not None
+    }  # fmt: skip
+    if body.domains is not None:
+        changes["domains"] = {k: v for k, v in body.domains.model_dump().items() if v is not None}
+    result = institution.update(db, user, changes, body.reason)
+    db.commit()
+    return result

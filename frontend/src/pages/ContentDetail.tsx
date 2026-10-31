@@ -56,7 +56,15 @@ const DECISION: Record<string, { label: string; tone: "ok" | "warn" | "bad" | "n
   reject: { label: "Rejected", tone: "bad" },
   withdraw: { label: "Withdrawn", tone: "bad" },
   request_revision: { label: "Revision requested", tone: "warn" },
+  confirm_minor: { label: "Minor revision confirmed", tone: "ok" },
 };
+// Field names a revision can change, in words (BIZ-12).
+const FIELD_WORDS: Record<string, string> = {
+  title: "title", body: "wording", claims: "claims", indication: "indication", safety_info: "safety information",
+  labelling_note: "labelling note", jurisdictions: "countries", channels: "channels", specialty: "specialty",
+  measure: "condition", action_type: "kind", topic: "topic", audience: "audience", product: "product",
+};
+const fieldWords = (fields: string[]) => fields.map((f) => FIELD_WORDS[f] ?? f).join(", ") || "nothing";
 const PERSPECTIVES = [
   { key: "medical", label: "Medical", hint: "Accuracy, claim support, benefits and risks, safety" },
   { key: "legal", label: "Legal", hint: "Misleading wording, legal risk, disclaimers" },
@@ -287,7 +295,7 @@ export function NewContent() {
 
 /* ------------------------------------------------------------------ MLR decision panel */
 
-function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => void }) {
+export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => void }) {
   const [views, setViews] = useState<Record<string, { verdict: string; note: string }>>({});
   const [feedback, setFeedback] = useState("");
   const [comment, setComment] = useState("");
@@ -333,6 +341,31 @@ function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => void })
         </Alert>
       )}
       <ErrorNote error={decide.error ?? claim.error} className="mb-4" />
+      {pending && c.four_eyes && (
+        <Alert tone="info" className="mb-4" title="You wrote this version">
+          Another reviewer must approve it (four-eyes). You can still request changes or reject it.
+        </Alert>
+      )}
+      {pending && c.revision?.kind === "possibly_minor" && (
+        <Alert tone="info" className="mb-4" title="Flagged as a possibly minor revision">
+          <p>
+            Changed: {fieldWords(c.revision.changed_fields)}. The system flags small corrections; you decide.
+            {c.revision.light_review_of
+              ? ` Confirming it approves this version with the end date of ${c.revision.light_review_of}'s approval; otherwise review it in full below.`
+              : " The version it corrects is no longer approved and in date, so it needs the full review below."}
+          </p>
+          {allowed.includes("confirm_minor") && (
+            <Button className="mt-3" size="sm" variant="primary" busy={decide.isPending} onClick={() => decide.mutate({ decision: "confirm_minor", take_over: Boolean(ownedByOther) })}>
+              <CheckCircle2 className="h-4 w-4" aria-hidden /> Confirm minor revision
+            </Button>
+          )}
+        </Alert>
+      )}
+      {pending && c.revision?.kind === "material" && (
+        <Alert tone="warn" className="mb-4" title="Material changes: full review">
+          Changed: {fieldWords(c.revision.changed_fields)}.
+        </Alert>
+      )}
       {pending && (
         <div className="space-y-4">
           {PERSPECTIVES.map((p) => (
@@ -441,6 +474,7 @@ const VERSION_DECISION: Record<string, string> = {
   reject: "Rejected",
   withdraw: "Withdrawn",
   request_revision: "New version requested",
+  confirm_minor: "Minor revision confirmed",
 };
 
 /** The lineage as a path: each version, then the decisions taken on it, so a reviewer sees

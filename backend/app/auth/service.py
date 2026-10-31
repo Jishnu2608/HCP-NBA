@@ -26,7 +26,14 @@ from app.auth.sessions import Decoy, sessions
 from app.clinical import activity
 from app.core import age, jurisdiction, ratelimit
 from app.core.config import get_settings
-from app.core.permissions import PUBLIC_SIGNUP_ROLE, ROLE_HOME, Permission, can, permissions_for
+from app.core.permissions import (
+    PUBLIC_SIGNUP_ROLE,
+    ROLE_DOMAIN,
+    ROLE_HOME,
+    Permission,
+    can,
+    effective_permissions,
+)
 from app.core.security import fingerprint, hash_password, needs_rehash, verify_password
 from app.legal import consents
 from app.mail.templates import account_exists_email, password_changed_email
@@ -64,12 +71,24 @@ def account_out(user: User, db: Session | None = None) -> dict:
     never included. With a database session, `pending_consents` lists what the account
     must accept before the API serves anything else."""
     extra = {"pending_consents": consents.pending(db, user)} if db is not None else {}
+    if db is not None:
+        from app.core import institution
+
+        # The institution's enabled domains narrow the permissions (BIZ-03); the client hides
+        # what is switched off, and the API refuses it regardless.
+        settings = institution.current(db)
+        user.disabled_domains = frozenset(d for d, on in settings["domains"].items() if not on)
+        domain = ROLE_DOMAIN.get(user.role)
+        extra |= {
+            "institution": settings,
+            "domain_disabled": domain if domain in user.disabled_domains else None,
+        }
     return extra | {
         "id": user.id,
         "name": user.display_name,
         "email": user.email,
         "role": user.role,
-        "permissions": sorted(permissions_for(user.role)),
+        "permissions": sorted(effective_permissions(user)),
         "home": ROLE_HOME.get(user.role, "/"),
         "hcp_id": user.hcp_id,
         "patient_id": user.patient_id,

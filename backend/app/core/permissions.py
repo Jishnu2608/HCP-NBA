@@ -43,6 +43,9 @@ class Permission(StrEnum):
     MODELS_READ = "models:read"
     ENGINE_OPERATE = "engine:operate"
     CONFIG_MANAGE = "config:manage"
+    # The institutional customer's settings (core/institution.py, BIZ-03): which domains are
+    # enabled and whether data may cross between them, each change with a stated reason.
+    INSTITUTION_MANAGE = "institution:manage"
     USER_MANAGE = "user:manage"
     # Permanently delete a patient account and the patient's own data (patients only).
     USER_DELETE = "user:delete"
@@ -144,6 +147,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.MODELS_READ,
             P.ENGINE_OPERATE,
             P.CONFIG_MANAGE,
+            P.INSTITUTION_MANAGE,
             P.USER_MANAGE,
             P.USER_DELETE,
             P.AUDIT_READ_IDENTIFIED,
@@ -298,12 +302,72 @@ ROLE_HOME: dict[str, str] = {
 }
 
 
+# The domain each permission belongs to (BIZ-03). A permission in neither set is platform-wide
+# (accounts, audit, engine, privacy, the shared recommendation and content views, whose data is
+# narrowed by domain in core/rbac.py). Content approval stays platform-wide until care content
+# gets its own hospital clearance (BIZ-11).
+CARE_PERMISSIONS = frozenset(
+    {
+        P.PATIENT_READ_ALL,
+        P.PATIENT_READ_ASSIGNED,
+        P.NBA_READ_PATIENT_ASSIGNED,
+        P.NBA_REVIEW_PATIENT,
+        P.CONTENT_READ_APPROVED_PATIENT,
+        P.PATIENT_CARE_MANAGE,
+        P.SELF_CONSENT_MANAGE,
+        P.SELF_PATIENTS_READ,
+        P.SELF_HEALTH_MANAGE,
+        P.SELF_REPORT_DOWNLOAD,
+        P.SELF_CONSULTATIONS_MANAGE,
+        P.INVITE_CARE_MANAGER,
+        P.INVITE_PATIENT,
+        P.AI_CASE_BRIEF,
+        P.AI_DECISION_TRACE,
+        P.AI_QUEUE_BRIEF,
+        P.AI_CYCLE_TIME,
+    }
+)
+PHARMA_PERMISSIONS = frozenset(
+    {
+        P.HCP_READ_ALL,
+        P.HCP_READ_ASSIGNED,
+        P.NBA_READ_HCP_ASSIGNED,
+        P.NBA_REVIEW_HCP,
+        P.CONTENT_READ_APPROVED_HCP,
+        P.CONTENT_PROPOSE,
+        P.SELF_COMMERCIAL_INBOX,
+        P.SELF_CONTACT_PREFERENCES,
+        P.SELF_MEETINGS,
+        P.HCP_CONTACT_RECORD,
+        P.INVITE_MEDICAL_REP,
+        P.AI_ENGAGEMENT_BRIEF,
+    }
+)
+DOMAIN_PERMISSIONS = {"care": CARE_PERMISSIONS, "pharma": PHARMA_PERMISSIONS}
+# Roles that work in one domain only: with that domain off, the account has nothing to do.
+ROLE_DOMAIN = {
+    Role.CARE_MANAGER: "care",
+    Role.PATIENT: "care",
+    Role.MEDICAL_REP: "pharma",
+}
+
+
 def permissions_for(role: str) -> frozenset[Permission]:
     return ROLE_PERMISSIONS.get(role, frozenset())
 
 
+def effective_permissions(user: User) -> frozenset[Permission]:
+    """The role's permissions less those of a domain this deployment has switched off. The
+    disabled domains are attached to the account for the request (api/deps.get_current_user);
+    an account loaded elsewhere keeps its role's permissions."""
+    perms = permissions_for(user.role)
+    for domain in getattr(user, "disabled_domains", ()) or ():
+        perms = perms - DOMAIN_PERMISSIONS[domain]
+    return perms
+
+
 def can(user: User, permission: Permission) -> bool:
-    return permission in permissions_for(user.role)
+    return permission in effective_permissions(user)
 
 
 def can_any(user: User, *permissions: Permission) -> bool:

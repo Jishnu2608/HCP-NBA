@@ -30,6 +30,7 @@ from app.models import (
 )
 from app.models.enums import MlrStatus, NbaStatus, TargetType
 from app.models.tables import utcnow
+from app.nba import gates
 from app.services import content as content_service
 from app.services import serializers as out
 
@@ -72,7 +73,9 @@ class Perspective(StrictBody):
 
 
 class ReviewBody(StrictBody):
-    decision: Literal["approve", "request_changes", "reject", "withdraw", "request_revision"]
+    decision: Literal[
+        "approve", "confirm_minor", "request_changes", "reject", "withdraw", "request_revision"
+    ]
     expected_status: str | None = None
     expected_version: int | None = None
     medical: Perspective | None = None
@@ -107,7 +110,10 @@ def _waiting_on(db: Session) -> dict[str, int]:
         )
     ):
         cid = withheld.get("content_id")
-        if cid:
+        # Only holds the content itself caused (MLR status, approval window, audience,
+        # channel, country). A better option held back by the person's consent or the contact
+        # limits is not waiting on content (finding 2026-10-31, BIZ-12).
+        if cid and any(gates.is_content_failure(f) for f in withheld.get("failures", [])):
             counts[cid] = counts.get(cid, 0) + 1
     today = clock.get_today(db)
     for cid in db.scalars(select(Nba.content_id).where(Nba.status == NbaStatus.BLOCKED)):
@@ -381,6 +387,12 @@ def content_detail(
         allowed.remove("request_revision")
     if c.mlr_status == MlrStatus.APPROVED and gov.is_expired(c) and "approve" in allowed:
         allowed.remove("approve")
+    if "confirm_minor" in allowed and gov.light_review_basis(db, c) is None:
+        allowed.remove("confirm_minor")
+    # Four-eyes: a reviewer who wrote this version cannot approve it in any form.
+    four_eyes = reviewer and gov.wrote(user, c)
+    if four_eyes:
+        allowed = [d for d in allowed if d not in ("approve", "confirm_minor")]
     open_version = next((v for v in lineage if v.mlr_status in gov.OPEN), None)
     result = {
         **summary(db, user, c, today, names),
@@ -390,6 +402,16 @@ def content_detail(
         "labelling_note": c.labelling_note,
         "jurisdiction_names": [COUNTRIES.get(j, j) for j in (c.jurisdictions or [])],
         "missing_for_review": gov.missing_for_review(c) if involved else [],
+        "revision": {
+            "kind": c.revision_kind,
+            "changed_fields": c.changed_fields or [],
+            "light_review_of": (
+                basis.content_id if (basis := gov.light_review_basis(db, c)) else None
+            ),
+        }
+        if involved and c.previous_id
+        else None,
+        "four_eyes": bool(four_eyes),
         "versions": [
             {
                 "content_id": v.content_id,

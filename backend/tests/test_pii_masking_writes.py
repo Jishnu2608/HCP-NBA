@@ -200,6 +200,7 @@ WRITE_ROUTES = {
     "POST /api/invitations/lookup",
     "POST /api/invitations/{invitation_id}/reissue",
     "POST /api/invitations/{invitation_id}/revoke",
+    "PUT /api/admin/institution",
     "PUT /api/me/board",
     "POST /api/me/care-requests",
     "POST /api/me/checkins/medication",

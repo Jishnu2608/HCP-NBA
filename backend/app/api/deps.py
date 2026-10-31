@@ -2,8 +2,9 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.auth.sessions import resolve_request
+from app.core import institution
 from app.core.db import get_db
-from app.core.permissions import Permission, can_any
+from app.core.permissions import ROLE_DOMAIN, Permission, can_any
 from app.legal import consents
 from app.models import User
 
@@ -23,6 +24,19 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     # information) are accepted, only reading them, accepting, privacy requests, export and
     # sign-out are possible. Enforced here, so no client can skip it.
     path = request.url.path
+    # The institution's switched-off domains (BIZ-03) narrow this account's permissions for the
+    # request; an account whose role works only in such a domain has nothing to do here.
+    user.disabled_domains = institution.disabled_domains(db)
+    domain = ROLE_DOMAIN.get(user.role)
+    if domain in user.disabled_domains and not path.startswith(ALLOWED_WHILE_PENDING):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {
+                "code": "domain_disabled",
+                "message": f"The {institution.DOMAIN_LABEL[domain].lower()} part of the platform "
+                "is not enabled for this institution.",
+            },
+        )
     if not path.startswith(ALLOWED_WHILE_PENDING) and consents.pending(db, user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,

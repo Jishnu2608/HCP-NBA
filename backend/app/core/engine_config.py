@@ -53,6 +53,18 @@ DEFAULTS: dict[str, Any] = {
     "holdout": {"enabled": False, "share": 0.10},
     # Scheduled engine cycle: once a day after this UTC hour. Off unless turned on.
     "auto_cycle": {"enabled": False, "hour_utc": 6},
+    # MR time-saved estimate (BIZ-09, insights/commercial.py): minutes per unit of work done
+    # manually and with the platform, for six activities. Initial illustrative estimates
+    # approved 2026-10-31, never measured results or benchmarks; a customer's measured values
+    # replace them here and are then labelled customer-measured.
+    "mr_time_saved_minutes": {
+        "find_hcps": {"manual": 20, "platform": 3},
+        "prepare_proposal": {"manual": 120, "platform": 60},
+        "find_material": {"manual": 15, "platform": 2},
+        "mlr_effort": {"manual": 45, "platform": 10},
+        "coordinate_meeting": {"manual": 25, "platform": 8},
+        "record_outcome": {"manual": 15, "platform": 4},
+    },
 }
 
 

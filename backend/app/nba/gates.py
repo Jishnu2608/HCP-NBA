@@ -166,5 +166,15 @@ def frequency_limited(failures: list[str]) -> bool:
     return any(f in FREQUENCY_CODES for f in failures)
 
 
+def is_content_failure(code: str) -> bool:
+    """A gate failure caused by the content itself (its MLR approval and what it is cleared
+    for), as opposed to the person's consent or the contact limits."""
+    return code.startswith(MLR_PREFIX) or code in (
+        "audience_mismatch",
+        "channel_not_allowed",
+        "jurisdiction_mismatch",
+    )
+
+
 def describe(failures: list[str]) -> str:
     return "; ".join(GATE_TEXT.get(f, f) for f in failures)

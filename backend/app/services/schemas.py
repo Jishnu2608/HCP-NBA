@@ -255,7 +255,10 @@ class HcpProfile(Contract):
     features: dict[str, Any] | None
     interactions: list[InteractionOut]
     open_nba: RecommendationSummary | None
-    panel_adherence: PanelAdherence
+    # Care data for pharma users is off unless the institution recorded a basis (BIZ-03):
+    # then `panel_adherence` is None and `panel_adherence_disabled` says why.
+    panel_adherence: PanelAdherence | None
+    panel_adherence_disabled: str | None = None
     sources: HcpSources
     contact_window: ContactWindow
     # Commercial work items (commercial/tasks.task_out).
