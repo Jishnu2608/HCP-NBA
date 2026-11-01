@@ -329,6 +329,7 @@ def test_product_travels_with_the_proposal(env):
         "action_type": "program_info", "channels": ["email"], "measure": "diabetes",
         "product": "Synthformin 500 mg", "claims": [{"text": "Pack contents", "reference": "S-9"}],
         "indication": "Adults with type 2 diabetes", "safety_info": "No efficacy claim.",
+        "jurisdictions": ["US"],  # default deny: material is submitted with a place (F-03)
         **REVIEW_CONTEXT,
     }  # fmt: skip
     c = call(env, "rep", "POST", "/api/content", json=proposal).json()

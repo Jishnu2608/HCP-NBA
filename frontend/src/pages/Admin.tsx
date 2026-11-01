@@ -297,7 +297,8 @@ export default function Admin() {
         >
           Recalculates adherence and segments, then regenerates recommendations and drafts for today. Refills the simulated population made on its own since the last run are added first.
           <span className="mt-2 block text-[13px] text-ink-subtle">
-            Send top {BULK_LIMIT} is a demo shortcut: each message still passes the safeguard re-check and is audited.
+            Send top {BULK_LIMIT} is a demo shortcut for patient recommendations: each message still passes the safeguard re-check and is
+            audited. HCP outreach is sent only by the HCP&rsquo;s own representative.
           </span>
           <ErrorNote error={preview.error} className="mt-3" />
           {sendPreview && (
@@ -305,7 +306,7 @@ export default function Admin() {
               {sendPreview.count ? (
                 <p className="text-[13px] font-medium text-ink">
                   Approve and send {num(sendPreview.count)} recommendation{sendPreview.count === 1 ? "" : "s"} now:{" "}
-                  {num(sendPreview.patients)} to patients, {num(sendPreview.hcps)} to HCPs. Each is re-checked against the
+                  all to patients. Each is re-checked against the
                   safeguards and audited; anything delivered cannot be recalled (only a demo reset restores the data).
                 </p>
               ) : (

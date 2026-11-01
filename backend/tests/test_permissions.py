@@ -113,6 +113,9 @@ def test_admin_has_every_staff_permission_except_content_approval():
     # Products and their approval per country are regulatory data kept by Compliance (owner
     # decision 2026-10-31, BIZ-02).
     content |= {P.PRODUCT_MANAGE}
+    # Originating and sending commercial HCP outreach is the representative's alone (owner
+    # decision 2026-11-01, F-02): the administrator reviews and may stop it, never sends it.
+    content |= {P.HCP_CONTACT_PROPOSE}
     assert set(P) - admin == self_scoped | narrower | care | content
     assert [r for r, perms in ROLE_PERMISSIONS.items() if P.CONTENT_APPROVE in perms] == [
         Role.COMPLIANCE

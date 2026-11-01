@@ -129,7 +129,21 @@ def visible(user: User) -> Select:
 
 
 def assigned_hcp(db: Session, user: User, hcp_id: str) -> Hcp:
-    hcp = db.scalar(select(Hcp).where(Hcp.hcp_id == hcp_id, rbac.hcp_filter(user, Hcp.hcp_id)))
+    """An HCP this account may engage commercially (F-02): the representative's assigned HCPs
+    and those they are authorised to engage from another territory. Reading every HCP
+    (`hcp:read:all`, the administrator) never makes an HCP engageable; without
+    `hcp:contact:propose` nothing is."""
+    from app.commercial.territories import authorised_hcp_ids
+
+    if not can(user, Permission.HCP_CONTACT_PROPOSE):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {"code": "forbidden", "message": "Only the HCP's representative engages them."},
+        )
+    engageable = or_(
+        Hcp.hcp_id.in_(rbac.assigned_hcp_ids(user)), Hcp.hcp_id.in_(authorised_hcp_ids(user))
+    )
+    hcp = db.scalar(select(Hcp).where(Hcp.hcp_id == hcp_id, engageable))
     if hcp is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "HCP not found")
     return hcp
@@ -238,6 +252,9 @@ def _contact_gap(day_allowed: date):
 
 
 def _parse_when(when: str, tz: str) -> tuple[datetime, str]:
+    from app.core import jurisdiction
+
+    tz = jurisdiction.canonical_zone((tz or "UTC").strip())
     try:
         zone = ZoneInfo(tz)
     except (ZoneInfoNotFoundError, ValueError) as exc:
@@ -332,13 +349,52 @@ def _pitch(db: Session, hcp: Hcp, content_id: str, mode: str) -> str:
     c = db.get(Content, content_id)
     if c is None or c.audience != TargetType.HCP:
         raise error("invalid_field", "Unknown HCP content.", 422)
-    if not attachments.open_for_hcp(db, hcp.hcp_id, c, MODES[mode]):
+    failures = attachments.pitch_failures(db, hcp.hcp_id, c, MODES[mode])
+    if failures:
         raise error(
             "pitch_not_allowed",
-            "This material cannot be presented to this HCP: it must be approved, in date, cleared "
-            "for this kind of meeting and the HCP's country, and its product approved there.",
+            f"This material cannot be presented in this meeting: {gates.describe(failures)}.",
+            failures=failures,
         )
     return c.content_id
+
+
+def meeting_options(db: Session, user: User, hcp_id: str, mode: str) -> dict:
+    """What the meeting form offers for this HCP: the HCP's own time zone as the default and the
+    canonical zones to choose from (F-06), and the approved HCP material that may be presented
+    in this mode, with why the rest may not (F-05). The same checks run again at booking and
+    whenever the HCP opens the files."""
+    from app.content import attachments
+    from app.core import jurisdiction
+
+    if mode not in MODES:
+        raise error("invalid_field", "Choose in person, phone or video.", 422)
+    hcp = assigned_hcp(db, user, hcp_id)
+    library = db.scalars(
+        select(Content)
+        .where(Content.audience == TargetType.HCP, Content.mlr_status == "approved")
+        .order_by(Content.title)
+    ).all()
+    allowed, refused = [], []
+    for c in library:
+        failures = attachments.pitch_failures(db, hcp.hcp_id, c, MODES[mode])
+        row = {
+            "content_id": c.content_id,
+            "version": c.version,
+            "title": c.title,
+            "classification": c.classification,
+        }
+        if failures:
+            refused.append({**row, "failures": failures, "reason": gates.describe(failures)})
+        else:
+            allowed.append(row)
+    return {
+        "mode": mode,
+        "hcp_time_zone": jurisdiction.time_zone(*jurisdiction.place_of(hcp)),
+        "time_zones": jurisdiction.meeting_zones(),
+        "allowed": allowed,
+        "not_allowed": refused,
+    }
 
 
 def update(db: Session, user: User, task: HcpTask, body: dict) -> HcpTask:

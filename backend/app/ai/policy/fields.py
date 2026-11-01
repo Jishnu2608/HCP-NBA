@@ -29,7 +29,7 @@ from enum import StrEnum
 
 from app.ai.context_policy import FILL, INTERACTION, PATIENT_360, RECOMMENDATION, THERAPY, Use
 
-POLICY_VERSION = "2026-10-17.1"
+POLICY_VERSION = "2026-11-01.1"
 
 
 class Disposition(StrEnum):
@@ -260,7 +260,14 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "scheduled_at": D.MODEL,
         "timezone": D.DETERMINISTIC_ONLY,
         "mode": D.MODEL,
+        "mode_label": D.DETERMINISTIC_ONLY,
         "requested_by_hcp": D.MODEL,
+        # The approved material planned for a meeting (BIZ-02): ids and title, not for the model.
+        "pitch": D.DETERMINISTIC_ONLY,
+        # The HCP's answer to a meeting (BIZ-01): the code and when; their note is free text.
+        "hcp_response": D.MODEL,
+        "hcp_responded_at": D.MODEL,
+        "hcp_response_note": D.READER_ONLY,
         "overdue": D.MODEL,
         "due_today": D.MODEL,
         "outcome": D.MODEL,
@@ -314,6 +321,7 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "reviewed_ts": D.MODEL,
         "response": "@response",
         "can_review": D.DETERMINISTIC_ONLY,
+        "can_reject": D.DETERMINISTIC_ONLY,
     },
     "gate_now": {"ok": D.MODEL, "codes": D.MODEL, "reason": D.DETERMINISTIC_ONLY},
     # One line of the decision trace: the coded kind and code only (POL-03).
@@ -358,6 +366,9 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "is_expired": D.MODEL,
         "usable": D.MODEL,
         "product": D.MODEL,
+        # Promotional or educational, and the catalogue code (F-07): codes, not wording.
+        "classification": D.MODEL,
+        "product_id": D.DETERMINISTIC_ONLY,
     },
     "recommendation_content": {},  # filled below: content + body_for_recipient
     "content_version_ref": {

@@ -139,6 +139,9 @@ REACH_MAX = 1_000_000
 CLASSIFICATIONS = ("promotional", "educational")
 # Only these may change in a possibly minor revision, and only a little.
 MINOR_FIELDS = ("title", "body")
+# The review context (BIZ-06). Versions approved before it was required have none; a new version
+# must state it, and stating it for the first time is not itself a change to the material (F-04).
+CONTEXT_FIELDS = ("purpose", "intended_audience", "estimated_reach", "target_all_specialties")
 MINOR_MAX_CHANGED_CHARS = 20
 MINOR_MIN_SIMILARITY = 0.95
 POSSIBLY_MINOR, MATERIAL = "possibly_minor", "material"
@@ -207,9 +210,14 @@ def classify_revision(previous: Content, c: Content) -> tuple[str, list[str]]:
         return getattr(v, f)
 
     changed = [f for f in VERSION_FIELDS if value(previous, f) != value(c, f)]
+    # A version approved before review context was required: the context added now is shown to
+    # MLR as changed but does not by itself make a typo fix material. Changing context that
+    # was already stated still does.
+    legacy = not any(getattr(previous, f) for f in CONTEXT_FIELDS)
+    deciding = [f for f in changed if not (legacy and f in CONTEXT_FIELDS)]
     minor = all(
         f in MINOR_FIELDS and _small_text_change(getattr(previous, f), getattr(c, f))
-        for f in changed
+        for f in deciding
     )
     return (POSSIBLY_MINOR if minor else MATERIAL), changed
 
@@ -237,8 +245,9 @@ def _promotable(db: Session, c: Content) -> None:
     if missing:
         raise error(
             "product_not_approved",
-            "The product is not approved in " + ", ".join(missing) + ": remove those countries "
-            "or record the product's approval first.",
+            "The product is not approved in "
+            + ", ".join(jurisdiction.jurisdiction_label(j) for j in missing)
+            + ": remove those places or record the product's approval first.",
             409,
         )
 
@@ -379,7 +388,7 @@ def clean_fields(body: dict) -> dict:
         "safety_info": _text(body, "safety_info", 2000),
         "labelling_note": _text(body, "labelling_note", 2000),
         "jurisdictions": jurisdictions,
-        **_classification(body),
+        **_classification(body, action),
         "purpose": _text(body, "purpose", 2000),
         "intended_audience": _text(body, "intended_audience", 500),
         "estimated_reach": reach,
@@ -387,11 +396,23 @@ def clean_fields(body: dict) -> dict:
     }
 
 
-def _classification(body: dict) -> dict:
+# Kinds of material that are educational by definition: promotional material is never
+# labelled "educational content" in recommendations or the CRM hand-off (F-07).
+EDUCATIONAL_ONLY_ACTIONS = frozenset({ActionType.HCP_EDUCATION})
+
+
+def _classification(body: dict, action: str | None = None) -> dict:
     """Promotional material names a catalogue product; educational material names none."""
     kind = body.get("classification") or "educational"
     if kind not in CLASSIFICATIONS:
         raise error("invalid_field", "Choose promotional or educational.", 422)
+    if kind == "promotional" and action in EDUCATIONAL_ONLY_ACTIONS:
+        raise error(
+            "promotional_as_educational",
+            "Promotional material cannot be HCP education. Choose a study summary, a detail aid "
+            "for a rep visit or programme information.",
+            422,
+        )
     product_id = (body.get("product_id") or "").strip() or None
     if kind == "promotional" and not product_id:
         raise error(
@@ -466,6 +487,10 @@ def missing_for_review(c: Content) -> list[str]:
         missing.append("the indication")
     if not c.safety_info:
         missing.append("safety and benefit-risk information")
+    if c.audience == TargetType.HCP and not c.jurisdictions:
+        # Default deny (BIZ-11): material cleared nowhere reaches nobody, so it is neither
+        # submitted nor approved without at least one place (F-03).
+        missing.append("at least one country or region where it may be used")
     return missing
 
 
@@ -671,14 +696,18 @@ def _perspective(raw: Any, name: str) -> dict | None:
 
 
 def expire_open_recommendations(
-    db: Session, c: Content, reason: str, user: User | None = None
+    db: Session, c: Content, reason: str, user: User | None = None, *, withdrawn: bool = False
 ) -> list[int]:
-    """Recommendations waiting to deliver this version can no longer be sent."""
+    """Recommendations waiting to deliver this version can no longer be sent. Replaced by a newer
+    version: expired. Withdrawn by MLR: an HCP recommendation is stopped by that safeguard
+    (blocked, with the reason), never shown as merely expired (F-12)."""
     rows = list(
         db.scalars(select(Nba).where(Nba.content_id == c.content_id, Nba.status.in_(OPEN_NBA)))
     )
+    stopped = withdrawn and c.audience == TargetType.HCP
     for nba in rows:
-        nba.status, nba.block_reason = NbaStatus.EXPIRED, reason
+        nba.status = NbaStatus.BLOCKED if stopped else NbaStatus.EXPIRED
+        nba.block_reason = reason
     return [n.id for n in rows]
 
 
@@ -872,7 +901,7 @@ def decide(
         c.mlr_status = MlrStatus.WITHDRAWN
         c.withdrawn_reason = feedback
         extra["recommendations_expired"] = expire_open_recommendations(
-            db, c, f"Content {label(c)} was withdrawn by MLR: {feedback}"
+            db, c, f"Stopped: content {label(c)} was withdrawn by MLR ({feedback})", withdrawn=True
         )
     else:
         c.mlr_status = DECISION_STATUS[decision]

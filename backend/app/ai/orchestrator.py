@@ -100,6 +100,16 @@ class GenerationRefused(Exception):
         self.status, self.code, self.message = status, code, message
 
 
+class ContextUnavailable(GenerationRefused):
+    """The record could not be turned into a policy-checked context (an unclassified field):
+    the brief is unavailable for this subject; the rest of the page works."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            503, "context_unavailable", "This brief is not available for this record right now."
+        )
+
+
 class AiUnavailable(GenerationRefused):
     """This database has no AI tables (the traditional database, or one not migrated). AI
     routes answer 503; nothing else in the application depends on these tables."""
@@ -344,6 +354,10 @@ def submit(
         raise GenerationRefused(
             503, "context_unavailable", "This information is not available right now."
         ) from None
+    except UntrustedContentError:
+        log.warning("AI context refused by the field policy for %s", spec.id, exc_info=True)
+        _reject(db, user, spec, subject_id, "data_policy", mode)
+        raise ContextUnavailable() from None
     # Access first (403 / 404 as everywhere), then whether this database has the AI tables.
     if not ai_tables_present(db):
         _reject(db, user, spec, subject_id, "ai_unavailable", mode)
@@ -748,7 +762,13 @@ def current(
     _require_key()
     raw_subject = subject_id
     subject_id = subject_key(spec, user, subject_id)
-    ctx = _context(db, user, spec, raw_subject)
+    try:
+        ctx = _context(db, user, spec, raw_subject)
+    except UntrustedContentError:
+        # A record shape the field policy does not know: refuse the context (fail closed) and
+        # say the brief is unavailable, never an unhandled server error.
+        log.warning("AI context refused by the field policy for %s", spec.id, exc_info=True)
+        raise ContextUnavailable() from None
     if not ai_tables_present(db):
         raise AiUnavailable()
     gen = latest(db, spec, subject_id)

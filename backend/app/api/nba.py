@@ -66,9 +66,10 @@ def _scoped(db: Session, user: User, nba_id: int) -> Nba:
     return recommendations.scoped_recommendation(db, user, nba_id)
 
 
-def _reviewable(db: Session, user: User, nba_id: int) -> Nba:
+def _reviewable(db: Session, user: User, nba_id: int, *, stopping: bool = False) -> Nba:
     nba = _scoped(db, user, nba_id)
-    if not rbac.can_review(user, nba):
+    allowed = rbac.can_reject(user, nba) if stopping else rbac.can_review(user, nba)
+    if not allowed:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             {"code": "forbidden", "message": "Your account cannot review this recommendation."},
@@ -284,7 +285,7 @@ def reject(
     user: User = Depends(readers),
     db: Session = Depends(get_db),
 ) -> dict:
-    nba = _reviewable(db, user, nba_id)
+    nba = _reviewable(db, user, nba_id, stopping=True)
     _require_status(nba, NbaStatus.READY_FOR_REVIEW, NbaStatus.APPROVED, db=db)
     nba.status = NbaStatus.REJECTED
     nba.reviewed_by_user_id, nba.reviewed_ts = user.id, utcnow()

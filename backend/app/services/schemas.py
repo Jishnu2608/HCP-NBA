@@ -296,6 +296,8 @@ class ContentOut(Contract):
     is_expired: bool
     usable: bool
     product: str | None
+    classification: str = "educational"
+    product_id: str | None = None
 
 
 class RecommendationContent(ContentOut):
@@ -365,6 +367,7 @@ class RecommendationDetail(RecommendationSummary):
     reviewed_ts: datetime | None
     response: ResponseOut | None
     can_review: bool
+    can_reject: bool = False
 
 
 # --- Inbox --------------------------------------------------------------------------------

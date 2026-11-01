@@ -50,6 +50,7 @@ import {
   titleCase,
   TemplateText,
   hasFields,
+  plural,
 } from "../ui";
 
 const DECISION: Record<string, { label: string; tone: "ok" | "warn" | "bad" | "neutral" | "brand" }> = {
@@ -166,7 +167,7 @@ function RegionPicker({ value, onChange }: { value: string[]; onChange: (v: stri
           Region of
           <select className="mt-1.5 block h-10 rounded-lg border border-line bg-surface px-2 text-sm" value={country} onChange={(e) => setCountry(e.target.value)}>
             {Object.keys(regions).map((c) => (
-              <option key={c} value={c}>{c}</option>
+              <option key={c} value={c}>{geo.data?.countries.find((x) => x.code === c)?.name ?? c}</option>
             ))}
           </select>
         </label>
@@ -186,11 +187,15 @@ function RegionPicker({ value, onChange }: { value: string[]; onChange: (v: stri
       </div>
       {regional.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {regional.map((v) => (
-            <button key={v} type="button" className="rounded-full bg-subtle px-2.5 py-1 text-xs" onClick={() => onChange(value.filter((x) => x !== v))} aria-label={`Remove ${v}`}>
-              {v} ×
-            </button>
-          ))}
+          {regional.map((v) => {
+            const [cc, rc] = v.split("-");
+            const name = regions[cc]?.find((r) => r.code === rc)?.name ?? v;
+            return (
+              <button key={v} type="button" className="rounded-full bg-subtle px-2.5 py-1 text-xs" onClick={() => onChange(value.filter((x) => x !== v))} aria-label={`Remove ${name}`}>
+                {name} ×
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -201,19 +206,28 @@ function RegionPicker({ value, onChange }: { value: string[]; onChange: (v: stri
 
 /** Purpose, audience, target specialty and estimated reach: for the author and MLR only (the
  *  server sends them to no one else). Reviewers also see how many HCPs match now. */
-export function ReviewContext({ context }: { context: Json | null | undefined }) {
+export function ReviewContext({ context, status }: { context: Json | null | undefined; status?: string }) {
   if (!context) return null;
-  const specialty = context.target_all_specialties ? "All specialties" : context.target_specialty_label ?? "Not stated";
+  // A draft still needs its context (shown as missing). A version submitted before review
+  // context was required has none, and that is not a fault (F-14).
+  const draft = status === undefined || status === "draft";
+  const legacy = !draft && !context.purpose && !context.intended_audience && !context.estimated_reach && !context.target_all_specialties && !context.target_specialty;
+  const missing = draft ? "Not stated" : "Not recorded";
+  const tone = (v: unknown) => (v ? "text-ink-muted" : draft ? "text-bad" : "text-ink-subtle");
+  const specialty = context.target_all_specialties ? "All specialties" : context.target_specialty_label ?? missing;
   return (
     <Card title="Review context" description="Internal to the author and MLR: never shown to HCPs or other representatives.">
+      {legacy && (
+        <p className="mb-3 text-[13px] text-ink-subtle">Submitted before review context was required, so none was recorded.</p>
+      )}
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div className="sm:col-span-2">
           <dt className="font-semibold text-ink">Purpose</dt>
-          <dd className={context.purpose ? "text-ink-muted" : "text-bad"}>{context.purpose ?? "Not stated"}</dd>
+          <dd className={tone(context.purpose)}>{context.purpose ?? missing}</dd>
         </div>
         <div>
           <dt className="font-semibold text-ink">Intended audience</dt>
-          <dd className={context.intended_audience ? "text-ink-muted" : "text-bad"}>{context.intended_audience ?? "Not stated"}</dd>
+          <dd className={tone(context.intended_audience)}>{context.intended_audience ?? missing}</dd>
         </div>
         <div>
           <dt className="font-semibold text-ink">Target specialty</dt>
@@ -222,9 +236,12 @@ export function ReviewContext({ context }: { context: Json | null | undefined })
         <div>
           <dt className="font-semibold text-ink">Estimated reach</dt>
           <dd className="text-ink-muted">
-            {context.estimated_reach ? `${context.estimated_reach} HCPs` : "Not stated"}
+            {context.estimated_reach ? plural(context.estimated_reach, "HCP") : missing}
             {context.eligible_hcps_now != null && (
-              <span className="block text-[13px] text-ink-subtle">{context.eligible_hcps_now} HCPs match the specialty and countries now.</span>
+              <span className="block text-[13px] text-ink-subtle">
+                {plural(context.eligible_hcps_now, "HCP")} {context.eligible_hcps_now === 1 ? "matches" : "match"} the specialty and
+                places now (product approval included).
+              </span>
             )}
           </dd>
         </div>
@@ -349,7 +366,16 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
         <div className="mt-2 flex flex-wrap gap-4 text-sm">
           {(["educational", "promotional"] as const).map((k) => (
             <label key={k} className="inline-flex items-center gap-2">
-              <input type="radio" name="classification" checked={f.classification === k} onChange={() => set("classification", k)} />
+              <input
+                type="radio"
+                name="classification"
+                checked={f.classification === k}
+                onChange={() => {
+                  set("classification", k);
+                  // Promotional material is never "HCP education" (F-07): move it to a study summary.
+                  if (k === "promotional" && f.action_type === "hcp_education") set("action_type", "share_study");
+                }}
+              />
               {k === "educational" ? "Educational (names no product)" : "Promotional (about a product)"}
             </label>
           ))}
@@ -390,7 +416,9 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
           <label className="text-sm font-medium text-ink">
             Kind of material
             <select className="mt-1.5 h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm" value={f.action_type} onChange={(e) => set("action_type", e.target.value)}>
-              {o.action_types.map((a: Json) => (
+              {o.action_types
+                .filter((a: Json) => !(f.classification === "promotional" && a.code === "hcp_education"))
+                .map((a: Json) => (
                 <option key={a.code} value={a.code}>{a.label}</option>
               ))}
             </select>
@@ -763,7 +791,7 @@ function VersionTimeline({ versions, reviews, current }: { versions: Json[]; rev
                 v.expiry_date && v.status === "approved" && `Valid until ${fmtDate(v.expiry_date)}`,
               ]
                 .filter(Boolean)
-                .join(" · ") || "Not submitted"}
+                .join(" · ") || (v.status === "draft" ? "Not submitted" : "Submitted (date not recorded)")}
             </p>
             {decisions.length > 0 && (
               <ul className="mt-1.5 space-y-1">
@@ -1211,13 +1239,13 @@ export default function ContentDetail() {
                 </span>
               ))}
               <span>{c.specialty ? `For ${c.specialty}` : "Any specialty"}</span>
-              <span>{c.jurisdiction_names?.length ? `Only in ${c.jurisdiction_names.join(", ")}` : "No country restriction"}</span>
+              <span>{c.jurisdiction_names?.length ? `Only in ${c.jurisdiction_names.join(", ")}` : "Not cleared for any place: reaches nobody"}</span>
               <span className="tabular">
                 {c.effective_date ? `Effective ${fmtDate(c.effective_date)} · ${c.is_expired ? "expired" : "valid until"} ${fmtDate(c.expiry_date)}` : "Not approved"}
               </span>
             </div>
           </Card>
-          <ReviewContext context={c.context} />
+          <ReviewContext context={c.context} status={c.mlr_status} />
           <Card title="For MLR review">
             <dl className="space-y-4 text-sm">
               <div>
@@ -1296,7 +1324,7 @@ export default function ContentDetail() {
                 </span>
               ))}
               <span>{c.specialty ? `For ${c.specialty}` : "Any specialty"}</span>
-              <span>{c.jurisdiction_names?.length ? `Only in ${c.jurisdiction_names.join(", ")}` : "No country restriction"}</span>
+              <span>{c.jurisdiction_names?.length ? `Only in ${c.jurisdiction_names.join(", ")}` : "Not cleared for any place: reaches nobody"}</span>
               <span className="tabular">
                 {c.effective_date ? `Effective ${fmtDate(c.effective_date)} · ${c.is_expired ? "expired" : "valid until"} ${fmtDate(c.expiry_date)}` : "Not approved"}
               </span>

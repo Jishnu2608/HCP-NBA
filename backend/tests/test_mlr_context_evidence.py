@@ -269,7 +269,11 @@ def test_evidence_is_for_the_author_and_mlr_only(env):
 
 def test_the_biz02_product_gate_still_holds(env):
     client, db, rep, _, _ = env
-    promo = proposal(classification="promotional", product_id="PRD_001", jurisdictions=["US", "GB"])
+    # Promotional material is never HCP education (F-07): a study summary.
+    promo = proposal(
+        classification="promotional", product_id="PRD_001", jurisdictions=["US", "GB"],
+        action_type="share_study",
+    )  # fmt: skip
     cid = client.post("/api/content", json=promo, headers=auth(client, rep)).json()["content_id"]
     client.post(f"/api/content/{cid}/submit", headers=auth(client, rep))
     r = approve(client, cid)

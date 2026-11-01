@@ -532,6 +532,10 @@ def _persist(
                 rank=position,
             )
         )
+    if origin == "rep":
+        # A representative's proposal: its origin is the person, recorded by the caller as
+        # `nba_proposed_by_rep` with the same gate result, never as engine-generated (F-08).
+        return nba
     audit.record(
         db,
         "nba_blocked" if blocked else "nba_generated",

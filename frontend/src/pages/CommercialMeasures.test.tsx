@@ -78,7 +78,8 @@ it("shows the counts and Too few to rate below the minimum sample", async () => 
   serve(body());
   show();
   expect((await screen.findAllByText("Too few to rate")).length).toBeGreaterThanOrEqual(1);
-  expect(screen.getByText(/1 of 1 meetings due/)).toBeTruthy();
+  // F-19: "1 of 1 meeting due", not "meetings".
+  expect(screen.getByText(/1 of 1 meeting due/)).toBeTruthy();
   expect(screen.getByText(/3 of 12 deliveries · 1 still in their 30-day window/)).toBeTruthy();
   expect(screen.getByText(/4 of 10 resolved requests · 2 pending, 1 withdrawn/)).toBeTruthy();
   expect(screen.getByText(/2 had a meeting declined or cancelled/)).toBeTruthy();

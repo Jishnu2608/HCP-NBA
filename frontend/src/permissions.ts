@@ -15,6 +15,7 @@ export const P = {
   NBA_READ_GATED: "nba:read:gated",
   NBA_REVIEW_PATIENT: "nba:review:patient",
   NBA_REVIEW_HCP: "nba:review:hcp",
+  HCP_CONTACT_PROPOSE: "hcp:contact:propose",
   CONTENT_READ_ALL: "content:read:all",
   CONTENT_READ_APPROVED_HCP: "content:read:approved_hcp",
   CONTENT_READ_APPROVED_PATIENT: "content:read:approved_patient",

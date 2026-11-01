@@ -410,7 +410,11 @@ def test_an_hcp_asks_for_another_territory_and_the_admin_picks_a_rep_who_covers_
         headers=me,
     )
     assert r.status_code == 201, r.text
-    assert set(r.json()) <= {"id", "territory", "reason", "status", "created_at", "decided_at"}
+    # The HCP's view of their request: never internal notes; the authorised representative's
+    # name and the end date are theirs to see once approved (F-09).
+    assert set(r.json()) <= {
+        "id", "territory", "reason", "status", "created_at", "decided_at", "rep", "expires_at",
+    }  # fmt: skip
     req_id = r.json()["id"]
     covering = db.scalar(
         select(RepTerritory.rep_user_id).where(RepTerritory.territory_id == other["territory_id"])

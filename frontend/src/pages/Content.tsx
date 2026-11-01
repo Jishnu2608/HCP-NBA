@@ -190,7 +190,7 @@ function ReviewAttention({ q }: { q: ReturnType<typeof useInsights> }) {
           items={waiting.slice(0, 8).map((w) => ({
             key: w.content_id,
             label: `${w.content_id} v${w.version}`,
-            sub: `${w.title}${w.claimed ? " · in review" : " · not started"}${w.submitted_at ? "" : " · submission date not recorded"}`,
+            sub: `${w.title}${w.claimed ? " · in review" : " · not started"}${w.submitted_at ? "" : " · submitted (date not recorded)"}`,
             value: w.days_waiting ?? 0,
             figure: w.days_waiting != null ? days(Math.round(w.days_waiting)) : "—",
             tone: "warn",

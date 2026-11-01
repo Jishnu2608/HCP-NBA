@@ -82,6 +82,11 @@ export function AiArtifactPanel({
         <Alert tone="info" title={`${title} not available here`}>
           This server uses a database without the AI features. Everything else on this page works as usual.
         </Alert>
+      ) : isContextUnavailable(view.error) ? (
+        <Alert tone="info" title={`${title} not available for this record`}>
+          The record could not be checked against the data policy, so nothing was built from it. Everything else on
+          this page works as usual.
+        </Alert>
       ) : view.error ? (
         <ErrorState error={view.error} title={`${title} could not be loaded`} retry={() => void view.refetch()} />
       ) : (
@@ -93,6 +98,11 @@ export function AiArtifactPanel({
 
 function isUnavailable(error: unknown) {
   return error instanceof ApiError && error.status === 503 && error.code === "ai_unavailable";
+}
+
+/** The field policy refused this record's context (F-01): unavailable, never a server error. */
+function isContextUnavailable(error: unknown) {
+  return error instanceof ApiError && error.status === 503 && error.code === "context_unavailable";
 }
 
 function ArtifactBody({ data, generation, mutationError }: { data: Json; generation: Generation | null; mutationError: unknown }) {

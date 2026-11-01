@@ -167,6 +167,26 @@ export function GateChecks({ gate, patient }: { gate: Json; patient: boolean }) 
   );
 }
 
+/** The last step before HCP outreach leaves (F-15): names who receives it and how. */
+export function SendConfirm({ recipient, channel, busy, onConfirm, onCancel }: { recipient: string; channel: string; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div role="group" aria-label="Confirm sending" className="space-y-3 rounded-lg border border-primary-line bg-primary-soft p-3">
+      <p className="text-sm text-ink">
+        Send to <span className="font-semibold">{recipient}</span> by <span className="font-semibold">{channel}</span>? It is
+        delivered at once and cannot be recalled.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" busy={busy} onClick={onConfirm}>
+          <Send className="h-4 w-4" aria-hidden /> Confirm and send
+        </Button>
+        <Button variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export default function NbaDetail() {
   const { id } = useParams();
   const { can } = useAuth();
@@ -182,6 +202,8 @@ export default function NbaDetail() {
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [rejecting, setRejecting] = useState(false);
+  // HCP outreach is confirmed before it goes (F-15): who receives it and on which channel.
+  const [confirmingSend, setConfirmingSend] = useState<"approve" | "send" | null>(null);
   const [learned, setLearned] = useState("");
   const [visitNote, setVisitNote] = useState("");
   const [planNext, setPlanNext] = useState(false);
@@ -260,6 +282,34 @@ export default function NbaDetail() {
     if (thenSend) await post(`/nba/${id}/send`);
   };
 
+  // An administrator reviewing HCP outreach may stop it, never approve or send it (F-02).
+  const stopOnly = !n.can_review && n.can_reject && (n.status === "ready_for_review" || n.status === "approved") && (
+    <Card dataAttr="decision" title="Decision" description="Only the HCP's representative approves and sends outreach. You may stop it.">
+      {!rejecting ? (
+        <Button variant="quiet-danger" onClick={() => setRejecting(true)}>
+          <XCircle className="h-4 w-4" aria-hidden /> Stop this recommendation
+        </Button>
+      ) : (
+        <div className="space-y-3">
+          <TextArea label="Reason for stopping" hint="Recorded in the audit trail." value={reason} onChange={(e) => setReason(e.target.value)} rows={3} autoFocus />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="danger"
+              busy={act.isPending}
+              disabled={reason.trim().length < 3}
+              onClick={() => run(() => post(`/nba/${id}/reject`, { reason }), "Recommendation stopped")}
+            >
+              Confirm
+            </Button>
+            <Button variant="ghost" onClick={() => setRejecting(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+
   const decision = n.can_review && (
     <Card
       dataAttr="decision"
@@ -270,15 +320,26 @@ export default function NbaDetail() {
       {reviewing && !rejecting && (
         <div className="flex flex-col gap-2">
           {dueNote}
-          {!notDue && (
+          {!notDue && confirmingSend !== "approve" && (
             <Button
               variant="primary"
               size="lg"
               busy={act.isPending}
-              onClick={() => run(() => approve(true), "Recommendation approved and sent")}
+              onClick={() =>
+                !isPatient && !humanChannel ? setConfirmingSend("approve") : run(() => approve(true), "Recommendation approved and sent")
+              }
             >
               <Send className="h-4 w-4" aria-hidden /> {humanChannel ? `Approve and log ${visitWord} now` : "Approve and send"}
             </Button>
+          )}
+          {confirmingSend === "approve" && (
+            <SendConfirm
+              recipient={n.target_name ?? n.target_id}
+              channel={n.channel_label}
+              busy={act.isPending}
+              onConfirm={() => run(() => approve(true).finally(() => setConfirmingSend(null)), "Recommendation approved and sent")}
+              onCancel={() => setConfirmingSend(null)}
+            />
           )}
           <div className="grid grid-cols-2 gap-2">
             <Button busy={act.isPending} onClick={() => run(() => approve(false), "Recommendation approved")}>
@@ -318,15 +379,27 @@ export default function NbaDetail() {
       {n.status === "approved" && (
         <div className="flex flex-col gap-2">
           {dueNote}
-          <Button
-            variant="primary"
-            size="lg"
-            busy={act.isPending}
-            disabled={notDue}
-            onClick={() => run(() => post(`/nba/${id}/send`), humanChannel ? "Logged" : "Message sent")}
-          >
-            <Send className="h-4 w-4" aria-hidden /> {notDue ? `Sends from ${fmtDate(n.scheduled_for)}` : humanChannel ? `Log ${visitWord}` : "Send now"}
-          </Button>
+          {confirmingSend === "send" ? (
+            <SendConfirm
+              recipient={n.target_name ?? n.target_id}
+              channel={n.channel_label}
+              busy={act.isPending}
+              onConfirm={() => run(() => post(`/nba/${id}/send`).finally(() => setConfirmingSend(null)), "Message sent")}
+              onCancel={() => setConfirmingSend(null)}
+            />
+          ) : (
+            <Button
+              variant="primary"
+              size="lg"
+              busy={act.isPending}
+              disabled={notDue}
+              onClick={() =>
+                !isPatient && !humanChannel ? setConfirmingSend("send") : run(() => post(`/nba/${id}/send`), humanChannel ? "Logged" : "Message sent")
+              }
+            >
+              <Send className="h-4 w-4" aria-hidden /> {notDue ? `Sends from ${fmtDate(n.scheduled_for)}` : humanChannel ? `Log ${visitWord}` : "Send now"}
+            </Button>
+          )}
           <Button
             variant="quiet-danger"
             busy={act.isPending}
@@ -494,6 +567,12 @@ export default function NbaDetail() {
               >
                 {cap(n.action_label)}
               </h2>
+              {n.content?.classification === "promotional" && (
+                <div className="mt-1.5">
+                  {/* Promotional material is never presented as education (F-07). */}
+                  <Badge tone="warn">Promotional{n.content.product ? ` · ${n.content.product}` : ""}</Badge>
+                </div>
+              )}
               {(n.rationale_summary || n.block_reason) && (
                 <div className="mt-3 max-w-3xl">
                   <div className="text-[13px] font-semibold text-ink-muted">Why this action?</div>
@@ -634,6 +713,11 @@ export default function NbaDetail() {
                     <TextField label="Subject" value={subject} readOnly />
                   )}
                   <TextArea label="Message" value={body} readOnly rows={humanChannel ? 9 : 7} />
+                  {!isPatient && !humanChannel && (
+                    <p className="text-[13px] text-ink-subtle">
+                      The HCP sees the approved signature and, beside it, &ldquo;Sent by&rdquo; with the name of the representative who sends it.
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-subtle">
                     <span className="flex items-center gap-1.5">
                       <PenLine className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -654,6 +738,7 @@ export default function NbaDetail() {
 
           <div className="space-y-6 xl:hidden">
             {decision}
+            {stopOnly}
             {content}
           </div>
 
@@ -744,6 +829,7 @@ export default function NbaDetail() {
           <div className="scroll-quiet sticky top-24 max-h-[calc(100dvh-7rem)] space-y-6 overflow-y-auto pb-1">
 
             {decision}
+            {stopOnly}
             {content}
           </div>
         </aside>

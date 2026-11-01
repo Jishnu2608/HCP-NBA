@@ -102,7 +102,22 @@ export default function Products() {
         <Card className="mb-6" title="New product">
           <div className="grid gap-3 sm:grid-cols-2">
             <TextField label="Name" value={form.name} maxLength={120} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            <TextField label="Therapy area" value={form.therapy_area} maxLength={64} onChange={(e) => setForm({ ...form, therapy_area: e.target.value })} />
+            {/* The same therapy areas as the content library (F-18). */}
+            <label className="text-sm font-medium text-ink">
+              Therapy area
+              <select
+                className="mt-1.5 h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm"
+                value={form.therapy_area}
+                onChange={(e) => setForm({ ...form, therapy_area: e.target.value })}
+              >
+                <option value="">Choose</option>
+                {(options.data?.therapy_areas ?? []).map((t: string) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           <TextArea className="mt-3" label="Indication" rows={2} value={form.indication} maxLength={2000} onChange={(e) => setForm({ ...form, indication: e.target.value })} />
           <ErrorNote error={create.error} className="mt-3" />
@@ -136,7 +151,7 @@ export default function Products() {
                   {p.approvals.map((a: Json) => (
                     <li key={`${a.country}-${a.region ?? ""}`}>
                       <Badge tone={TONE[a.status]}>
-                        {a.region ? `${a.country_name} (${a.region})` : a.country_name}: {a.status_label}
+                        {a.place_label ?? a.country_name}: {a.status_label}
                       </Badge>
                       {a.reference && <span className="ml-1 text-xs text-ink-subtle">{a.reference} · {fmtDate(a.recorded_at)}</span>}
                     </li>

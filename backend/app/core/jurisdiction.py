@@ -153,6 +153,25 @@ US_STATE_ZONES: dict[str, str] = {
 }  # fmt: skip
 
 
+# Old IANA names some browsers still report, mapped to the canonical ones (F-06).
+ZONE_ALIASES: dict[str, str] = {
+    "Asia/Calcutta": "Asia/Kolkata", "US/Eastern": "America/New_York",
+    "US/Central": "America/Chicago", "US/Mountain": "America/Denver",
+    "US/Pacific": "America/Los_Angeles", "US/Arizona": "America/Phoenix",
+    "US/Alaska": "America/Anchorage", "US/Hawaii": "Pacific/Honolulu",
+    "Europe/Kiev": "Europe/Kyiv", "GB": "Europe/London", "Etc/UTC": "UTC", "Etc/GMT": "UTC",
+}  # fmt: skip
+
+
+def canonical_zone(tz: str) -> str:
+    return ZONE_ALIASES.get(tz, tz)
+
+
+def meeting_zones() -> list[str]:
+    """The canonical IANA zones offered for a meeting: every zone of a supported place, and UTC."""
+    return sorted({*COUNTRY_ZONES.values(), *US_STATE_ZONES.values(), "UTC"})
+
+
 def time_zone(country: str | None, region: str | None) -> str:
     """The IANA zone for a place of residence, derived on the server (never from a browser)."""
     if country == "US":

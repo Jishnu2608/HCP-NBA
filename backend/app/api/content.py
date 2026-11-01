@@ -17,6 +17,7 @@ from app.api.schemas import StrictBody
 from app.clinical import vocabulary
 from app.content import attachments as files
 from app.content import governance as gov
+from app.content import products
 from app.core import clock, jurisdiction, ratelimit, rbac
 from app.core.db import get_db
 from app.core.jurisdiction import COUNTRIES
@@ -249,6 +250,7 @@ def options(user: User = Depends(readers)) -> dict:
         ],
         "specialties": vocabulary.specialty_options(),
         "countries": [{"code": c, "name": n} for c, n in COUNTRIES.items() if c != "ZZ"],
+        "therapy_areas": list(products.THERAPY_AREAS),
     }
 
 
@@ -415,7 +417,7 @@ def content_detail(
         "indication": c.indication,
         "safety_info": c.safety_info,
         "labelling_note": c.labelling_note,
-        "jurisdiction_names": [COUNTRIES.get(j, j) for j in (c.jurisdictions or [])],
+        "jurisdiction_names": [jurisdiction.jurisdiction_label(j) for j in (c.jurisdictions or [])],
         "missing_for_review": gov.missing_for_review(c) + gov.missing_context(c)
         if involved
         else [],
@@ -610,8 +612,6 @@ def post_message(
 def _context(db: Session, c: Content, reviewer: bool) -> dict:
     """Purpose, audience, target specialty and estimated reach; for reviewers also how many HCPs
     the material could reach now (specialty and countries), as a check on the estimate."""
-    from app.models import Hcp, HcpSpecialty
-
     out = {
         "purpose": c.purpose,
         "intended_audience": c.intended_audience,
@@ -621,16 +621,27 @@ def _context(db: Session, c: Content, reviewer: bool) -> dict:
         "estimated_reach": c.estimated_reach,
         "eligible_hcps_now": None,
     }
-    if reviewer:
-        query = select(func.count(func.distinct(Hcp.hcp_id)))
-        if c.specialty:
-            query = query.join(HcpSpecialty, HcpSpecialty.hcp_id == Hcp.hcp_id).where(
-                HcpSpecialty.specialty == c.specialty
-            )
-        if c.jurisdictions:
-            query = query.where(Hcp.country.in_(c.jurisdictions))
-        out["eligible_hcps_now"] = db.scalar(query)
+    if reviewer and c.audience == TargetType.HCP:
+        out["eligible_hcps_now"] = eligible_hcp_count(db, c)
     return out
+
+
+def eligible_hcp_count(db: Session, c: Content) -> int:
+    """HCPs this material could reach now by who and where they are: the target specialty, and
+    the same place rule as delivery (cleared places with default deny, regions, and the
+    product's approval there for promotional material). Channel, consent and contact limits
+    are per send and not counted (F-22)."""
+    from app.models import Hcp, HcpSpecialty
+
+    if not c.jurisdictions:
+        return 0
+    query = select(Hcp)
+    if c.specialty:
+        query = query.join(HcpSpecialty, HcpSpecialty.hcp_id == Hcp.hcp_id).where(
+            HcpSpecialty.specialty == c.specialty
+        )
+    hcps = db.scalars(query.distinct()).all()
+    return sum(1 for h in hcps if not gates.place_failures(c, *jurisdiction.place_of(h)))
 
 
 # --- Attachments (BIZ-02) -----------------------------------------------------------------

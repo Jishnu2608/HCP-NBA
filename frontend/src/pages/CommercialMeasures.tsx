@@ -9,12 +9,13 @@ import { api, query } from "../api";
 import type { Json } from "../api";
 import { BarList } from "../charts";
 import { SectionHeader } from "../layout";
-import { Badge, Card, DataTable, ErrorState, KpiCard, KpiGrid, LoadingRows, TextField, fmtDate, num } from "../ui";
+import { Badge, Card, DataTable, ErrorState, KpiCard, KpiGrid, LoadingRows, TextField, fmtDate, num, plural } from "../ui";
 
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v * 100)}%`);
 /** A rate with its counts; below the minimum sample the server sends no rate. */
 const rated = (m: Json) => (m.status === "too_few" ? "Too few to rate" : pct(m.rate));
-const counts = (m: Json, what: string) => `${num(m.numerator)} of ${num(m.denominator)} ${what}`;
+// "3 of 12 deliveries", "0 of 1 delivery" (F-19).
+const counts = (m: Json, one: string, many: string) => `${num(m.numerator)} of ${plural(m.denominator, one, many)}`;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** How each figure is calculated, in words (approved 2026-10-31): numerator, denominator,
@@ -42,14 +43,32 @@ const DEFINITIONS: Array<[string, string]> = [
   ],
 ];
 
+const MAX_RANGE_DAYS = 366;
+
+/** Why a date range cannot be shown, or null: both dates, From not after To, at most 366 days. */
+export function rangeProblem(since: string, until: string): string | null {
+  if (!since || !until) return "Choose both dates.";
+  const from = new Date(`${since}T00:00:00Z`).getTime();
+  const to = new Date(`${until}T00:00:00Z`).getTime();
+  if (Number.isNaN(from) || Number.isNaN(to)) return "Enter valid dates.";
+  if (from > to) return "The From date must be on or before the To date.";
+  if ((to - from) / 864e5 > MAX_RANGE_DAYS - 1) return `The range may cover at most ${MAX_RANGE_DAYS} days.`;
+  return null;
+}
+
 export function CommercialMeasures() {
   const today = new Date();
   // 90 days: meeting conversion needs deliveries at least 30 days old.
   const [since, setSince] = useState(iso(new Date(today.getTime() - 89 * 864e5)));
   const [until, setUntil] = useState(iso(today));
+  // Checked here first (F-16): a range is asked of the server only once it is valid, so editing
+  // one date never sends an inverted or over-long range in between.
+  const rangeError = rangeProblem(since, until);
   const q = useQuery({
     queryKey: ["insights", "commercial", since, until],
     queryFn: () => api<Json>(`/insights/commercial${query({ since, until })}`),
+    enabled: !rangeError,
+    placeholderData: (previous) => previous,
   });
   const d: Json | undefined = q.data;
   const e = d?.engagement;
@@ -64,41 +83,46 @@ export function CommercialMeasures() {
         <TextField label="From" type="date" value={since} max={until} onChange={(ev) => setSince(ev.target.value)} />
         <TextField label="To" type="date" value={until} min={since} onChange={(ev) => setUntil(ev.target.value)} />
       </div>
-      {q.isLoading ? (
-        <LoadingRows rows={4} />
-      ) : q.error ? (
+      {rangeError && (
+        <p role="alert" className="-mt-2 mb-4 text-sm text-bad">
+          {rangeError} The figures below are for the last valid range.
+        </p>
+      )}
+      {q.error ? (
         <ErrorState error={q.error} retry={() => void q.refetch()} title="The measures could not be loaded" />
+      ) : q.isLoading || !q.data ? (
+        <LoadingRows rows={4} />
       ) : (
         <>
           <KpiGrid>
             <KpiCard
               label="Meeting conversion"
               value={rated(e.meeting_conversion)}
-              hint={`${counts(e.meeting_conversion, "deliveries")} · ${num(e.meeting_conversion.in_window)} still in their 30-day window`}
+              hint={`${counts(e.meeting_conversion, "delivery", "deliveries")} · ${num(e.meeting_conversion.in_window)} still in their 30-day window`}
               icon={<CalendarCheck className="h-4 w-4" aria-hidden />}
             />
             <KpiCard
               label="Request conversion"
               value={rated(e.request_conversion)}
-              hint={`${counts(e.request_conversion, "resolved requests")} · ${num(e.request_conversion.pending)} pending, ${num(e.request_conversion.withdrawn)} withdrawn`}
+              hint={`${counts(e.request_conversion, "resolved request", "resolved requests")} · ${num(e.request_conversion.pending)} pending, ${num(e.request_conversion.withdrawn)} withdrawn`}
               icon={<CalendarCheck className="h-4 w-4" aria-hidden />}
             />
             <KpiCard
               label="Engagement quality"
               value={rated(e.quality)}
-              hint={`${counts(e.quality, "portal deliveries, 14+ days old")}`}
+              hint={`${counts(e.quality, "portal delivery, 14+ days old", "portal deliveries, 14+ days old")}`}
               icon={<Sparkles className="h-4 w-4" aria-hidden />}
             />
             <KpiCard
               label="Meeting completion"
               value={rated(e.meetings.completion)}
-              hint={counts(e.meetings.completion, "meetings due")}
+              hint={counts(e.meetings.completion, "meeting due", "meetings due")}
               icon={<ListChecks className="h-4 w-4" aria-hidden />}
             />
             <KpiCard
               label="Follow-up closure"
               value={rated(e.follow_ups.closure)}
-              hint={`${counts(e.follow_ups.closure, "due")} · on time: ${rated(e.follow_ups.on_time)}`}
+              hint={`${counts(e.follow_ups.closure, "follow-up due", "follow-ups due")} · on time: ${rated(e.follow_ups.on_time)}`}
               icon={<Clock3 className="h-4 w-4" aria-hidden />}
             />
           </KpiGrid>
@@ -106,15 +130,15 @@ export function CommercialMeasures() {
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <Card
               title="Meetings booked in the range"
-              description={`${num(e.meetings.scheduled)} meetings: ${num(e.meetings.linked)} from deliveries, ${num(e.meetings.rep_initiated)} rep-initiated. Each in one state.`}
+              description={`${plural(e.meetings.scheduled, "meeting")}: ${num(e.meetings.linked)} from deliveries, ${num(e.meetings.rep_initiated)} rep-initiated. Each in one state.`}
             >
-              <BarList items={e.meetings.states.map((s: Json) => ({ key: s.key, label: s.label, value: s.value, tip: { title: s.label, lines: [`${num(s.value)} meetings`] } }))} />
+              <BarList items={e.meetings.states.map((s: Json) => ({ key: s.key, label: s.label, value: s.value, tip: { title: s.label, lines: [plural(s.value, "meeting")] } }))} />
             </Card>
             <Card
               title="Engagement funnel"
-              description={`${num(e.quality.deliveries)} deliveries on every channel, each at its furthest stage. ${num(e.quality.cancelled_or_declined_meetings)} had a meeting declined or cancelled, which does not count as progress.`}
+              description={`${plural(e.quality.deliveries, "delivery", "deliveries")} on every channel, each at its furthest stage. ${num(e.quality.cancelled_or_declined_meetings)} had a meeting declined or cancelled, which does not count as progress.`}
             >
-              <BarList items={e.quality.stages.map((s: Json) => ({ key: s.key, label: s.label, value: s.value, tip: { title: s.label, lines: [`${num(s.value)} deliveries`] } }))} />
+              <BarList items={e.quality.stages.map((s: Json) => ({ key: s.key, label: s.label, value: s.value, tip: { title: s.label, lines: [plural(s.value, "delivery", "deliveries")] } }))} />
             </Card>
           </div>
 
@@ -164,7 +188,7 @@ export function CommercialMeasures() {
           <Card className="mt-4" title="MLR turnaround" description={`${d!.mlr_turnaround.label}. Shown apart: never added to time saved.`}>
             <p className="text-sm text-ink">
               {d!.mlr_turnaround.decided} versions decided in the range
-              {d!.mlr_turnaround.summary?.median != null && `, typically ${d!.mlr_turnaround.summary.median} days from submission to decision`}.
+              {d!.mlr_turnaround.summary?.median != null && `, typically ${plural(d!.mlr_turnaround.summary.median, "day")} from submission to decision`}.
             </p>
           </Card>
 

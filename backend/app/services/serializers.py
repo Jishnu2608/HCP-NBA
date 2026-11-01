@@ -102,6 +102,9 @@ def content_out(c: Content, today: date) -> dict:
         "is_expired": expired,
         "usable": c.mlr_status == "approved" and not expired and c.effective_date is not None,
         "product": c.product,
+        # Promotional (names a catalogue product) or educational, shown with the action (F-07).
+        "classification": getattr(c, "classification", None) or "educational",
+        "product_id": getattr(c, "product_id", None),
     }
 
 

@@ -22,6 +22,7 @@ import {
   Toolbar,
   channelName,
   num,
+  plural,
   pct,
   titleCase,
 } from "../ui";
@@ -114,7 +115,7 @@ export function HcpList() {
       />
       <Toolbar>
         <p className="text-sm text-ink-subtle">
-          {list.data ? `${num(list.data.total)} HCPs` : " "}
+          {list.data ? plural(list.data.total, "HCP") : " "}
         </p>
         <SearchInput
           label="Search HCPs"
@@ -175,7 +176,7 @@ export function HcpProfile() {
   const { id } = useParams();
   const { can } = useAuth();
   // A representative works the HCP from here: propose contact, plan meetings and follow-ups.
-  const canEngage = can(P.NBA_REVIEW_HCP) && can(P.HCP_READ_ASSIGNED);
+  const canEngage = can(P.HCP_CONTACT_PROPOSE);
   const profile = useQuery({ queryKey: ["hcp", id], queryFn: () => api(`/hcps/${id}`) });
   if (profile.isLoading) return <Loading label="Loading HCP" />;
   if (profile.error) return <ErrorState error={profile.error} retry={() => void profile.refetch()} variant="page" title="This HCP could not be loaded" />;

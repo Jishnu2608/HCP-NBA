@@ -2,7 +2,7 @@
 2026-10-31). Every product, approval reference and file here is invented and labelled
 synthetic: no real medicine, authorisation or claim."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -93,6 +93,8 @@ def seed(db: Session, as_of: date) -> list[Content]:
             product_id=pid, product=product.name, jurisdictions=["US"],
             claims=[CLAIM], indication=product.indication, safety_info=SAFETY,
             labelling_note=SYNTHETIC_NOTE,
+            submitted_at=datetime.combine(as_of - timedelta(days=434), time(9)),
+            decided_at=datetime.combine(as_of - timedelta(days=420), time(11)),
         )  # fmt: skip
         db.add(c)
         db.flush()

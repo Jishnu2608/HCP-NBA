@@ -372,16 +372,23 @@ def test_scheduled_recommendation_cannot_be_sent_early(env):
     )
     assert later is not None, "the cycle schedules HCPs held back by the contact limits"
     assert "Scheduled for" in later.timing_note
-    approved = call(env, "admin", "POST", f"/api/nba/{later.id}/approve", json={})
+    # HCP outreach is approved and sent by the HCP's own representative (F-02).
+    from app.models import RepHcp, User
+
+    client = env[0]
+    rep_id = db.scalar(select(RepHcp.rep_user_id).where(RepHcp.hcp_id == later.target_id))
+    rep = db.get(User, rep_id)
+    headers = cookie_header(nba_session=sign_in(client, rep.username))
+    approved = client.post(f"/api/nba/{later.id}/approve", json={}, headers=headers)
     assert approved.status_code == 200, approved.text
-    early = call(env, "admin", "POST", f"/api/nba/{later.id}/send")
+    early = client.post(f"/api/nba/{later.id}/send", headers=headers)
     assert early.status_code == 409 and early.json()["detail"]["code"] == "not_due"
     db.refresh(later)
     assert later.status == NbaStatus.APPROVED
     assert db.scalar(select(Interaction).where(Interaction.nba_id == later.id)) is None
     # On the day, every gate is checked again before it goes.
     with clock.override(later.scheduled_for):
-        sent = call(env, "admin", "POST", f"/api/nba/{later.id}/send")
+        sent = client.post(f"/api/nba/{later.id}/send", headers=headers)
     assert sent.status_code in (200, 409)
     if sent.status_code == 409:
         assert sent.json()["detail"]["code"] == "blocked"

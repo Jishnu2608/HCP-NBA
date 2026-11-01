@@ -41,4 +41,5 @@ def recommendation_detail(db: Session, user: User, nba_id: int) -> Recommendatio
         viewer=PatientViewer(db, user),
     )
     detail["can_review"] = rbac.can_review(user, nba)
+    detail["can_reject"] = rbac.can_reject(user, nba)
     return RecommendationDetail(**detail)

@@ -72,7 +72,7 @@ def cover_territory(
 
 @router.get("/territory/lookup")
 def lookup(
-    npi: str = Query(..., max_length=10), user: User = Depends(reps), db: Session = Depends(get_db)
+    npi: str = Query(..., max_length=32), user: User = Depends(reps), db: Session = Depends(get_db)
 ) -> dict:
     """An HCP outside the representative's territory, by NPI only: name, specialty, territory."""
     return terr.lookup_by_npi(db, user, npi)

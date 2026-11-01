@@ -102,8 +102,21 @@ def _nba_scope(user: User) -> ColumnElement[bool]:
 
 
 def can_review(user: User, nba: Nba) -> bool:
-    needed = P.NBA_REVIEW_HCP if nba.target_type == TargetType.HCP else P.NBA_REVIEW_PATIENT
-    return can(user, needed)
+    """May approve, send, redraft and record outcomes. HCP outreach is the representative's
+    alone (F-02): `hcp:contact:propose`, and the recommendation must be visible to them, which
+    `nba_filter` limits to their assigned HCPs and their own proposals for HCPs they are
+    authorised to engage from another territory."""
+    if nba.target_type == TargetType.HCP:
+        return can(user, P.HCP_CONTACT_PROPOSE)
+    return can(user, P.NBA_REVIEW_PATIENT)
+
+
+def can_reject(user: User, nba: Nba) -> bool:
+    """May stop a recommendation. An administrator reviewing HCP recommendations may stop one
+    (governance) without being able to approve or send it."""
+    if can_review(user, nba):
+        return True
+    return nba.target_type == TargetType.HCP and can(user, P.NBA_REVIEW_HCP)
 
 
 def can_see_target_profile(user: User) -> bool:

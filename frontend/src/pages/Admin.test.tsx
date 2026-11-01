@@ -91,12 +91,12 @@ const JOB = { status: 202, body: { job: { id: 7, kind: "x", status: "queued" } }
 describe("Send top 400", () => {
   it("shows what would be sent and posts nothing until confirmed", async () => {
     const calls = mockServer({
-      "GET /api/admin/bulk-send/preview?limit=400": { status: 200, body: { limit: 400, count: 137, patients: 120, hcps: 17 } },
+      "GET /api/admin/bulk-send/preview?limit=400": { status: 200, body: { limit: 400, count: 137, patients: 137, hcps: 0 } },
       "POST /api/admin/bulk-send": JOB,
     });
     const user = renderAdmin();
     await user.click(await screen.findByRole("button", { name: /Send top 400/ }));
-    expect(await screen.findByText(/Approve and send 137 recommendations now: 120 to patients, 17 to HCPs/)).toBeTruthy();
+    expect(await screen.findByText(/Approve and send 137 recommendations now: all to patients/)).toBeTruthy();
     expect(calls.some((c) => c.method === "POST")).toBe(false);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByText(/Approve and send 137/)).toBeNull();

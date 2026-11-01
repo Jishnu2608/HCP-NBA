@@ -337,7 +337,7 @@ def bulk_send_query(db: Session, limit: int):
     the count the job would send."""
     from app.core import clock
     from app.models import Nba
-    from app.models.enums import NbaStatus
+    from app.models.enums import NbaStatus, TargetType
 
     return (
         select(Nba)
@@ -345,6 +345,9 @@ def bulk_send_query(db: Session, limit: int):
             Nba.status == NbaStatus.READY_FOR_REVIEW,
             # Scheduled for a later day: left for that day.
             Nba.scheduled_for <= clock.get_today(db),
+            # HCP outreach is sent only by the HCP's own representative, never in bulk by an
+            # administrator (F-02, owner decision 2026-11-01).
+            Nba.target_type == TargetType.PATIENT,
         )
         .order_by(Nba.priority.desc(), Nba.id)
         .limit(limit)

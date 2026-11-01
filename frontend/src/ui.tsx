@@ -1619,8 +1619,48 @@ export function Segmented<V extends string>({
     onChange(next.value);
     refs.current.get(next.value)?.focus();
   };
+  // On a narrow screen the options scroll sideways inside their own strip (never the page).
+  // The edge that hides options fades out, and the chosen option is kept in view (F-21).
+  const strip = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const measure = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+    };
+    measure();
+    el.addEventListener("scroll", measure, { passive: true });
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", measure);
+      ro.disconnect();
+    };
+  }, [options.length, counts]);
+  useLayoutEffect(() => {
+    const el = strip.current;
+    const active = refs.current.get(value);
+    if (!el || !active || el.scrollWidth <= el.clientWidth) return;
+    if (active.offsetLeft < el.scrollLeft || active.offsetLeft + active.offsetWidth > el.scrollLeft + el.clientWidth) {
+      el.scrollLeft = Math.max(0, active.offsetLeft - 16);
+    }
+  }, [value]);
+  const fade = edges.left && edges.right
+    ? "[mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%-24px),transparent)]"
+    : edges.right
+      ? "[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]"
+      : edges.left
+        ? "[mask-image:linear-gradient(to_right,transparent,black_24px)]"
+        : "";
   return (
-    <div className="-mx-1 min-w-0 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div
+      ref={strip}
+      data-overflow={edges.left || edges.right ? "true" : undefined}
+      className={cx("-mx-1 min-w-0 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", fade)}
+    >
       <div role="radiogroup" aria-label={label} onKeyDown={onKey} className="relative inline-flex gap-1 rounded-lg border border-line bg-subtle p-1">
         {pill && (
           <span
@@ -1790,6 +1830,12 @@ export function titleCase(text: string) {
 
 export function pct(value: number | null | undefined, digits = 0) {
   return value === null || value === undefined ? "—" : `${(value * 100).toFixed(digits)}%`;
+}
+
+/** "1 delivery", "3 deliveries": a count with the right form of the noun (F-19). The plural is
+ *  the noun with "s" unless given. */
+export function plural(count: number, one: string, many?: string) {
+  return `${num(count)} ${count === 1 ? one : (many ?? `${one}s`)}`;
 }
 
 export function num(value: number | null | undefined, digits = 0) {

@@ -42,6 +42,20 @@ export function RepresentativeCard() {
       ) : (
         <p className="text-sm text-ink-muted">No representative is assigned to you yet.</p>
       )}
+      {(d.authorised ?? []).length > 0 && (
+        <div className="mt-3">
+          <p className="text-[13px] font-semibold text-ink-muted">Also allowed to contact you, from another territory</p>
+          <ul className="mt-1 space-y-1 text-sm">
+            {d.authorised.map((r: Json) => (
+              <li key={`${r.name}-${r.expires_at}`}>
+                <span className="font-semibold text-ink">{r.name}</span>
+                {r.territory && <span className="text-ink-muted"> · {r.territory}</span>}
+                <span className="text-ink-muted"> · until {fmtDate(r.expires_at)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <OtherTerritory />
     </Card>
   );
@@ -72,6 +86,13 @@ function OtherTerritory() {
           {d!.requests.map((r: Json) => (
             <li key={r.id}>
               From {r.territory}: <Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge>
+              {r.status === "approved" && r.rep && (
+                <span className="text-ink-muted">
+                  {" "}
+                  {r.rep}
+                  {r.expires_at ? `, until ${fmtDate(r.expires_at)}` : ""}
+                </span>
+              )}
             </li>
           ))}
         </ul>

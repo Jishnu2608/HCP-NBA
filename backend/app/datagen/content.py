@@ -3,7 +3,7 @@
 All titles and bodies are invented placeholders. No real study, product or claim is referenced.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from app.models import Content
 from app.models.enums import ActionType, Measure, MlrStatus, TargetType
@@ -198,6 +198,16 @@ def build_content(as_of: date) -> list[Content]:
             status, eff, exp = MlrStatus.APPROVED, effective, as_of - timedelta(days=30)
         else:
             status, eff, exp = MlrStatus(state), None, None
+        # When each version was submitted and decided, so the MLR queue and version history
+        # never show a submitted version without a date (F-13). Deterministic per item.
+        if eff is not None:
+            submitted = datetime.combine(eff - timedelta(days=14 + n % 10), time(9))
+            decided: datetime | None = datetime.combine(eff, time(11))
+        elif status == MlrStatus.PENDING:
+            submitted, decided = datetime.combine(as_of - timedelta(days=2 + n % 9), time(9)), None
+        else:
+            submitted = datetime.combine(as_of - timedelta(days=40 + n % 20), time(9))
+            decided = submitted + timedelta(days=6)
         content_id = f"CNT_{n:03d}"
         # The updated cohort summary is the second version of the first item of its measure.
         previous = next(
@@ -222,6 +232,8 @@ def build_content(as_of: date) -> list[Content]:
                 mlr_status=status,
                 effective_date=eff,
                 expiry_date=exp,
+                submitted_at=submitted,
+                decided_at=decided,
             )
         )
 

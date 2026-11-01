@@ -65,6 +65,8 @@ def product_out(db: Session, p: Product) -> dict:
                 "country": a.country,
                 "country_name": COUNTRIES.get(a.country, a.country),
                 "region": a.region,
+                # Readable place, e.g. "Massachusetts, United States" (F-11).
+                "place_label": jurisdiction.label(a.country, a.region) or a.country,
                 "status": a.status,
                 "status_label": STATUS_LABEL[a.status],
                 "reference": a.reference,
@@ -95,6 +97,18 @@ def _text(body: dict, key: str, limit: int) -> str:
     return value
 
 
+# The therapy areas a product belongs to: the same areas the content library and the engine
+# use (diabetes, high blood pressure, cholesterol), as the catalogue names them (F-18).
+THERAPY_AREAS = ("Diabetes", "Cardiovascular", "Cholesterol")
+
+
+def _therapy_area(body: dict) -> str:
+    value = _text(body, "therapy_area", 64)
+    if value not in THERAPY_AREAS:
+        raise _error("invalid_field", "Choose a therapy area from the list.")
+    return value
+
+
 def create(db: Session, user: User, body: dict) -> Product:
     name = _text(body, "name", 120)
     if db.scalar(select(Product).where(func.lower(Product.name) == name.lower())):
@@ -102,9 +116,10 @@ def create(db: Session, user: User, body: dict) -> Product:
     p = Product(
         product_id=_next_id(db),
         name=name,
-        therapy_area=_text(body, "therapy_area", 64),
+        therapy_area=_therapy_area(body),
         indication=_text(body, "indication", 2000),
-        synthetic=bool(body.get("synthetic", False)),
+        # Every record in the POC is synthetic, and the catalogue says so (F-18).
+        synthetic=True,
         created_by_user_id=user.id,
     )
     db.add(p)
@@ -120,7 +135,7 @@ def update(db: Session, user: User, p: Product, body: dict) -> Product:
     changed = {}
     for key, limit in (("name", 120), ("therapy_area", 64), ("indication", 2000)):
         if body.get(key) is not None:
-            value = _text(body, key, limit)
+            value = _therapy_area(body) if key == "therapy_area" else _text(body, key, limit)
             if value != getattr(p, key):
                 changed[key] = {"previous": getattr(p, key), "new": value}
                 setattr(p, key, value)

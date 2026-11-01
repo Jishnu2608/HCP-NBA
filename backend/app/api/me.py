@@ -977,6 +977,8 @@ def my_representative(
     home = terr.hcp_territory(db, hcp) if hcp else None
     return {
         "assigned": terr.assigned_card(db, user.hcp_id),
+        # Also allowed to engage them for now, from another territory (F-09).
+        "authorised": terr.authorised_card(db, user.hcp_id),
         "your_territory": terr.territory_label(home) if home else None,
     }
 
@@ -1008,7 +1010,9 @@ def my_territory_requests(
 
 
 # What an HCP sees of their own request: never internal notes about representatives.
-HCP_REQUEST_FIELDS = ("id", "territory", "reason", "status", "created_at", "decided_at")
+HCP_REQUEST_FIELDS = (
+    "id", "territory", "reason", "status", "created_at", "decided_at", "rep", "expires_at",
+)  # fmt: skip
 
 
 @router.post("/territory-requests", status_code=201)

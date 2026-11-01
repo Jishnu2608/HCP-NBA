@@ -28,6 +28,11 @@ class Permission(StrEnum):
     NBA_READ_GATED = "nba:read:gated"
     NBA_REVIEW_PATIENT = "nba:review:patient"
     NBA_REVIEW_HCP = "nba:review:hcp"
+    # Originating and sending commercial outreach to an HCP: proposals from HCP 360, meetings,
+    # follow-ups, and approving or sending an HCP recommendation. Medical representatives only,
+    # for HCPs assigned to them or authorised from another territory (F-02, owner decision
+    # 2026-11-01). The administrator reviews and may stop outreach, never originates or sends it.
+    HCP_CONTACT_PROPOSE = "hcp:contact:propose"
     # Content
     CONTENT_READ_ALL = "content:read:all"
     CONTENT_READ_APPROVED_HCP = "content:read:approved_hcp"
@@ -202,6 +207,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.HCP_CONTACT_RECORD,
             P.NBA_READ_HCP_ASSIGNED,
             P.NBA_REVIEW_HCP,
+            P.HCP_CONTACT_PROPOSE,
             P.CONTENT_READ_APPROVED_HCP,
             P.CONTENT_PROPOSE,
             P.HANDOFF_EXPORT,
@@ -346,6 +352,7 @@ PHARMA_PERMISSIONS = frozenset(
         P.HCP_READ_ASSIGNED,
         P.NBA_READ_HCP_ASSIGNED,
         P.NBA_REVIEW_HCP,
+        P.HCP_CONTACT_PROPOSE,
         P.CONTENT_READ_APPROVED_HCP,
         P.CONTENT_PROPOSE,
         P.SELF_COMMERCIAL_INBOX,

@@ -217,7 +217,8 @@ def propose(db: Session, user: User, hcp: Hcp, content_id: str, channel: str):
     )  # fmt: skip
     from app.llm.service import draft_for_nba
 
-    draft_for_nba(db, nba, actor=user.username, actor_role=user.role)
+    # The first event of a proposal names the representative who made it, with the gate result
+    # (F-08); the draft follows.
     audit.record(
         db,
         "nba_proposed_by_rep",
@@ -227,9 +228,17 @@ def propose(db: Session, user: User, hcp: Hcp, content_id: str, channel: str):
         actor=user.username,
         actor_role=user.role,
         compliance_ok=True,
-        reason=f"Proposed from HCP 360: {content_id} by {channel}",
-        detail={"hcp_id": hcp.hcp_id, "content_id": content_id, "channel": channel},
+        consent_ok=True,
+        reason=f"Proposed from HCP 360: {content_id} by {channel}. All gates passed",
+        detail={
+            "hcp_id": hcp.hcp_id,
+            "content_id": content_id,
+            "channel": channel,
+            "origin": "rep",
+            "gate_failures": [],
+        },
     )
+    draft_for_nba(db, nba, actor=user.username, actor_role=user.role)
     return nba
 
 

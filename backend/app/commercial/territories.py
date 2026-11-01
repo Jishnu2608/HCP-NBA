@@ -137,6 +137,35 @@ def assigned_card(db: Session, hcp_id: str) -> list[dict]:
     return out
 
 
+def authorised_card(db: Session, hcp_id: str) -> list[dict]:
+    """Representatives authorised now to engage this HCP from another territory: name, their
+    territory and until when (F-09). Never contact details; they are not the HCP's owners."""
+    rows = db.scalars(
+        select(CrossTerritoryRequest)
+        .where(
+            CrossTerritoryRequest.hcp_id == hcp_id,
+            CrossTerritoryRequest.status == "approved",
+            CrossTerritoryRequest.expires_at > utcnow(),
+            CrossTerritoryRequest.rep_user_id.is_not(None),
+        )
+        .order_by(CrossTerritoryRequest.expires_at)
+    ).all()
+    out = []
+    for req in rows:
+        rep = db.get(User, req.rep_user_id)
+        if rep is None or rep.status != AccountStatus.ACTIVE:
+            continue
+        t = db.get(Territory, req.territory_id)
+        out.append(
+            {
+                "name": rep.display_name,
+                "territory": territory_label(t) if t else None,
+                "expires_at": req.expires_at,
+            }
+        )
+    return out
+
+
 # --- Authorisations ---------------------------------------------------------------------------
 
 
@@ -164,7 +193,11 @@ def lookup_by_npi(db: Session, user: User, npi: str) -> dict:
     """What a representative may see of an HCP outside their territory before asking: name,
     specialty and territory, found by NPI only (no browsing)."""
     npi = (npi or "").strip()
-    hcp = db.scalar(select(Hcp).where(Hcp.npi == npi)) if npi.isdigit() and len(npi) == 10 else None
+    if not (npi.isdigit() and len(npi) == 10):
+        # A malformed value is the caller's error (422); a well-formed NPI nobody holds is 404
+        # (F-17).
+        raise _error("invalid_npi", "An NPI is exactly 10 digits.")
+    hcp = db.scalar(select(Hcp).where(Hcp.npi == npi))
     if hcp is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No HCP with this NPI.")
     from app.clinical import vocabulary

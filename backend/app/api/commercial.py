@@ -21,7 +21,9 @@ from app.services import hcps as hcps_service
 from app.services import serializers as out
 
 router = APIRouter(prefix="/api", tags=["commercial"])
-reps = require_permission(Permission.NBA_REVIEW_HCP)
+# A representative's commercial work: originating outreach, meetings and follow-ups for HCPs
+# assigned to them or authorised from another territory (F-02). Never the administrator.
+reps = require_permission(Permission.HCP_CONTACT_PROPOSE)
 
 
 class ContactBody(StrictBody):
@@ -67,6 +69,18 @@ class TaskUpdate(StrictBody):
 def contact_options(hcp_id: str, user: User = Depends(reps), db: Session = Depends(get_db)) -> dict:
     hcp = tasks.assigned_hcp(db, user, hcp_id)
     return contact.contact_options(db, hcp)
+
+
+@router.get("/hcps/{hcp_id}/meeting-options")
+def meeting_options(
+    hcp_id: str,
+    mode: Literal["in_person", "phone", "video"] = Query("in_person"),
+    user: User = Depends(reps),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The HCP's time zone and the zones to choose from (F-06); approved material that may be
+    presented in a meeting with this HCP in this mode, and why the rest may not (F-05)."""
+    return tasks.meeting_options(db, user, hcp_id, mode)
 
 
 @router.post("/hcps/{hcp_id}/contact", status_code=201)

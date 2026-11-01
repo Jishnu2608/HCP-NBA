@@ -54,6 +54,17 @@ def approve_and_send(env, username, nba) -> dict:
     return sent.json()
 
 
+def sender(db, nba) -> str:
+    """Who approves and sends: the administrator for patients in this demo shortcut; for an
+    HCP only the HCP's own representative (F-02, owner decision 2026-11-01)."""
+    if nba.target_type != "HCP":
+        return "admin"
+    from app.models import RepHcp, User
+
+    rep_id = db.scalar(select(RepHcp.rep_user_id).where(RepHcp.hcp_id == nba.target_id))
+    return db.get(User, rep_id).username
+
+
 def test_send_requires_approval_and_records_a_pending_interaction(env):
     _, db = env
     nba = ready(db, "PAT_00001")
@@ -278,7 +289,7 @@ def test_play_out_resolves_responses_and_real_days_bring_refills(env):
         .limit(40)
     ).all()
     for nba in batch:
-        approve_and_send(env, "admin", nba)
+        approve_and_send(env, sender(db, nba), nba)
     sent_ids = {n.id for n in batch}
     pending_before = db.scalars(
         select(Interaction).where(Interaction.outcome == Outcome.PENDING)

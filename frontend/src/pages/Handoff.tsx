@@ -213,7 +213,12 @@ export function HandoffPage() {
               columns={[
                 { key: "id", header: "Record", primary: true, cell: (r: Json) => <span className="tabular">{r.record_id}</span> },
                 { key: "t", header: "Target", cell: (r: Json) => <span className="tabular">{r.target_id}</span> },
-                { key: "a", header: "Action", cell: (r: Json) => `${r.action_label} · ${r.channel}` },
+                {
+                  key: "a",
+                  header: "Action",
+                  cell: (r: Json) =>
+                    `${r.action_label} · ${r.channel}${r.content_classification === "promotional" ? ` · promotional${r.product_code ? ` (${r.product_code})` : ""}` : ""}`,
+                },
                 { key: "c", header: "Content", cell: (r: Json) => <span className="tabular">{r.content_id} v{r.content_version}</span> },
                 { key: "s", header: "Status", cell: (r: Json) => <StatusBadge status={r.status} /> },
                 { key: "d", header: "Approved", cell: (r: Json) => fmtDateTime(r.approved_at) },

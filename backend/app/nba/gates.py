@@ -78,7 +78,7 @@ GATE_TEXT = {
     "mlr_rejected": "Content was rejected at MLR review",
     "mlr_withdrawn": "Content was withdrawn by MLR",
     "mlr_superseded": "Content was replaced by a newer approved version",
-    "jurisdiction_mismatch": "Content is not cleared for use in this country",
+    "jurisdiction_mismatch": "Content is not cleared for use where the recipient is",
     "mlr_not_effective": "Content approval is not yet effective",
     "mlr_expired": "Content approval has expired",
     CONSENT_MISSING: "Patient has not consented to outreach on this channel",
@@ -91,7 +91,7 @@ GATE_TEXT = {
     PRODUCT_MISSING: "Promotional content names no product",
     JURISDICTION_MISSING: "Content is cleared for no country (none means nowhere)",
     CARE_CLEARANCE_MISSING: "The hospital has not cleared this content for the patient's place",
-    PRODUCT_NOT_APPROVED: "The product is not approved in this country",
+    PRODUCT_NOT_APPROVED: "The product is not approved where the recipient is",
 }
 
 
@@ -114,6 +114,15 @@ def content_failures(
         failures.append("mlr_not_effective")
     elif content.expiry_date is not None and content.expiry_date <= day:
         failures.append("mlr_expired")
+    return failures + place_failures(content, country, region)
+
+
+def place_failures(content: Content, country: str | None, region: str | None = None) -> list[str]:
+    """Whether this content may be used for a recipient in this place, whatever the channel or
+    date: its cleared places (default deny), its product's approval there (promotional), and
+    the hospital's clearance (patient content). The one place rule for delivery, meeting
+    pitches, file access and the reviewer's reach count (F-03, F-22)."""
+    failures = []
     if not content.jurisdictions:
         failures.append(JURISDICTION_MISSING)
     elif not jurisdiction.covers(content.jurisdictions, country, region):

@@ -190,7 +190,7 @@ def test_new_version_supersedes_old_and_engine_stops_using_it(env):
         "title": old.title, "body": old.body + " Updated wording.",
         "action_type": old.action_type, "channels": old.channels, "measure": old.measure,
         "specialty": old.specialty, "claims": old.claims, "indication": old.indication,
-        "safety_info": old.safety_info,
+        "safety_info": old.safety_info, "jurisdictions": old.jurisdictions,
         **REVIEW_CONTEXT, "target_all_specialties": not old.specialty,
     }  # fmt: skip
     assert (
@@ -345,7 +345,10 @@ def test_withdrawal_propagates_and_mlr_sees_deliveries(env):
     )
     assert done.json()["mlr_status"] == "withdrawn"
     for nid in open_nbas:
-        assert db.get(Nba, nid).status == NbaStatus.EXPIRED
+        # Stopped by the withdrawal, with the reason (F-12), not shown as merely expired.
+        stopped = db.get(Nba, nid)
+        assert stopped.status == NbaStatus.BLOCKED
+        assert "withdrawn by MLR" in stopped.block_reason
     inbox = call(env, "hcp", "GET", "/api/me/inbox").json()
     notice = next(x for x in inbox if x["id"] == i.id)["content_notice"]
     assert notice.startswith("Withdrawn") and "Evidence updated." in notice

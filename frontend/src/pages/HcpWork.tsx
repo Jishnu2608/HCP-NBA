@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RepCrossTerritory } from "./Territories";
 import { CommercialMeasures } from "./CommercialMeasures";
 import { CalendarClock, CalendarPlus, CheckCircle2, ClipboardList, Hand, Send, XCircle } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, patch, post, query } from "../api";
 import type { Json } from "../api";
@@ -29,6 +29,7 @@ import {
   cx,
   fmtDate,
   fmtDateTime,
+  plural,
 } from "../ui";
 
 const KIND: Record<string, string> = { hcp_request: "HCP request", follow_up: "Follow-up", meeting: "Meeting" };
@@ -93,14 +94,27 @@ export function TaskForm({
   const [reason, setReason] = useState(source ? `${source.intent_label ?? KIND[source.kind]}: ${source.content?.title ?? ""}`.trim() : "");
   const [due, setDue] = useState("");
   const [at, setAt] = useState("");
-  const [tz, setTz] = useState(LOCAL_TZ);
+  // The meeting's zone defaults to the HCP's own (where they practise), not this browser's
+  // (F-06); chosen from canonical IANA zones.
+  const [tz, setTz] = useState("");
   const [mode, setMode] = useState("in_person");
   const [note, setNote] = useState("");
-  // An approved pitch to present (BIZ-02): usable HCP material; the server checks it may be
-  // shown to this HCP (country, product approval, channel).
+  // An approved pitch to present (BIZ-02): only material that passes every safeguard for this
+  // HCP in this meeting mode is offered; the rest is listed with the reason (F-05).
   const [pitch, setPitch] = useState("");
-  const library = useQuery({ queryKey: ["content", "pitchable"], queryFn: () => api<Json[]>("/content"), enabled: kind === "meeting" });
-  const pitchable = (library.data ?? []).filter((c) => c.usable && c.audience === "HCP");
+  const options = useQuery({
+    queryKey: ["meeting-options", hcpId, mode],
+    queryFn: () => api<Json>(`/hcps/${hcpId}/meeting-options?mode=${mode}`),
+    enabled: kind === "meeting",
+  });
+  const pitchable: Json[] = options.data?.allowed ?? [];
+  const unavailable: Json[] = options.data?.not_allowed ?? [];
+  const zones: string[] = options.data?.time_zones ?? [];
+  const zone = tz || options.data?.hcp_time_zone || "";
+  useEffect(() => {
+    // A pitch that is not allowed in the newly chosen mode is dropped.
+    if (pitch && options.data && !pitchable.some((c) => c.content_id === pitch)) setPitch("");
+  }, [options.data, pitch, pitchable]);
   const save = useMutation({
     mutationFn: () =>
       post("/hcp-work", {
@@ -111,7 +125,7 @@ export function TaskForm({
         content_id: contentId ?? source?.content?.content_id ?? null,
         due_date: kind === "follow_up" ? due : null,
         scheduled_at: kind === "meeting" ? at : null,
-        timezone: kind === "meeting" ? tz : null,
+        timezone: kind === "meeting" ? zone : null,
         mode: kind === "meeting" ? mode : null,
         source_task_id: source?.id ?? null,
         pitch_content_id: kind === "meeting" && pitch ? pitch : null,
@@ -124,7 +138,6 @@ export function TaskForm({
   });
   return (
     <div className="space-y-3 rounded-xl border border-line p-4">
-      <ErrorNote error={save.error} />
       <Segmented
         label="Kind"
         value={kind}
@@ -149,9 +162,17 @@ export function TaskForm({
       ) : (
         <div className="grid gap-3 sm:grid-cols-3">
           <TextField label="Date and time" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
-          <label className="text-sm font-medium text-ink">
+          <label className="block text-sm font-medium text-ink">
             Time zone
-            <input className={cx(select, "mt-1.5")} value={tz} onChange={(e) => setTz(e.target.value)} aria-label="Time zone" />
+            <select className={cx(select, "mt-1.5")} value={zone} onChange={(e) => setTz(e.target.value)} aria-label="Time zone">
+              {!zone && <option value="">Loading…</option>}
+              {(zones.includes(zone) || !zone ? zones : [zone, ...zones]).map((z) => (
+                <option key={z} value={z}>
+                  {z.replace(/_/g, " ")}
+                  {z === options.data?.hcp_time_zone ? " (the HCP's)" : ""}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="text-sm font-medium text-ink">
             How
@@ -179,7 +200,23 @@ export function TaskForm({
           <span className="mt-1 block text-[13px] font-normal text-ink-subtle">The HCP can open its files from the meeting while it stays approved for them.</span>
         </label>
       )}
+      {kind === "meeting" && unavailable.length > 0 && (
+        <details className="text-[13px] text-ink-subtle">
+          <summary className="cursor-pointer">
+            {plural(unavailable.length, "approved item")} cannot be presented in this meeting
+          </summary>
+          <ul className="mt-1 space-y-1">
+            {unavailable.map((c) => (
+              <li key={c.content_id}>
+                <span className="text-ink">{c.title}</span>: {c.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <TextArea label="Note (optional)" rows={2} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+      {/* Refusals sit next to the action that caused them (F-05). */}
+      <ErrorNote error={save.error} />
       <div className="flex gap-2">
         <Button
           variant="primary"
@@ -597,7 +634,7 @@ function RepInsights({ onView }: { onView: (v: View) => void }) {
                   lines: [
                     w.allowed_now ? "Contact allowed now" : `Next contact allowed ${fmtDate(w.next_allowed)}`,
                     w.last_contact ? `Last contact ${fmtDate(w.last_contact)}` : "No contact on record",
-                    `Minimum gap ${w.min_gap_days} days`,
+                    `Minimum gap ${plural(w.min_gap_days, "day")}`,
                   ],
                 },
                 onOpen: () => navigate(`/hcps/${w.hcp_id}`),

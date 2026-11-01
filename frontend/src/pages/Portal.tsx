@@ -559,7 +559,7 @@ const INTENTS: Array<[string, string]> = [
 
 /** The HCP's answer to material they received: it reaches the representative assigned to
  * them as work (a meeting request, a follow-up), and tells the engine what to offer next. */
-function ContentIntent({ item }: { item: Json }) {
+export function ContentIntent({ item }: { item: Json }) {
   const client = useQueryClient();
   const toast = useToast();
   const [note, setNote] = useState("");
@@ -586,6 +586,7 @@ function ContentIntent({ item }: { item: Json }) {
     <div className="mt-3">
       <p className="text-[13px] font-semibold text-ink">Your answer to your representative</p>
       <ErrorNote error={answer.error} />
+      <TextField label="Add a note (optional)" hint="Write it before choosing your answer; it goes with the answer." className="mt-2" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
       <div className="mt-1.5 flex flex-wrap gap-2">
         {INTENTS.map(([k, label]) => (
           <Button key={k} size="sm" variant={k === "decline" ? "ghost" : "secondary"} busy={answer.isPending && answer.variables === k} done={answer.isSuccess && answer.variables === k} onClick={() => answer.mutate(k)}>
@@ -593,7 +594,6 @@ function ContentIntent({ item }: { item: Json }) {
           </Button>
         ))}
       </div>
-      <TextField label="Add a note (optional)" className="mt-2" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
     </div>
   );
 }
@@ -853,6 +853,10 @@ function MessageInbox() {
                       </Alert>
                     )}
                     <p className="mt-1.5 max-w-3xl whitespace-pre-line text-sm leading-6 text-ink-muted">{m.body}</p>
+                    {!isPatient && m.sent_by && (
+                      // The approved frame keeps its team signature; who sent it is shown beside it (F-20).
+                      <p className="mt-1 text-[13px] text-ink-subtle">Sent by {m.sent_by}</p>
+                    )}
                     {!isPatient && <ContentIntent item={m} />}
                     {!isPatient && <ContentQuestion item={m} />}
                   </div>

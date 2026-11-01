@@ -102,6 +102,19 @@ FIELDS: tuple[Field, ...] = (
     Field("action_label", "string", "Action in words", "Suggestion title"),
     Field("channel", "string", "email, sms, portal, phone or rep_visit", "Channel / activity type"),
     Field("content_id", "string", "MLR-approved content id", "Approved document reference"),
+    Field(
+        "content_classification",
+        "string",
+        "promotional (names a catalogue product) or educational",
+        "Promotional / non-promotional flag",
+    ),
+    Field(
+        "product_code",
+        "string",
+        "Catalogue product code (PRD_...) of promotional content; empty for educational",
+        "Product reference",
+        hcp_only=True,
+    ),
     Field("content_version", "integer", "Version of that content", "Approved document version"),
     Field(
         "content_title", "string", "Title of the approved content", "Document name", hcp_only=True
@@ -366,6 +379,10 @@ def records(db: Session, user: User, params: ExportParams) -> list[dict]:
                 "action_label": ACTION_LABEL.get(n.action, n.action),
                 "channel": n.channel,
                 "content_id": n.content_id,
+                "content_classification": (content.classification or "educational")
+                if content
+                else None,
+                "product_code": content.product_id if (content and hcp_side) else None,
                 "content_version": content.version if content else None,
                 "content_title": content.title if (content and hcp_side) else None,
                 "status": n.status,

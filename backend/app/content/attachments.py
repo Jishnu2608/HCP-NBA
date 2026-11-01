@@ -279,21 +279,26 @@ def open_for_hcp(db: Session, hcp_id: str, c: Content, channel: str) -> bool:
     """Whether this approved material may be shown to the HCP now: approved and in date, for
     HCPs, cleared for the channel and the HCP's country, its product approved there
     (promotional), and the HCP not opted out of promotional contact. Re-checked on every read."""
+    return not pitch_failures(db, hcp_id, c, channel)
+
+
+def pitch_failures(db: Session, hcp_id: str, c: Content, channel: str) -> list[str]:
+    """Why this material may not be shown to the HCP on this channel now (gate codes); empty
+    when it may. The meeting form lists only material with none (F-05)."""
     from app.commercial import hcp_contact
-    from app.core import clock
+    from app.core import clock, jurisdiction
     from app.models import Hcp
     from app.models.enums import TargetType
     from app.nba import gates
 
     hcp = db.get(Hcp, hcp_id)
     if hcp is None:
-        return False
-    from app.core import jurisdiction
-
+        return ["unknown_hcp"]
     place = jurisdiction.place_of(hcp)
-    if gates.content_failures(c, TargetType.HCP, channel, clock.get_today(db), *place):
-        return False
-    return not (c.classification == "promotional" and hcp_contact.opted_out(db, hcp, channel))
+    failures = gates.content_failures(c, TargetType.HCP, channel, clock.get_today(db), *place)
+    if c.classification == "promotional" and hcp_contact.opted_out(db, hcp, channel):
+        failures.append(gates.HCP_OPTED_OUT)
+    return failures
 
 
 def hcp_route(db: Session, hcp_id: str, a: ContentAttachment) -> Content | None:
