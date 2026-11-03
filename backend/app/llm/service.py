@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import audit
+from app.clinical import vocabulary
 from app.llm.base import DraftRequest, DraftResult
 from app.llm.template import TemplateProvider
 from app.llm.validator import validate
@@ -25,7 +26,7 @@ def build_request(db: Session, nba: Nba) -> DraftRequest:
     if nba.target_type == TargetType.PATIENT:
         person = db.get(Patient, nba.target_id)
         if nba.therapy_id:
-            drug = db.get(PatientTherapy, nba.therapy_id).drug_name
+            drug = vocabulary.drug_label(db.get(PatientTherapy, nba.therapy_id).drug_name)
     else:
         person = db.get(Hcp, nba.target_id)
         specialty = person.specialty

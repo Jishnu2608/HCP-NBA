@@ -22,7 +22,14 @@ from app.core import rbac
 from app.core.db import get_db
 from app.core.permissions import Permission, can_any
 from app.core.pii import PatientViewer
-from app.models import CareRequest, Patient, PatientCondition, PatientTherapy, User
+from app.models import (
+    CareRequest,
+    MedicationFill,
+    Patient,
+    PatientCondition,
+    PatientTherapy,
+    User,
+)
 from app.models.enums import FillSource
 from app.services import care_requests
 from app.services import serializers as out
@@ -153,6 +160,8 @@ def _record(db: Session, patient: Patient, user: User | None = None) -> dict:
     if portal.get("email"):
         portal["email"] = viewer.email(patient.patient_id, portal["email"])
     return care.health_record(db, patient, for_patient=False, viewer=viewer) | {
+        # Likely duplicate records, for the care manager to review (care audit F-16).
+        "possible_duplicates": care.possible_duplicates(db, user, patient) if user else [],
         "portal": portal,
         "location": out.location_label(patient),
         "country": patient.country,
@@ -359,6 +368,17 @@ def log_fill(
     )
     db.commit()
     return _record(db, db.get(Patient, therapy.patient_id), user)
+
+
+@router.post("/fills/{fill_id}/confirm")
+def confirm_fill(
+    fill_id: int, user: User = Depends(manager), db: Session = Depends(get_db)
+) -> dict:
+    """Confirm a refill the patient reported, so it counts as dispensing (care audit F-05)."""
+    fill = _owned(db, user, MedicationFill, fill_id)
+    care.confirm_reported_fill(db, user, fill)
+    db.commit()
+    return _record(db, db.get(Patient, fill.patient_id), user)
 
 
 @router.post("/patients/{patient_id}/notes", status_code=201)

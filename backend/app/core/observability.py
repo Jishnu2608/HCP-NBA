@@ -114,6 +114,24 @@ class TextFormatter(logging.Formatter):
 _configured = False
 
 
+class WindowsDisconnectFilter(logging.Filter):
+    """Drops one known harmless message (care audit F-17): on Windows, asyncio's proactor
+    reports a browser that closed its connection first as `Exception in callback
+    _ProactorBasePipeTransport._call_connection_lost()` with `ConnectionResetError` (WinError
+    10054) while shutting the socket down. The request had already completed; nothing failed.
+    Only that exact pair is dropped: every other asyncio error, every other exception type and
+    every application log record still passes."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != "asyncio" or not record.exc_info:
+            return True
+        exc = record.exc_info[1]
+        benign = isinstance(exc, ConnectionResetError) and (
+            "_ProactorBasePipeTransport._call_connection_lost" in record.getMessage()
+        )
+        return not benign
+
+
 def configure_logging(log_format: str, level: str) -> None:
     """Installs one handler on the root logger and the redaction filter on every logger that
     writes (root and uvicorn's own, which do not propagate). Idempotent."""
@@ -126,6 +144,8 @@ def configure_logging(log_format: str, level: str) -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level.upper())
+    if sys.platform == "win32":
+        logging.getLogger("asyncio").addFilter(WindowsDisconnectFilter())
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logging.getLogger(name).addFilter(RedactFilter())
         for h in logging.getLogger(name).handlers:

@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.auth.errors import AuthError
 from app.clinical import activity, records, vocabulary
+from app.clinical import fills as fill_rules
 from app.clinical import hcps as hcp_records
-from app.core import age, clock, jurisdiction
+from app.core import age, clock, jurisdiction, rbac
 from app.core.pii import PatientViewer
 from app.engagement import simulator
 from app.insights.patient import request_progress
@@ -128,6 +129,7 @@ def medication_out(
     return adherence | {
         "therapy_id": t.id,
         "drug_name": t.drug_name,
+        "drug_label": vocabulary.drug_label(t.drug_name),
         "measure": t.measure,
         "start_date": t.start_date,
         "end_date": t.end_date,
@@ -137,6 +139,16 @@ def medication_out(
         "origin": t.origin,
         "review_status": t.review_status,
         "reported_last_fill": t.reported_last_fill,
+        # Refills the patient reported that the care team has not confirmed (F-05): shown as
+        # patient-reported, not counted in days covered until confirmed.
+        "reported_fills": [
+            {"id": f.id, "fill_date": f.fill_date, "days_supply": f.days_supply}
+            for f in db.scalars(
+                select(MedicationFill)
+                .where(MedicationFill.therapy_id == t.id, fill_rules.unconfirmed_report())
+                .order_by(MedicationFill.fill_date)
+            )
+        ],
         "dismissed_reason": t.dismissed_reason,
         "prescriber": out.hcp_name(prescriber) if prescriber else None,
     }
@@ -214,7 +226,7 @@ def request_out(db: Session, r: CareRequest, *, for_patient: bool = False, viewe
         "reason": r.reason,
         "resolution": r.resolution,
         "condition": condition_out(condition) if condition else None,
-        "medication": therapy.drug_name if therapy else None,
+        "medication": vocabulary.drug_label(therapy.drug_name) if therapy else None,
         "assigned_hcp": _hcp_brief(db, hcp) if hcp else None,
         "due_date": r.due_date,
         "overdue": bool(r.due_date and r.status != CareRequestStatus.CLOSED and r.due_date < today),
@@ -547,6 +559,30 @@ def request_consultation(db: Session, user: User, patient: Patient, reason: str)
     return request
 
 
+def request_plan_help(db: Session, user: User, patient: Patient, reason: str) -> CareRequest:
+    """The patient asks their care manager for help with the health goal plan (care audit
+    F-14). Care-manager work: it is never routed to an HCP, and it does not count as the
+    patient's one open consultation."""
+    require_real(patient)
+    reason = _text(reason, "reason", 500, required=True)
+    if db.scalar(
+        select(CareRequest.id).where(
+            CareRequest.patient_id == patient.patient_id,
+            CareRequest.type == CareRequestType.PLAN_HELP,
+            CareRequest.status != CareRequestStatus.CLOSED,
+        )
+    ):
+        raise AuthError(
+            409,
+            "plan_help_open",
+            "You already asked your care manager about your health plan. It is under Your "
+            "requests.",
+        )
+    request = _open_request(db, patient.patient_id, CareRequestType.PLAN_HELP, reason=reason)
+    _audit(db, user, "plan_help_requested", patient.patient_id, request=request.id)
+    return request
+
+
 # Recommendations about a medication's supply: pointless once the patient refilled it.
 SUPPLY_ACTIONS = (ActionType.REFILL_NUDGE, ActionType.CHECK_IN, ActionType.COST_SUPPORT)
 OPEN_NBA = (NbaStatus.READY_FOR_REVIEW, NbaStatus.APPROVED, NbaStatus.BLOCKED)
@@ -605,6 +641,55 @@ def log_refill(
     expire_recommendations(db, actor, therapy, "Patient refilled", SUPPLY_ACTIONS)
     refresh_adherence(db, therapy.patient_id)
     return True
+
+
+def confirm_reported_fill(db: Session, cm: User, fill: MedicationFill) -> MedicationFill:
+    """A care manager confirms a refill the patient reported (care audit F-05): from now on it
+    counts as dispensing. The report itself is kept as it was; the confirmation is recorded on
+    it and audited with who and when."""
+    if fill.source != FillSource.PATIENT:
+        raise AuthError(409, "not_patient_reported", "Only a patient-reported refill is confirmed.")
+    if fill.confirmed_at is not None:
+        raise AuthError(409, "already_confirmed", "This refill is already confirmed.")
+    fill.confirmed_by_user_id, fill.confirmed_at = cm.id, utcnow()
+    _audit(
+        db, cm, "refill_confirmed", fill.patient_id, therapy=fill.therapy_id, fill=fill.id,
+        fill_date=fill.fill_date.isoformat(),
+    )  # fmt: skip
+    refresh_adherence(db, fill.patient_id)
+    return fill
+
+
+def possible_duplicates(db: Session, cm: User, patient: Patient) -> list[dict]:
+    """Other real patient records with the same name and date of birth (care audit F-16): a
+    review aid for the care manager, never a merge or a rejection (twins, relatives and common
+    names are real). The match is explained, and identifies the other record only when it is
+    on this care manager's own panel; otherwise it says only that another care manager has it.
+    Nothing reaches a patient, and sign-up never reveals whether an account exists."""
+    if not records.is_real(patient):
+        return []
+    first = func.lower(func.trim(Patient.first_name))
+    last = func.lower(func.trim(Patient.last_name))
+    matches = db.scalars(
+        select(Patient)
+        .where(
+            Patient.patient_id != patient.patient_id,
+            Patient.origin.in_(records.REAL),
+            Patient.birth_date == patient.birth_date,
+            first == patient.first_name.strip().lower(),
+            last == patient.last_name.strip().lower(),
+        )
+        .order_by(Patient.patient_id)
+    ).all()
+    mine = set(db.scalars(rbac.assigned_patient_ids(cm)))
+    return [
+        {
+            "patient_id": m.patient_id if m.patient_id in mine else None,
+            "on_your_panel": m.patient_id in mine,
+            "match": "same name and date of birth",
+        }
+        for m in matches
+    ]
 
 
 def require_new_refill(recorded: bool) -> None:
@@ -875,7 +960,9 @@ def edit_medication(
         raise AuthError(422, "invalid_days_supply", "Choose 30, 60 or 90 days.")
     start, end = medication_dates(patient, start_date, end_date, ongoing, CARE_MANAGER)
     first_fill = db.scalar(
-        select(func.min(MedicationFill.fill_date)).where(MedicationFill.therapy_id == therapy.id)
+        select(func.min(MedicationFill.fill_date)).where(
+            MedicationFill.therapy_id == therapy.id, fill_rules.verified()
+        )
     )
     if first_fill is not None and start > first_fill:
         raise AuthError(
@@ -1175,6 +1262,12 @@ def assign_hcp(
             raise AuthError(404, "not_found", "Not found.")
     if request is not None and request.status == CareRequestStatus.CLOSED:
         raise AuthError(409, "request_closed", "This request is already closed.")
+    if request is not None and request.type == CareRequestType.PLAN_HELP:
+        raise AuthError(
+            409,
+            "not_routable",
+            "A health plan request is the care manager's to handle; it is not routed to an HCP.",
+        )
     if request is not None and not allow_declined and hcp.hcp_id in declines(db, request.id):
         raise AuthError(
             409,

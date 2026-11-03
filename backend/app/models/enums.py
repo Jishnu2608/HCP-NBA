@@ -85,6 +85,9 @@ class CareRequestType(StrEnum):
     CONSULTATION = "consultation"
     # Work the care team owes the patient by a due date (owner: a care manager).
     FOLLOW_UP = "follow_up"
+    # The patient asks their care manager for help with the health goal plan (care audit F-14):
+    # care-manager work, never routed to an HCP.
+    PLAN_HELP = "plan_help"
 
 
 class CareRequestStatus(StrEnum):
@@ -175,6 +178,9 @@ class Outcome(StrEnum):
     REPLIED = "replied"
     COMPLETED = "completed"
     FILLED = "filled"
+    # The patient said they refilled: their report, not a dispensing record (care audit F-15).
+    # A response for engagement; never a verified fill for learning or quality reporting.
+    REPORTED_FILL = "reported_fill"
     DECLINED = "declined"
 
 

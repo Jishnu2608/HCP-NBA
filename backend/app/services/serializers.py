@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import pipeline
+from app.clinical import fills as fill_rules
 from app.core import jurisdiction
 from app.core.pii import PatientViewer, mask_in_text, mask_name, mask_tree, patient_identity
 from app.models import (
@@ -441,6 +442,10 @@ def therapy_out(
         "gap_days": snap.gap_days if snap else None,
         "last_fill_date": snap.last_fill_date if snap else None,
         "adherent": snap.pdc >= 0.8 if snap else None,
+        # The window days covered (and MPR) is measured over: from the first fill in it, at
+        # most `pdc_window_days` back, to today (care audit F-08: every figure names its window).
+        "pdc_period_start": snap.period_start if snap else None,
+        "pdc_period_end": snap.period_end if snap else None,
     }
     if with_risk:
         from app.analytics.measures import therapy_persistence
@@ -448,7 +453,7 @@ def therapy_out(
 
         fills = db.execute(
             select(MedicationFill.fill_date, MedicationFill.days_supply).where(
-                MedicationFill.therapy_id == t.id
+                MedicationFill.therapy_id == t.id, fill_rules.verified()
             )
         ).all()
         out.update(

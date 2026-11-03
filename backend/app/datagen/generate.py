@@ -16,7 +16,7 @@ from app import history as protected_history
 from app.auth.provisioning import assignments
 from app.auth.service import ensure_system_admin
 from app.auth.sessions import sessions
-from app.clinical import activity, records
+from app.clinical import activity, records, vocabulary
 from app.clinical import hcps as hcps_module
 from app.content import governance as content_governance
 from app.core import clock
@@ -37,6 +37,7 @@ from app.models import (
     Interaction,
     MedicationFill,
     Patient,
+    PatientCondition,
     PatientHcp,
     PatientTherapy,
     RepHcp,
@@ -108,6 +109,10 @@ def patient_key(i: int) -> str:
 
 # Never part of a rebuild: the archive of protected history (app/history.py).
 KEPT_TABLES = frozenset({"history_archive"})
+# The condition code of each measure (clinical/vocabulary.CONDITIONS), for generated people.
+CONDITION_OF_MEASURE = {
+    measure: code for code, (_, measure) in vocabulary.CONDITIONS.items() if measure is not None
+}
 
 
 def wipe(db: Session) -> None:
@@ -735,6 +740,19 @@ def generate(
             )
             db.add(row)
             therapy_rows.append((b, spec, row))
+        # The condition each generated therapy treats, recorded as confirmed demo history, so a
+        # seeded patient's conditions agree with their medicines (care audit F-06). Only for
+        # generated people, from the generator's own measure; nothing is ever inferred from a
+        # real patient's medicines.
+        for measure in sorted({spec.measure for spec in b.therapies}):
+            started = min(spec.start for spec in b.therapies if spec.measure == measure)
+            at = datetime.combine(started, time(9))
+            db.add(
+                PatientCondition(
+                    patient_id=b.patient.patient_id, condition=CONDITION_OF_MEASURE[measure],
+                    origin="demo_record", status="confirmed", reported_at=at, confirmed_at=at,
+                )
+            )  # fmt: skip
     db.flush()
 
     patient_content = [c for c in contents if c.audience == TargetType.PATIENT]

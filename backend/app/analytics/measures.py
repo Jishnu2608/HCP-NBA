@@ -31,6 +31,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.clinical import fills as fill_rules
 from app.features.adherence import compute_adherence, compute_persistence
 from app.models import Interaction, MedicationFill, Patient, PatientTherapy
 from app.models.enums import Measure, PatientOrigin, ReviewStatus, TargetType
@@ -77,7 +78,7 @@ def _load(db: Session, patient_ids: set[str] | None):
     if ids:
         for therapy_id, day, supply in db.execute(
             select(MedicationFill.therapy_id, MedicationFill.fill_date, MedicationFill.days_supply)
-            .where(MedicationFill.therapy_id.in_(ids))
+            .where(MedicationFill.therapy_id.in_(ids), fill_rules.verified())
             .order_by(MedicationFill.fill_date)
         ):
             fills[therapy_id].append((day, supply))

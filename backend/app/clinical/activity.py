@@ -13,6 +13,7 @@ from datetime import date, datetime, time
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.clinical import fills as fill_rules
 from app.models import (
     CareNote,
     CareRequest,
@@ -89,9 +90,9 @@ def backfill(db: Session, *, only_missing: bool = True, synthetic_only: bool = F
             earliest[pid] = value
 
     for pid, value in db.execute(
-        select(MedicationFill.patient_id, func.max(MedicationFill.fill_date)).group_by(
-            MedicationFill.patient_id
-        )
+        select(MedicationFill.patient_id, func.max(MedicationFill.fill_date))
+        .where(fill_rules.verified())
+        .group_by(MedicationFill.patient_id)
     ):
         later(pid, value)
     for pid, sent, answered in db.execute(

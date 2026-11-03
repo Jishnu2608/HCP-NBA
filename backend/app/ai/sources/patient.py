@@ -78,7 +78,8 @@ def core_items(b: Builder, profile, model: dict, as_of: date, window: int) -> No
 
     fills_by_therapy: dict[int, list[dict]] = {}
     for f in model.get("fills") or []:
-        fills_by_therapy.setdefault(f["therapy_id"], []).append(f)
+        if f.get("verified", True):  # an unconfirmed patient report is not a fill (F-05)
+            fills_by_therapy.setdefault(f["therapy_id"], []).append(f)
     n_rx = n_pdc = 0
     for raw, t in zip(profile.therapies, model.get("therapies") or [], strict=True):
         if raw.persistence is not None and raw.persistence.discontinued:

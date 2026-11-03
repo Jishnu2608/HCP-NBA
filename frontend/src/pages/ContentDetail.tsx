@@ -111,6 +111,7 @@ function show(value: unknown): string {
  *  Separate from MLR approval; recorded by an administrator on the hospital's behalf. */
 export function CareClearancePanel({ c, onDone }: { c: Json; onDone: (d: Json) => void }) {
   const { can } = useAuth();
+  const recorder = can(P.CARE_CLEARANCE_RECORD);
   const [place, setPlace] = useState("US");
   const [authority, setAuthority] = useState("");
   const [reference, setReference] = useState("");
@@ -123,21 +124,18 @@ export function CareClearancePanel({ c, onDone }: { c: Json; onDone: (d: Json) =
     },
   });
   const rows: Json[] = c.care_clearances ?? [];
+  const active = rows.filter((r) => r.active);
   return (
     <Card title="Hospital clearance" description="Patient content reaches only patients in places the hospital's clinical, legal and governance body has cleared. MLR approval does not stand in for it.">
       {rows.length ? (
-        <ul className="space-y-1 text-sm">
+        <ul className="space-y-2 text-sm">
           {rows.map((r) => (
-            <li key={r.id}>
-              <span className="font-semibold text-ink">{r.jurisdiction_label}</span> · {r.authority} · {r.reference}
-              {r.active ? <span className="ml-2 text-ok">Cleared</span> : <span className="ml-2 text-ink-subtle">Revoked</span>}
-            </li>
+            <ClearanceRow key={r.id} c={c} r={r} canRevoke={recorder && r.active} onDone={onDone} />
           ))}
         </ul>
-      ) : (
-        <p className="text-sm text-bad">Not cleared anywhere: it is not sent to any patient.</p>
-      )}
-      {can(P.CARE_CLEARANCE_RECORD) && (
+      ) : null}
+      {!active.length && <p className={cx("text-sm text-bad", rows.length > 0 && "mt-2")}>Not cleared anywhere: it is not sent to any patient.</p>}
+      {recorder && (
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
           <TextField label="Place (e.g. US, IN-MH)" value={place} maxLength={16} onChange={(e) => setPlace(e.target.value.toUpperCase())} />
           <TextField label="Hospital body" value={authority} maxLength={200} onChange={(e) => setAuthority(e.target.value)} />
@@ -149,6 +147,82 @@ export function CareClearancePanel({ c, onDone }: { c: Json; onDone: (d: Json) =
         </div>
       )}
     </Card>
+  );
+}
+
+/** One clearance, revoked (never edited) with a reason after a confirmation (care audit F-02).
+ *  Revoking blocks open recommendations of this content for that place at once (F-03). */
+function ClearanceRow({ c, r, canRevoke, onDone }: { c: Json; r: Json; canRevoke: boolean; onDone: (d: Json) => void }) {
+  const [step, setStep] = useState<"idle" | "reason" | "confirm">("idle");
+  const [reason, setReason] = useState("");
+  const revoke = useMutation({
+    mutationFn: () => post(`/content/${c.content_id}/care-clearance/${r.id}/revoke`, { reason: reason.trim() }),
+    onSuccess: (d: Json) => {
+      setStep("idle");
+      setReason("");
+      onDone(d);
+    },
+  });
+  return (
+    <li className="rounded-lg border border-line px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="font-semibold text-ink">{r.jurisdiction_label}</span>
+        {r.active ? <Badge tone="ok">Cleared</Badge> : <Badge tone="neutral">Revoked</Badge>}
+        <span className="text-ink-muted">
+          {r.authority} · {r.reference}
+        </span>
+      </div>
+      <p className="mt-0.5 text-xs text-ink-subtle">
+        Recorded {fmtDateTime(r.recorded_at)}
+        {r.revoked_at ? ` · revoked ${fmtDateTime(r.revoked_at)}` : ""}
+      </p>
+      {canRevoke && step === "idle" && (
+        <Button size="sm" variant="quiet-danger" className="mt-2" onClick={() => setStep("reason")}>
+          Revoke
+        </Button>
+      )}
+      {step !== "idle" && (
+        <div className="mt-2 space-y-2">
+          <TextArea
+            label="Reason for revoking"
+            hint="Recorded in the audit log. At least 10 characters."
+            rows={2}
+            maxLength={500}
+            value={reason}
+            disabled={step === "confirm"}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          {step === "confirm" && (
+            <Alert tone="bad" title={`Revoke the clearance for ${r.jurisdiction_label}?`}>
+              Patients there stop receiving this content, and open recommendations that would deliver it are blocked now. The clearance
+              stays on record as revoked; it cannot be restored, only recorded again.
+            </Alert>
+          )}
+          <ErrorNote error={revoke.error} />
+          <div className="flex flex-wrap gap-2">
+            {step === "reason" ? (
+              <Button size="sm" variant="quiet-danger" disabled={reason.trim().length < 10} onClick={() => setStep("confirm")}>
+                Continue
+              </Button>
+            ) : (
+              <Button size="sm" variant="danger" busy={revoke.isPending} onClick={() => revoke.mutate()}>
+                Revoke clearance
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setStep("idle");
+                setReason("");
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -1378,6 +1452,9 @@ export default function ContentDetail() {
           </Card>
           {c.changes.length > 0 && <ChangesCard c={c} />}
           <ContentFiles c={c} editable={Boolean(c.actions.edit)} reviewer={reviewer} onDone={(d) => refresh(d)} />
+          {/* The hospital's clearance of patient content (care audit F-01): every reader of
+              patient content sees it; only `care:clearance:record` can record or revoke. */}
+          {c.care_clearances && <CareClearancePanel c={c} onDone={(d) => refresh(d)} />}
       </div>
       )}
       {!reviewer && (
@@ -1392,7 +1469,14 @@ export default function ContentDetail() {
       )}
       {!c.deliveries && !reviewer && c.mlr_status === "approved" && !c.mine && (
         <EmptyState title="Approved for use" compact>
-          The engine recommends it to your HCPs when it fits; you choose the variant and send.
+          {/* Wording for who is reading (care audit F-11). */}
+          {can(P.HCP_CONTACT_PROPOSE)
+            ? "The engine recommends it to your HCPs when it fits; you choose the variant and send."
+            : can(P.NBA_REVIEW_PATIENT) && c.audience === "PATIENT" && !can(P.USER_MANAGE)
+              ? "The engine recommends it to your patients when it fits; you choose the variant and send."
+              : c.audience === "PATIENT"
+                ? "The engine may recommend it to patients it suits, where the hospital has cleared it; care managers review and send each message."
+                : "The engine may recommend it to HCPs it suits; each HCP's representative reviews and sends."}
         </EmptyState>
       )}
     </>

@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app import pipeline
 from app.clinical import care, records
+from app.clinical import fills as fill_rules
 from app.clinical import hcps as hcp_records
 from app.core import clock, rbac
 from app.core.permissions import Permission, can_any
@@ -104,7 +105,13 @@ def patient_profile(
             for t in therapies
         ],
         fills=[
-            FillOut(therapy_id=f.therapy_id, fill_date=f.fill_date, days_supply=f.days_supply)
+            FillOut(
+                therapy_id=f.therapy_id,
+                fill_date=f.fill_date,
+                days_supply=f.days_supply,
+                source=f.source,
+                verified=fill_rules.is_verified(f),
+            )
             for f in fills
         ],
         care_team=[

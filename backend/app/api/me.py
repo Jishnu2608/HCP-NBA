@@ -505,12 +505,14 @@ def respond(
     if body.response == "refill":
         if target_type != TargetType.PATIENT or i.therapy_id is None:
             raise HTTPException(status.HTTP_409_CONFLICT, "This message has no refill action")
-        if i.outcome == Outcome.FILLED:
+        if i.outcome in (Outcome.FILLED, Outcome.REPORTED_FILL):
             raise HTTPException(status.HTTP_409_CONFLICT, "Refill already recorded")
         # The same checks as "I refilled today": confirmed, active, once per day. A refill
-        # already logged today answers the message without counting the supply twice.
+        # already logged today answers the message without counting the supply twice. It is
+        # the patient's report, not a dispensing record: kept as patient-reported, counted only
+        # once the care team confirms it, and never a verified "filled" outcome (F-05, F-15).
         care.log_refill(db, user, db.get(PatientTherapy, i.therapy_id), None, FillSource.PATIENT)
-        outcome = Outcome.FILLED
+        outcome = Outcome.REPORTED_FILL
     else:
         # A weaker signal never overwrites a stronger one already captured.
         order = [Outcome.PENDING, Outcome.NO_RESPONSE, Outcome.OPENED, Outcome.CLICKED]
@@ -688,6 +690,17 @@ def request_consultation(
 ) -> dict:
     """Consult an HCP: the request goes to the patient's care manager, who routes it."""
     care.request_consultation(db, user, _own_patient(db, user), body.reason)
+    db.commit()
+    return _health(db, user)
+
+
+@router.post("/plan-requests", status_code=201)
+def request_plan_help(
+    body: ConsultationRequest, user: User = Depends(health_managers), db: Session = Depends(get_db)
+) -> dict:
+    """Ask the care manager for help with the health goal plan (care audit F-14). It goes to
+    the care manager's requests, never to an HCP."""
+    care.request_plan_help(db, user, _own_patient(db, user), body.reason)
     db.commit()
     return _health(db, user)
 

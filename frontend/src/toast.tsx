@@ -56,8 +56,10 @@ function ToastItem({ toast, onGone }: { toast: Toast; onGone: (id: number) => vo
       onFocus={hold}
       onBlur={release}
       className={cx(
-        "pointer-events-auto relative flex w-full max-w-sm items-start gap-3 overflow-hidden rounded-xl border px-4 py-3 shadow-overlay",
-        "border-line bg-surface text-sm text-ink",
+        // Clicks pass through the toast to the page beneath (care audit F-13): a toast never
+        // stands between someone and an action; only its dismiss button takes the pointer.
+        "pointer-events-none relative flex w-full max-w-sm items-start gap-3 overflow-hidden rounded-xl border px-4 py-3 shadow-overlay",
+        "border-line bg-surface/95 text-sm text-ink backdrop-blur-sm",
       )}
     >
       {toast.tone === "ok" ? (
@@ -66,7 +68,7 @@ function ToastItem({ toast, onGone }: { toast: Toast; onGone: (id: number) => vo
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden />
       )}
       <div className="min-w-0 flex-1 font-medium">{toast.message}</div>
-      <button type="button" aria-label="Dismiss" onClick={leave} className="-m-1 rounded-md p-1 text-ink-subtle hover:text-ink">
+      <button type="button" aria-label="Dismiss" onClick={leave} className="pointer-events-auto -m-1 rounded-md p-1 text-ink-subtle hover:text-ink">
         <X className="h-4 w-4" aria-hidden />
       </button>
       <span
@@ -85,7 +87,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const remove = useCallback((id: number) => setToasts((all) => all.filter((t) => t.id !== id)), []);
   const show = useCallback((message: ReactNode, tone: Toast["tone"] = "ok") => {
     const id = next.current++;
-    setToasts((all) => [...all.slice(-2), { id, message, tone }]);
+    // At most two at once: a third replaces the oldest, so a stack never covers the page.
+    setToasts((all) => [...all.slice(-1), { id, message, tone }]);
   }, []);
   const value = useMemo(() => show, [show]);
 

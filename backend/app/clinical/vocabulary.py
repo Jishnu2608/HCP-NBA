@@ -96,6 +96,20 @@ def drug_info(name: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+def drug_label(name: str | None) -> str | None:
+    """How a medication is shown to people (care audit F-12): a vocabulary medicine by its
+    canonical display name ("Metformin"); anything else exactly as it was entered. The stored
+    value never changes."""
+    if not name:
+        return name
+    key = name.strip().lower()
+    for drugs in DRUGS.values():
+        for drug, _, _ in drugs:
+            if drug == key:
+                return drug[:1].upper() + drug[1:]
+    return name
+
+
 def medication_options() -> list[dict]:
     return [
         {"name": drug, "measure": str(measure)}

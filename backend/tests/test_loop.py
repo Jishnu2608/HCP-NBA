@@ -123,13 +123,15 @@ def test_patient_reads_message_then_refills_and_adherence_updates(env):
     refilled = call(
         env, "pat00001", "POST", f"/api/me/inbox/{msg}/respond", json={"response": "refill"}
     )
-    assert refilled.json()["status"] == "filled" and refilled.json()["can_refill"] is False
+    # The patient's report, not a dispensing record (care audit F-05, F-15).
+    assert refilled.json()["status"] == "reported_fill" and refilled.json()["can_refill"] is False
     fills = db.scalars(
         select(MedicationFill)
         .where(MedicationFill.patient_id == "PAT_00001")
         .order_by(MedicationFill.fill_date)
     ).all()
     assert len(fills) == fills_before + 1 and fills[-1].fill_date == DEFAULT_AS_OF
+    assert fills[-1].source == "patient" and fills[-1].confirmed_at is None
     assert (
         call(
             env, "pat00001", "POST", f"/api/me/inbox/{msg}/respond", json={"response": "refill"}
@@ -140,7 +142,7 @@ def test_patient_reads_message_then_refills_and_adherence_updates(env):
     again = call(
         env, "pat00001", "POST", f"/api/me/inbox/{msg}/respond", json={"response": "opened"}
     )
-    assert again.json()["status"] == "filled"
+    assert again.json()["status"] == "reported_fill"
 
     nba = db.scalar(
         select(Nba).where(Nba.target_id == "PAT_00001", Nba.status == NbaStatus.RESPONDED)
@@ -150,7 +152,15 @@ def test_patient_reads_message_then_refills_and_adherence_updates(env):
         .where(AuditLog.nba_id == nba.id, AuditLog.action == "response_captured")
         .order_by(AuditLog.id.desc())
     )
-    assert (log.actor, log.actor_role, log.detail["outcome"]) == ("pat00001", "patient", "filled")
+    assert (log.actor, log.actor_role, log.detail["outcome"]) == (
+        "pat00001",
+        "patient",
+        "reported_fill",
+    )
+
+    # The care manager confirms the report; only then does it supply medicine.
+    confirmed = call(env, "cm01", "POST", f"/api/care/fills/{fills[-1].id}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
 
     # Next cycle: the gap is closed, risk falls, and no new reminder is raised.
     engine_job(env, call(env, "admin", "POST", "/api/admin/cycle"))

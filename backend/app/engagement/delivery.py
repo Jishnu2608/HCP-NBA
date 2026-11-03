@@ -22,6 +22,7 @@ from app.nba.revalidate import current_failures
 
 ENGAGED_OUTCOMES = (
     Outcome.OPENED, Outcome.CLICKED, Outcome.REPLIED, Outcome.COMPLETED, Outcome.FILLED,
+    Outcome.REPORTED_FILL,
 )  # fmt: skip
 
 

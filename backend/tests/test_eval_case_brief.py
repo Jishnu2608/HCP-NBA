@@ -250,7 +250,7 @@ def test_not_recorded_may_not_call_recorded_data_missing():
 
 def test_not_recorded_may_name_data_that_really_is_missing():
     case = BY_ID["sparse-17"]  # no consent record, no open recommendation
-    ok = _brief(case, not_recorded=["No consent record.", "No open recommendation."])
+    ok = _brief(case, not_recorded=["No contact consent granted yet.", "No open recommendation."])
     kinds = [c["kind"] for c in evaluate(case, ok, show_patient_id=False)["critical"]]
     assert "false_not_recorded" not in kinds
 

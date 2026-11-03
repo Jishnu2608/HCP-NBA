@@ -277,10 +277,23 @@ def provision_self_registered(db: Session, user: User) -> Patient:
     user.patient_id = patient.patient_id
     manager = pick_care_manager(db)
     assign_care_manager(db, patient, manager)
+    # Another real record with the same name and date of birth is flagged for staff review
+    # (care audit F-16): audited with the record ids, never merged, and the person signing up
+    # is told nothing about it.
+    same = db.scalars(
+        select(Patient.patient_id).where(
+            Patient.patient_id != patient.patient_id,
+            Patient.origin.in_(REAL),
+            Patient.birth_date == patient.birth_date,
+            func.lower(func.trim(Patient.first_name)) == patient.first_name.strip().lower(),
+            func.lower(func.trim(Patient.last_name)) == patient.last_name.strip().lower(),
+        )
+    ).all()
     audit.record(
         db, "patient_record_created", "patient", patient.patient_id, actor=user.username,
         actor_role=user.role,
-        detail={"origin": patient.origin, "care_manager": manager.id if manager else None},
+        detail={"origin": patient.origin, "care_manager": manager.id if manager else None,
+                "possible_duplicates": sorted(same)},
     )  # fmt: skip
     return patient
 

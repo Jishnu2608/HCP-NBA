@@ -100,6 +100,7 @@ export const REQUEST_LABEL: Record<string, string> = {
   medication_review: "Medication to review",
   consultation: "Consultation request",
   follow_up: "Follow-up",
+  plan_help: "Help with the health plan",
 };
 
 /* ------------------------------------------------------------------ forms */
@@ -420,12 +421,16 @@ export function ConsultForm({
   busy,
   error,
   initial = "",
+  label = "What would you like to discuss?",
+  hint = "Your care manager reads this and arranges the right healthcare professional.",
 }: {
   onSubmit: (reason: string) => void;
   busy: boolean;
   error: unknown;
   /** Text to start from (for example a request to set up a health plan). */
   initial?: string;
+  label?: string;
+  hint?: string;
 }) {
   const [reason, setReason] = useState(initial);
   const [tried, setTried] = useState(false);
@@ -440,13 +445,13 @@ export function ConsultForm({
       noValidate
     >
       <TextArea
-        label="What would you like to discuss?"
+        label={label}
         rows={4}
         maxLength={500}
         value={reason}
         onChange={(e) => setReason(e.target.value)}
         required
-        hint="Your care manager reads this and arranges the right healthcare professional."
+        hint={hint}
         error={tried && !reason.trim() ? "Tell your care team what it is about." : null}
       />
       <ErrorNote error={error} />
@@ -534,7 +539,7 @@ export function ConditionList({ items, staff, actions }: { items: Json[]; staff?
             <div className="min-w-0">
               <div className="text-sm font-semibold text-ink">{c.label}</div>
               <div className="text-[13px] text-ink-subtle">
-                {c.origin === "patient_reported" ? "Added by the patient" : "Recorded by the care team"} ·{" "}
+                {c.origin === "patient_reported" ? "Added by the patient" : c.origin === "demo_record" ? "From the demo history" : "Recorded by the care team"} ·{" "}
                 {fmtDate(c.reported_at)}
               </div>
               {c.status === "dismissed" && c.dismissed_reason && (
@@ -560,7 +565,7 @@ export function MedicationSummary({ m, staff }: { m: Json; staff?: boolean }) {
       </span>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-semibold text-ink">{titleCase(m.drug_name)}</span>
+          <span className="text-sm font-semibold text-ink">{m.drug_label ?? titleCase(m.drug_name)}</span>
           <StatusChip status={m.review_status} staff={staff} />
         </div>
         <div className="mt-0.5 text-[13px] leading-5 text-ink-subtle">

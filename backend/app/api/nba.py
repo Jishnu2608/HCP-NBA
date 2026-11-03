@@ -349,6 +349,30 @@ def redraft(
     return [viewer.scrub(person, out.draft_out(d)) for d in rows]
 
 
+@router.post("/{nba_id}/recheck")
+def recheck(nba_id: int, user: User = Depends(readers), db: Session = Depends(get_db)) -> dict:
+    """A recommendation blocked by a safeguard that can change (consent, the hospital's
+    clearance, the medication's state, contact preferences) is checked again now, on the server
+    (care audit F-04). If every safeguard passes it returns to review: nothing is approved or
+    sent by this; the reviewer still decides. If one still fails, the current reason is kept."""
+    nba = _reviewable(db, user, nba_id)
+    _require_status(nba, NbaStatus.BLOCKED, db=db)
+    failures = current_failures(db, nba, include_frequency=True)
+    if failures:
+        nba.block_reason = gates.describe(failures)
+    else:
+        nba.status, nba.block_reason = NbaStatus.READY_FOR_REVIEW, None
+    audit.record(
+        db, "nba_rechecked", "nba", nba.id, nba_id=nba.id, actor=user.username,
+        actor_role=user.role, compliance_ok=gates.compliance_ok(failures),
+        consent_ok=gates.consent_ok(failures),
+        reason="All safeguards pass again" if not failures else nba.block_reason,
+        detail={"gate_failures": failures, "passed": not failures},
+    )  # fmt: skip
+    db.commit()
+    return out.nba_detail(db, nba, clock.get_today(db), viewer=PatientViewer(db, user))
+
+
 @router.post("/{nba_id}/send")
 def send(nba_id: int, user: User = Depends(readers), db: Session = Depends(get_db)) -> dict:
     """Deliver an approved recommendation. Every gate is checked once more at this moment."""

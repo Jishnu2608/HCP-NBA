@@ -345,11 +345,16 @@ function coverage(fills: Json[]): Array<[number, number]> {
 
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-export function CoverageTimeline({ fills, asOf }: { fills: Json[]; asOf: string }) {
+export function CoverageTimeline({ fills, asOf, therapyStart }: { fills: Json[]; asOf: string; therapyStart?: string }) {
   const end = Date.parse(asOf) + DAY;
   const start = end - WINDOW_DAYS * DAY;
   const x = (t: number) => ((Math.min(Math.max(t, start), end) - start) / (end - start)) * 100;
-  const intervals = coverage(fills).filter(([, e]) => e > start);
+  // Only verified fills supply medicine; a patient's unconfirmed report is marked apart (F-05).
+  const verified = fills.filter((f) => f.verified !== false);
+  const reported = fills.filter((f) => f.verified === false && Date.parse(f.fill_date) >= start);
+  const intervals = coverage(verified).filter(([, e]) => e > start);
+  // Before the therapy started there was nothing to take: not a gap (care audit F-08).
+  const begun = therapyStart ? Date.parse(therapyStart) : start;
   const months: number[] = [];
   const first = new Date(start);
   for (let d = new Date(first.getFullYear(), first.getMonth() + 1, 1); d.getTime() < end; d.setMonth(d.getMonth() + 1)) {
@@ -377,7 +382,14 @@ export function CoverageTimeline({ fills, asOf }: { fills: Json[]; asOf: string 
             style={{ left: `${x(s)}%`, width: `${Math.max(x(e) - x(s), 0)}%` }}
           />
         ))}
-        {fills
+        {begun > start && (
+          <div
+            title={`Before the therapy started (${fmtDate(therapyStart)})`}
+            className="absolute inset-y-0 left-0 bg-subtle"
+            style={{ width: `${x(begun)}%` }}
+          />
+        )}
+        {verified
           .filter((f) => Date.parse(f.fill_date) >= start)
           .map((f, i) => (
             <div
@@ -387,6 +399,14 @@ export function CoverageTimeline({ fills, asOf }: { fills: Json[]; asOf: string 
               style={{ left: `${x(Date.parse(f.fill_date))}%` }}
             />
           ))}
+        {reported.map((f, i) => (
+          <div
+            key={`r${i}`}
+            title={`Patient-reported refill ${fmtDate(f.fill_date)}, not confirmed`}
+            className="absolute inset-y-0 w-0 border-l-2 border-dashed border-warn"
+            style={{ left: `${x(Date.parse(f.fill_date))}%` }}
+          />
+        ))}
       </div>
       <div className="relative mt-1.5 h-4 text-[11px] text-ink-subtle" aria-hidden>
         {months.map((m, i) => (
@@ -418,6 +438,16 @@ export function CoverageTimeline({ fills, asOf }: { fills: Json[]; asOf: string 
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-0.5 bg-ink" aria-hidden /> Refill
         </span>
+        {begun > start && (
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-3 rounded-sm bg-subtle ring-1 ring-line" aria-hidden /> Before therapy
+          </span>
+        )}
+        {reported.length > 0 && (
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-0 border-l-2 border-dashed border-warn" aria-hidden /> Patient-reported, not confirmed
+          </span>
+        )}
       </figcaption>
     </figure>
     </ChartFrame>
@@ -459,6 +489,15 @@ export function ChannelTable({ channels }: { channels: Record<string, Json> }) {
     </div>
   );
 }
+
+const CONSENT_ROWS: Array<{ purpose: string; channel: string | null }> = [
+  { purpose: "outreach", channel: "sms" },
+  { purpose: "outreach", channel: "email" },
+  { purpose: "outreach", channel: "portal" },
+  { purpose: "outreach", channel: "phone" },
+  { purpose: "provider_sharing", channel: null },
+  { purpose: "aggregate_insights", channel: null },
+];
 
 const OUTCOME_TONE = (outcome: string) =>
   outcome === "filled"
@@ -643,6 +682,12 @@ function TherapyCard({ t, fills, asOf, country, id }: { t: Json; fills: Json[]; 
             <span className="text-xs">target 80%</span>
           </dt>
           <dd className={cx("tabular mt-0.5 text-2xl font-semibold", below ? "text-bad" : "text-ok")}>{pct(t.pdc)}</dd>
+          {t.pdc_period_start && (
+            // Every percentage names its window (care audit F-08).
+            <dd className="text-xs text-ink-subtle">
+              {fmtDate(t.pdc_period_start)} to {fmtDate(t.pdc_period_end)}, from the first fill
+            </dd>
+          )}
           <dd className="relative mt-1.5">
             <Meter value={t.pdc} tone={below ? "bad" : "ok"} label="Proportion of days covered" />
             <span className="absolute -top-0.5 h-3 w-0.5 rounded bg-ink" style={{ left: "80%" }} aria-hidden />
@@ -651,6 +696,13 @@ function TherapyCard({ t, fills, asOf, country, id }: { t: Json; fills: Json[]; 
         <div>
           <dt className="text-[13px] text-ink-subtle">MPR</dt>
           <dd className="tabular mt-0.5 text-lg font-semibold text-ink">{pct(t.mpr)}</dd>
+          {t.mpr > 1 && (
+            // Kept as calculated: supply dispensed over the same window can exceed its days.
+            <dd className="text-xs leading-5 text-ink-subtle">
+              Above 100%: more supply dispensed than days in the window (early or overlapping refills). Not more than full adherence; days
+              covered is the measure.
+            </dd>
+          )}
         </div>
         <div>
           <dt className="text-[13px] text-ink-subtle">Gap days</dt>
@@ -679,11 +731,12 @@ function TherapyCard({ t, fills, asOf, country, id }: { t: Json; fills: Json[]; 
           <span className="font-semibold text-ink">Persistence:</span>{" "}
           {t.persistence.discontinued
             ? `stopped after ${t.persistence.days_persistent} days: supply ran out ${fmtDate(t.persistence.discontinued_on)} with no refill within ${t.persistence.gap_days_allowed} days.`
-            : `on therapy ${t.persistence.days_persistent} days since the first fill (${fmtDate(t.persistence.first_fill)}), no gap over ${t.persistence.gap_days_allowed} days.`}
+            : `${t.persistence.days_persistent} days on therapy since the first fill (${fmtDate(t.persistence.first_fill)}), no gap over ${t.persistence.gap_days_allowed} days.`}
+          {t.persistence.first_fill !== t.start_date && ` Prescribed from ${fmtDate(t.start_date)}; days covered and persistence count from the first fill.`}
         </p>
       )}
       <div className="mt-6">
-        <CoverageTimeline fills={fills} asOf={asOf} />
+        <CoverageTimeline fills={fills} asOf={asOf} therapyStart={t.start_date} />
       </div>
     </BentoCard>
   );
@@ -696,7 +749,13 @@ export function PatientProfile() {
   if (profile.isLoading) return <Loading label="Loading patient" />;
   if (profile.error) return <ErrorState error={profile.error} retry={() => void profile.refetch()} variant="page" title="This patient could not be loaded" />;
   const p: Json = profile.data;
-  const current = p.consents.filter((c: Json) => c.in_effect);
+  // Every channel and purpose, with the not-granted default where the patient has given none:
+  // privacy by default, never shown as a missing record (care audit F-10).
+  const recorded = p.consents.filter((c: Json) => c.in_effect);
+  const current = CONSENT_ROWS.map(
+    (row) =>
+      recorded.find((c: Json) => c.purpose === row.purpose && (c.channel ?? null) === row.channel) ?? { ...row, granted: false, by_default: true },
+  );
   const outreach = current.filter((c: Json) => c.channel);
   const granted = outreach.filter((c: Json) => c.granted).length;
   const pdcs = p.therapies.map((t: Json) => t.pdc).filter((v: number | null) => v !== null) as number[];
@@ -776,6 +835,9 @@ export function PatientProfile() {
         ) : (
           p.health && <HealthSummary health={p.health} />
         ))}
+      {/* A generated demo patient: the same conditions, medications and requests, read-only:
+          its history comes from the demo data (care audit F-06). */}
+      {p.origin === "synthetic" && p.health && <HealthSummary health={p.health} demo />}
 
       {/* Bento: recommendation beside the consent it depends on; one full-width row per
           therapy (the supply timeline needs the width); the two short supporting cards as a
@@ -810,8 +872,8 @@ export function PatientProfile() {
                     Granted
                   </Badge>
                 ) : (
-                  <Badge tone="bad" icon={<X className="h-3.5 w-3.5" aria-hidden />} className="shrink-0">
-                    Not granted
+                  <Badge tone={c.by_default ? "neutral" : "bad"} icon={<X className="h-3.5 w-3.5" aria-hidden />} className="shrink-0">
+                    {c.by_default ? "Not granted (default)" : "Not granted"}
                   </Badge>
                 )}
               </li>

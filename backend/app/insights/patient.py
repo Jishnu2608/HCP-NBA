@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.clinical import fills as fill_rules
 from app.features.adherence import coverage_intervals
 from app.insights import streaks
 from app.models import CareRequest, MedicationFill, PatientTherapy
@@ -33,7 +34,9 @@ def medicine_on_hand(db: Session, patient_id: str, today: date, days: int = WIND
     for t in therapies:
         fills = db.execute(
             select(MedicationFill.fill_date, MedicationFill.days_supply).where(
-                MedicationFill.therapy_id == t.id, MedicationFill.fill_date <= today
+                MedicationFill.therapy_id == t.id,
+                MedicationFill.fill_date <= today,
+                fill_rules.verified(),
             )
         ).all()
         intervals = coverage_intervals((d, s) for d, s in fills)

@@ -92,6 +92,8 @@ THERAPY: dict[str, Use] = {
     "gap_days": Use.EXCLUDED,
     "last_fill_date": Use.MODEL,
     "adherent": Use.EXCLUDED,
+    "pdc_period_start": Use.EXCLUDED,
+    "pdc_period_end": Use.EXCLUDED,
     "copay": Use.EXCLUDED,
     "mpr": Use.EXCLUDED,
     "risk_score": Use.EXCLUDED,
@@ -100,7 +102,15 @@ THERAPY: dict[str, Use] = {
 }
 
 # One fill (`FillOut`).
-FILL: dict[str, Use] = {"therapy_id": Use.MODEL, "fill_date": Use.MODEL, "days_supply": Use.MODEL}
+FILL: dict[str, Use] = {
+    "therapy_id": Use.MODEL,
+    "fill_date": Use.MODEL,
+    "days_supply": Use.MODEL,
+    # A patient-reported refill not yet confirmed is not dispensing (care audit F-05): the
+    # context leaves it out; the source code is not needed by any reader of the context.
+    "verified": Use.MODEL,
+    "source": Use.EXCLUDED,
+}
 
 # The open recommendation (`RecommendationSummary`): what, how and when, never who or why.
 RECOMMENDATION: dict[str, Use] = {

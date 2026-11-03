@@ -24,6 +24,7 @@ from statistics import mean
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.clinical import fills as fill_rules
 from app.clinical import plan, vocabulary
 from app.core import clock
 from app.core.permissions import Permission, can
@@ -159,9 +160,17 @@ def build(db: Session, user: User) -> dict:
         current.append(
             m
             | {
-                "coverage": _coverage(own, today) if status == ReviewStatus.CONFIRMED else [],
+                # Days covered come from verified fills only; a refill the patient reported is
+                # listed and labelled, not counted until confirmed (care audit F-05).
+                "coverage": _coverage([f for f in own if fill_rules.is_verified(f)], today)
+                if status == ReviewStatus.CONFIRMED
+                else [],
                 "refills": [
-                    {"date": f.fill_date, "days_supply": f.days_supply}
+                    {
+                        "date": f.fill_date,
+                        "days_supply": f.days_supply,
+                        "patient_reported": not fill_rules.is_verified(f),
+                    }
                     for f in own
                     if f.fill_date >= since_day
                 ],
@@ -430,7 +439,10 @@ def render(data: dict) -> bytes:
                     p(
                         "Refills: "
                         + ", ".join(
-                            f"{_day(r['date'])} ({r['days_supply']} d)" for r in m["refills"]
+                            f"{_day(r['date'])} ({r['days_supply']} d"
+                            + (", patient-reported" if r.get("patient_reported") else "")
+                            + ")"
+                            for r in m["refills"]
                         ),
                         small,
                     )

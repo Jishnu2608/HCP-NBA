@@ -467,6 +467,12 @@ class MedicationFill(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     copay: Mapped[float] = mapped_column(Float, default=0.0)
     source: Mapped[str] = mapped_column(String(16), default="claims", server_default="claims")
+    # A refill the patient reported (source "patient") is their account of an event, not a
+    # dispensing record: it counts towards verified adherence only once a care manager confirms
+    # it, recorded here and in the audit log; the report itself is never rewritten (care audit
+    # F-05).
+    confirmed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class PatientCondition(Base):

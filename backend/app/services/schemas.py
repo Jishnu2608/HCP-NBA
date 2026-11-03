@@ -126,6 +126,8 @@ class TherapyOut(Contract):
     gap_days: int | None
     last_fill_date: date | None
     adherent: bool | None
+    pdc_period_start: date | None = None
+    pdc_period_end: date | None = None
     # Staff views only.
     copay: Num | None = None
     mpr: Num | None = None
@@ -138,6 +140,10 @@ class FillOut(Contract):
     therapy_id: int
     fill_date: date
     days_supply: int
+    # "claims", "care_manager" or "patient"; a patient's report counts only once confirmed
+    # (care audit F-05).
+    source: str = "claims"
+    verified: bool = True
 
 
 class CareTeamMember(Contract):

@@ -82,4 +82,6 @@ def test_identifiers_and_withheld_text_only_grow(current, frozen):
     for key, old in frozen.items():
         new = current[key]
         assert set(old["identifiers"]) <= set(new["identifiers"]), key
-        assert new["withheld"][: len(old["withheld"])] == old["withheld"], key
+        # Seeded demo conditions (care audit F-06) add reader-only labels ahead of the
+        # historical entries; every historical one must still be withheld.
+        assert set(old["withheld"]) <= set(new["withheld"]), key

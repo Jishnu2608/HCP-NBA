@@ -122,7 +122,7 @@ export function GateChecks({ gate, patient }: { gate: Json; patient: boolean }) 
   const codes: string[] = gate.codes ?? [];
   const mlrFail = codes.some((c) => c.startsWith("mlr_") || MLR_CODES.includes(c));
   const rows: Array<{ key: string; label: string; state: "pass" | "fail" | "later" | "na"; note: string }> = [
-    { key: "mlr", label: "MLR approval", state: mlrFail ? "fail" : "pass", note: mlrFail ? "Fails now" : "Approved, in date, cleared for this channel" },
+    { key: "mlr", label: "MLR approval", state: mlrFail ? "fail" : "pass", note: mlrFail ? "Fails now" : "Approved, in date, for this channel" },
     patient
       ? { key: "consent", label: "Consent", state: codes.includes("consent_missing") ? "fail" : "pass", note: codes.includes("consent_missing") ? "No consent on this channel" : "Granted on this channel" }
       : codes.includes("hcp_opted_out")
@@ -130,6 +130,18 @@ export function GateChecks({ gate, patient }: { gate: Json; patient: boolean }) 
         : codes.includes("hcp_opt_in_missing")
           ? { key: "consent", label: "Contact preferences", state: "fail", note: "Needs the HCP's opt-in where they practise" }
           : { key: "consent", label: "Contact preferences", state: "pass", note: "No opt-out on this channel" },
+    ...(patient
+      ? [
+          {
+            // The hospital's own clearance of patient content for the patient's place, separate
+            // from MLR approval (care audit F-03).
+            key: "clearance",
+            label: "Hospital clearance",
+            state: (codes.includes("care_clearance_missing") ? "fail" : "pass") as "fail" | "pass",
+            note: codes.includes("care_clearance_missing") ? "Not cleared by the hospital for the patient's place" : "Cleared by the hospital for the patient's place",
+          },
+        ]
+      : []),
     ...(patient
       ? [{ key: "therapy", label: "Medication", state: (codes.includes("therapy_inactive") ? "fail" : "pass") as "fail" | "pass", note: codes.includes("therapy_inactive") ? "No longer active" : "Active and confirmed" }]
       : []),
@@ -324,6 +336,7 @@ export default function NbaDetail() {
             <Button
               variant="primary"
               size="lg"
+              disabled={failingNow}
               busy={act.isPending}
               onClick={() =>
                 !isPatient && !humanChannel ? setConfirmingSend("approve") : run(() => approve(true), "Recommendation approved and sent")
@@ -342,7 +355,7 @@ export default function NbaDetail() {
             />
           )}
           <div className="grid grid-cols-2 gap-2">
-            <Button busy={act.isPending} onClick={() => run(() => approve(false), "Recommendation approved")}>
+            <Button busy={act.isPending} disabled={failingNow} onClick={() => run(() => approve(false), "Recommendation approved")}>
               <CheckCircle2 className="h-4 w-4" aria-hidden /> {humanChannel ? `Approve, ${visitWord} later` : "Approve only"}
             </Button>
             <Button variant="quiet-danger" onClick={() => setRejecting(true)}>
@@ -466,14 +479,30 @@ export default function NbaDetail() {
           Mark response reviewed
         </Button>
       )}
-      {["responded", "rejected", "expired", "blocked"].includes(n.status) && !responseToReview && (
+      {["responded", "rejected", "expired"].includes(n.status) && !responseToReview && (
         <p className="flex items-center gap-2 text-sm text-ink-muted">
           <StatusBadge status={n.status} /> No further action.
         </p>
       )}
+      {blocked && (
+        // A block whose cause can change (consent, the hospital's clearance, the medication)
+        // is checked again on request (care audit F-04); passing returns it to review only.
+        <div className="space-y-2">
+          <p className="flex items-center gap-2 text-sm text-ink-muted">
+            <StatusBadge status={n.status} /> Blocked: {n.block_reason ?? "a safeguard fails"}.
+          </p>
+          <p className="text-[13px] text-ink-subtle">
+            If the cause has changed, check again: every safeguard is re-run now. If they all pass, it returns to review; nothing is sent
+            automatically. Otherwise the engine reconsiders the patient at its next cycle.
+          </p>
+          <Button busy={act.isPending} onClick={() => run(() => post(`/nba/${id}/recheck`), "Safeguards checked again")}>
+            <RefreshCw className="h-4 w-4" aria-hidden /> Check again
+          </Button>
+        </div>
+      )}
       {failingNow && reviewing && (
         <Alert tone="bad" title="A safeguard fails now" className="mt-3">
-          {n.gate_now.reason}. Approving will block this recommendation; it cannot be sent.
+          {n.gate_now.reason}. It cannot be approved or sent while this fails; reject it, or check again once the cause changes.
         </Alert>
       )}
       <ErrorNote error={act.error} className="mt-3" />

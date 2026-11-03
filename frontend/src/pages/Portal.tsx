@@ -160,7 +160,7 @@ function MedicationCard({
     <Card
       title={
         <span className="flex items-center gap-2">
-          <Pill className="h-4 w-4 text-ink-subtle" aria-hidden /> {titleCase(m.drug_name)}
+          <Pill className="h-4 w-4 text-ink-subtle" aria-hidden /> {m.drug_label ?? titleCase(m.drug_name)}
         </span>
       }
       description={m.measure ? `For ${measureLabel(m.measure).toLowerCase()}` : undefined}
@@ -182,7 +182,10 @@ function MedicationCard({
             <Meter value={m.pdc} tone={m.adherent ? "ok" : "warn"} label="Days with medication on hand" />
             <span className="absolute -top-0.5 h-3 w-0.5 rounded bg-ink" style={{ left: "80%" }} aria-hidden />
           </div>
-          <div className="mt-1 text-xs text-ink-subtle">The marker shows the 80% goal.</div>
+          <div className="mt-1 text-xs text-ink-subtle">
+            {m.pdc_period_start ? `Since ${fmtDate(m.pdc_period_start)} (the measured period, from your first refill in it). ` : ""}The marker shows the
+            80% goal.
+          </div>
         </div>
       )}
       {confirmed && coverage && <SupplyStrip coverage={coverage} />}
@@ -212,6 +215,13 @@ function MedicationCard({
               : m.review_status === "withdrawn"
                 ? "You withdrew this medication before your care team reviewed it."
                 : `Stopped${m.end_date ? ` on ${fmtDate(m.end_date)}` : ""}.`}
+        </p>
+      )}
+      {confirmed && (m.reported_fills ?? []).length > 0 && (
+        // What the patient said they collected, kept apart from the pharmacy record (F-05).
+        <p className="mt-3 text-[13px] text-ink-muted">
+          You reported a refill on {fmtDate(m.reported_fills[m.reported_fills.length - 1].fill_date)}. Your care team confirms it;
+          it counts in your days covered once they do.
         </p>
       )}
       {actions && <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">{actions}</div>}
@@ -263,9 +273,14 @@ export function MyMedications() {
     mutationFn: (reason: string) => post("/me/care-requests", { reason }),
     onSuccess: saved("Request sent to your care manager. You can follow it under Your requests."),
   });
+  // Help with the health plan goes to the care manager, never to an HCP (care audit F-14).
+  const planHelp = useMutation({
+    mutationFn: (reason: string) => post("/me/plan-requests", { reason }),
+    onSuccess: saved("Sent to your care manager. You can follow it under Your requests."),
+  });
   const refill = useMutation({
     mutationFn: (id: number) => post(`/me/medications/${id}/refill`, {}),
-    onSuccess: saved("Refill recorded. Your days covered are updated."),
+    onSuccess: saved("Refill reported. Your care team confirms it; your days covered update once they do."),
   });
   // The patient's own entries can be corrected or withdrawn until the care team reviews them.
   const [correcting, setCorrecting] = useState<{ kind: "condition"; c: Json } | { kind: "medication"; m: Json } | null>(null);
@@ -536,10 +551,12 @@ export function MyMedications() {
           {panel === "plan" && (
             // Goes to the care manager's request queue like any request from the patient.
             <ConsultForm
-              busy={consult.isPending}
-              error={consult.error}
+              busy={planHelp.isPending}
+              error={planHelp.error}
               initial="I would like help setting up my health goal plan: what to track and my daily check-ins."
-              onSubmit={(r) => consult.mutate(r)}
+              label="What would you like help with?"
+              hint="Your care manager reads this and sets up or adjusts your health plan with you."
+              onSubmit={(r) => planHelp.mutate(r)}
             />
           )}
         </Drawer>
@@ -838,6 +855,11 @@ function MessageInbox() {
                           Refill recorded
                         </Badge>
                       )}
+                      {m.status === "reported_fill" && (
+                        <Badge tone="info" icon={<CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}>
+                          Refill reported to your care team
+                        </Badge>
+                      )}
                     </div>
                     {m.subject && <h2 className="mt-2 text-[15px] font-semibold text-ink">{m.subject}</h2>}
                     {m.content_title && (
@@ -853,6 +875,14 @@ function MessageInbox() {
                       </Alert>
                     )}
                     <p className="mt-1.5 max-w-3xl whitespace-pre-line text-sm leading-6 text-ink-muted">{m.body}</p>
+                    {isPatient && m.channel === "sms" && (
+                      // The approved text says "Reply YES"; replies by text are not connected
+                      // here, so the portal says how to answer (care audit F-11).
+                      <p className="mt-1 text-[13px] text-ink-subtle">
+                        To answer here, use the buttons on this message, or contact your care team. Replies by text are not connected in this
+                        demo.
+                      </p>
+                    )}
                     {!isPatient && m.sent_by && (
                       // The approved frame keeps its team signature; who sent it is shown beside it (F-20).
                       <p className="mt-1 text-[13px] text-ink-subtle">Sent by {m.sent_by}</p>

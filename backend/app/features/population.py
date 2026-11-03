@@ -11,6 +11,7 @@ from datetime import date
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.clinical import fills as fill_rules
 from app.core import clock
 from app.models import (
     Consent,
@@ -44,6 +45,8 @@ class Population:
     # Patients attributed to each HCP (`patient_hcp`), for de-identified panel figures and for
     # a patient's prescriber context. Never used to show an individual patient to anyone.
     hcp_patients: dict[str, set[str]] = field(default_factory=dict)
+    # Refills patients reported that a care manager has not confirmed, per therapy (F-05).
+    reported_fills: dict[int, list[date]] = field(default_factory=dict)
 
 
 def _hcp_open_work(db: Session) -> dict[str, list]:
@@ -104,7 +107,7 @@ def load_population(db: Session, *, patient_id: str | None = None) -> Population
     """Everything the engine may observe. With `patient_id`, only that patient's data (used to
     refresh one patient's adherence at once); HCPs and content are then left empty."""
     as_of = clock.get_today(db)
-    therapies, fills, interactions, consents = (defaultdict(list) for _ in range(4))
+    therapies, fills, interactions, consents, reported = (defaultdict(list) for _ in range(5))
 
     def one(query, column):
         return query.where(column == patient_id) if patient_id else query
@@ -125,7 +128,12 @@ def load_population(db: Session, *, patient_id: str | None = None) -> Population
     for f in db.scalars(
         one(select(MedicationFill), MedicationFill.patient_id).order_by(MedicationFill.fill_date)
     ):
-        fills[f.therapy_id].append((f.fill_date, f.days_supply))
+        # Only verified fills count (care audit F-05); a patient's unconfirmed report is kept
+        # apart so the engine does not remind them of a refill they say they collected.
+        if fill_rules.is_verified(f):
+            fills[f.therapy_id].append((f.fill_date, f.days_supply))
+        else:
+            reported[f.therapy_id].append(f.fill_date)
     for i in db.scalars(
         one(select(Interaction), Interaction.target_id).order_by(Interaction.int_ts, Interaction.id)
     ):
@@ -147,4 +155,5 @@ def load_population(db: Session, *, patient_id: str | None = None) -> Population
         fills=fills,
         interactions=interactions,
         consents=consents,
+        reported_fills=reported,
     )

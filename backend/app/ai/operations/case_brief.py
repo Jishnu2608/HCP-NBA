@@ -192,7 +192,9 @@ def _key_points(ctx: AuthorizedContext) -> tuple[list[Statement], list[str]]:
             )
         )
     else:
-        missing.append("No consent record.")
+        # Nothing granted yet: consent is off by default, which is not a missing record (care
+        # audit F-10).
+        missing.append("No contact consent granted yet.")
     if f["touches"]:
         last = f["touches"][-1]
         points.append(

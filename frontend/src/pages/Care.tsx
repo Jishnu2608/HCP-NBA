@@ -557,6 +557,18 @@ export function CarePanel({ patientId }: { patientId: string }) {
         </div>
       </div>
 
+      {(r.possible_duplicates ?? []).length > 0 && (
+        // A review aid, never a merge (care audit F-16): another record shares this name and
+        // date of birth. Only a record on this panel is identified.
+        <Alert tone="warn" title="Possible duplicate record">
+          Another patient record has the same name and date of birth:{" "}
+          {r.possible_duplicates
+            .map((d: Json) => (d.on_your_panel ? `${d.patient_id} (on your panel)` : "a record on another care manager's panel"))
+            .join(", ")}
+          . Check it is not the same person before recording care. Records are never combined automatically; twins and relatives can
+          share these details. Ask an administrator if two records should be combined.
+        </Alert>
+      )}
       {r.origin === "clinic" && <PortalAccess patientId={patientId} portal={r.portal} onInvited={done("Invitation sent.")} />}
 
       {/* Conditions and medications lead; the care team and the newest instructions sit
@@ -626,7 +638,10 @@ export function CarePanel({ patientId }: { patientId: string }) {
           <ul className="divide-y divide-line">
             {r.medications.map((m: Json) => (
               <li key={m.therapy_id} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-                <MedicationSummary m={m} staff />
+                <div className="min-w-0">
+                  <MedicationSummary m={m} staff />
+                  <ReportedFills fills={m.reported_fills} />
+                </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
                   {m.review_status === "reported" && (
                     <>
@@ -1350,12 +1365,49 @@ function PortalAccess({ patientId, portal, onInvited }: { patientId: string; por
 
 /** Read-only summary for staff who see the patient but do not manage their care. Conditions
  *  and medications pair up; requests grow with the patient's history and run full width. */
-export function HealthSummary({ health }: { health: Json }) {
+/** A patient's report of a refill (care audit F-05): not dispensing, and not counted in days
+ * covered until a care manager confirms it. Shown on every patient a care manager owns, the
+ * generated demo patients included. */
+function ReportedFills({ fills }: { fills?: Json[] }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const confirm = useMutation({
+    mutationFn: (id: number) => post(`/care/fills/${id}/confirm`, {}),
+    onSuccess: () => {
+      void client.invalidateQueries();
+      toast("Refill confirmed. Days covered are updated.");
+    },
+  });
+  if (!fills?.length) return null;
+  return (
+    <>
+      {fills.map((f) => (
+        <div key={f.id} className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warn-line bg-warn-soft px-2.5 py-1.5 text-[13px]">
+          <Badge tone="warn">Patient-reported refill</Badge>
+          <span className="text-ink">
+            {fmtDate(f.fill_date)} · {f.days_supply}-day supply · not counted until you confirm it
+          </span>
+          <Button size="sm" variant="ghost" busy={confirm.isPending && confirm.variables === f.id} onClick={() => confirm.mutate(f.id)}>
+            Confirm refill
+          </Button>
+        </div>
+      ))}
+      <ErrorNote error={confirm.error} />
+    </>
+  );
+}
+
+export function HealthSummary({ health, demo = false }: { health: Json; demo?: boolean }) {
   return (
     <section id="care" aria-labelledby="health-title" className="mb-6 scroll-mt-32 space-y-4">
-      <h2 id="health-title" className="sr-only">
-        Health profile
+      <h2 id="health-title" className={demo ? "text-lg font-semibold text-ink" : "sr-only"}>
+        {demo ? "Care management" : "Health profile"}
       </h2>
+      {demo && (
+        <p className="-mt-2 text-[13px] text-ink-subtle">
+          A generated demo patient: conditions and medications come from the demo history and are shown read-only. Refills the patient reports still wait for your confirmation.
+        </p>
+      )}
       <div className="grid gap-4 md:grid-cols-2">
         <Card title={<span className="flex items-center gap-2"><HeartPulse className="h-4 w-4 text-ink-subtle" aria-hidden /> Conditions</span>}>
           <ConditionList items={health.conditions} staff />
@@ -1366,6 +1418,7 @@ export function HealthSummary({ health }: { health: Json }) {
               {health.medications.map((m: Json) => (
                 <li key={m.therapy_id}>
                   <MedicationSummary m={m} staff />
+                  <ReportedFills fills={m.reported_fills} />
                 </li>
               ))}
             </ul>

@@ -23,6 +23,7 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.clinical import fills as fill_rules
 from app.core.engine_config import get_config
 from app.features import engagement as eng
 from app.features.adherence import compute_adherence
@@ -331,7 +332,9 @@ def holdout_comparison(db: Session, today: date) -> dict:
     ).all()
     fills: dict[int, list[tuple[date, int]]] = defaultdict(list)
     for therapy_id, day, supply in db.execute(
-        select(MedicationFill.therapy_id, MedicationFill.fill_date, MedicationFill.days_supply)
+        select(
+            MedicationFill.therapy_id, MedicationFill.fill_date, MedicationFill.days_supply
+        ).where(fill_rules.verified())
     ):
         fills[therapy_id].append((day, supply))
     contacts: dict[str, int] = defaultdict(int)

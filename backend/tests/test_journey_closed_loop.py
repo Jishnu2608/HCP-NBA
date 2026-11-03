@@ -300,7 +300,16 @@ def test_adherence_is_current_after_confirmation_and_refill(env, reon):
     )
     assert refilled.status_code == 201
     med = next(m for m in refilled.json()["medications"] if m["therapy_id"] == reon["therapy"])
-    assert med["last_fill_date"] == clock.today().isoformat()
+    # The patient's report waits for the care team: verified supply is unchanged (F-05).
+    assert med["last_fill_date"] == (clock.today() - timedelta(days=10)).isoformat()
+    report = db.scalar(
+        select(MedicationFill).where(
+            MedicationFill.therapy_id == reon["therapy"], MedicationFill.source == "patient"
+        )
+    )
+    assert report.confirmed_at is None
+    confirmed = client.post(f"/api/care/fills/{report.id}/confirm", headers=reon["cm"])
+    assert confirmed.status_code == 200, confirmed.text
     snapshot = db.scalar(
         select(AdherenceSnapshot).where(
             AdherenceSnapshot.therapy_id == reon["therapy"],
@@ -395,7 +404,7 @@ def test_inbox_refill_uses_the_same_checks(env, reon):
     answered = client.post(
         f"/api/me/inbox/{interaction.id}/respond", json={"response": "refill"}, headers=s
     )
-    assert answered.status_code == 200 and answered.json()["status"] == "filled"
+    assert answered.status_code == 200 and answered.json()["status"] == "reported_fill"
     today_fills = db.scalars(
         select(MedicationFill).where(
             MedicationFill.therapy_id == reon["therapy"], MedicationFill.fill_date == clock.today()

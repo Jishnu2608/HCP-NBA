@@ -134,6 +134,8 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "gap_days": D.DETERMINISTIC_ONLY,
         "last_fill_date": D.MODEL,
         "adherent": D.DETERMINISTIC_ONLY,
+        "pdc_period_start": D.DETERMINISTIC_ONLY,
+        "pdc_period_end": D.DETERMINISTIC_ONLY,
         "copay": D.DETERMINISTIC_ONLY,
         "mpr": D.DETERMINISTIC_ONLY,
         "risk_score": D.DETERMINISTIC_ONLY,
@@ -144,6 +146,10 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "origin": D.MODEL,
         "review_status": D.MODEL,
         "reported_last_fill": D.MODEL,
+        # Display name of a vocabulary medicine, the stored name otherwise (F-12).
+        "drug_label": D.DETERMINISTIC_ONLY,
+        # Patient-reported refills awaiting the care team's confirmation (F-05).
+        "reported_fills": D.DETERMINISTIC_ONLY,
         "dismissed_reason": D.READER_ONLY,
         "prescriber": D.RESTRICTED,
     },

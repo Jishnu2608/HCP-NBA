@@ -117,7 +117,7 @@ def item(db: Session, i: Interaction) -> InboxItem:
             "status": i.outcome,
             "responded": i.outcome_ts,
             "can_refill": i.therapy_id is not None
-            and i.outcome != Outcome.FILLED
+            and i.outcome not in (Outcome.FILLED, Outcome.REPORTED_FILL)
             and _therapy_active(db, i.therapy_id),
             "channel_note": CHANNEL_NOTE.get(i.channel),
             "content_notice": content_notice(content),

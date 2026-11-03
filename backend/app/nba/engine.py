@@ -98,13 +98,21 @@ def patient_candidates(
     pop: Population, pid: str, ctx: PatientContext, settings: dict
 ) -> list[Candidate]:
     patient = pop.patients[pid]
+    # The patient reported a refill within one supply that the care team has not confirmed yet
+    # (care audit F-05): it does not count as a fill, and they are not reminded to collect it.
+    supply = ctx.therapy.days_supply or 30
+    reported = any(
+        d > pop.as_of - timedelta(days=supply) for d in pop.reported_fills.get(ctx.therapy.id, [])
+    )
     out = []
     for content in pop.contents.values():
         if content.audience != TargetType.PATIENT or content.mlr_status not in IN_PLAY:
             continue
         if content.measure not in (ctx.therapy.measure, None):
             continue
-        if content.action_type == ActionType.REFILL_NUDGE and ctx.adherence.never_filled:
+        if content.action_type == ActionType.REFILL_NUDGE and (
+            ctx.adherence.never_filled or reported
+        ):
             continue
         for channel in content.channels:
             out.append(

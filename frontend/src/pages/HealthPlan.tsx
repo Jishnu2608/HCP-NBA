@@ -40,7 +40,18 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** Readings of every tracked measurement over the last 14 days, one chart per measurement,
  *  with the care team's target band where one is set. */
-export function ReadingsCharts({ readings, query, title = "My health readings vs target" }: { readings: Json[]; query: { isLoading: boolean; error: unknown; refetch: () => unknown }; title?: string }) {
+export function ReadingsCharts({
+  readings,
+  query,
+  title = "My health readings vs target",
+  staff = false,
+}: {
+  readings: Json[];
+  query: { isLoading: boolean; error: unknown; refetch: () => unknown };
+  title?: string;
+  /** A care-team reader: the patient's readings, worded for staff (care audit F-11). */
+  staff?: boolean;
+}) {
   if (!readings.length) return null;
   const now = Date.now();
   const from = now - 14 * 86_400_000;
@@ -74,7 +85,15 @@ export function ReadingsCharts({ readings, query, title = "My health readings vs
             key={m.key}
             span="half"
             title={`${title}: ${m.label.toLowerCase()}`}
-            question={bands.length ? "Your readings over the last 14 days, with the target range your care team set." : "Your readings over the last 14 days. Your care team has not set a target for this one."}
+            question={
+              staff
+                ? bands.length
+                  ? "The patient's readings over the last 14 days, with the target range set in the plan."
+                  : "The patient's readings over the last 14 days. No target range is set in the plan for this one."
+                : bands.length
+                  ? "Your readings over the last 14 days, with the target range your care team set."
+                  : "Your readings over the last 14 days. Your care team has not set a target for this one."
+            }
             query={query}
             empty={!m.readings.length ? `No ${m.label.toLowerCase()} readings in the last 14 days.` : false}
             table={
@@ -617,7 +636,7 @@ export function CarePlanEditor({ patientId }: { patientId: string }) {
       {plan && (
         <BentoGrid className="mt-4 xl:[&>*:last-child:nth-child(odd)]:col-span-12">
           <CheckinCalendar calendar={d.calendar} query={q} />
-          <ReadingsCharts readings={d.readings} query={q} title="Readings vs target" />
+          <ReadingsCharts readings={d.readings} query={q} title="Readings vs target" staff />
         </BentoGrid>
       )}
     </section>

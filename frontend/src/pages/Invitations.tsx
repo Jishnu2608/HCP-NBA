@@ -9,6 +9,7 @@ import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { api, post, query } from "../api";
 import type { Json } from "../api";
+import { Link } from "react-router-dom";
 import { useAuth } from "../auth";
 import { P } from "../permissions";
 import { useToast } from "../toast";
@@ -196,6 +197,8 @@ export default function Invitations() {
   const toast = useToast();
   const client = useQueryClient();
   const seesAll = can(P.INVITATION_READ_ALL);
+  // A care manager's page lists the patient portal invitations sent from patients' records.
+  const patientInviter = !seesAll && can(P.PATIENT_CARE_MANAGE) && can(P.INVITE_PATIENT);
   const [status, setStatus] = useState("all");
   const [devLink, setDevLink] = useState<string | null>(null);
   const options = useQuery({ queryKey: ["invitations", "options"], queryFn: () => api<RoleOption[]>("/invitations/options") });
@@ -321,11 +324,13 @@ export default function Invitations() {
   return (
     <>
       <PageHeader
-        title={seesAll ? "Invitations" : "Team invitations"}
+        title={seesAll ? "Invitations" : patientInviter ? "Patient portal invitations" : "Team invitations"}
         subtitle={
           seesAll
             ? "Professional accounts are created only by invitation. Invite healthcare professionals, representatives, care managers and MLR reviewers, and see who invited whom."
-            : "Invite a medical representative or a care manager. A representative you invite is assigned to you and can send you approved content. A care manager you invite works with their own patient panel and, like any care manager, can route consultations to you; they are not linked to your patients. Both join with the Verified mark."
+            : patientInviter
+              ? "The portal invitations you sent to your patients, and where each stands. You invite a patient from their record, so the invitation is bound to it and they see what you recorded once they join."
+              : "Invite a medical representative or a care manager. A representative you invite is assigned to you and can send you approved content. A care manager you invite works with their own patient panel and, like any care manager, can route consultations to you; they are not linked to your patients. Both join with the Verified mark."
         }
       />
       <KpiGrid>
@@ -350,6 +355,12 @@ export default function Invitations() {
             <ErrorState error={options.error} retry={() => void options.refetch()} title="Roles could not be loaded" />
           ) : options.data?.length ? (
             <InviteForm roles={options.data} onSent={(link) => setDevLink(link ?? null)} />
+          ) : patientInviter ? (
+            // A care manager invites patients from their record, never from here (care audit F-07).
+            <EmptyState compact icon={<UserPlus className="h-5 w-5" />} title="Invite from a patient's record">
+              Open the patient in <Link to="/patients" className="font-semibold text-primary-ink underline">My patients</Link> and use
+              Portal access on their record to send the invitation.
+            </EmptyState>
           ) : (
             <EmptyState compact icon={<UserPlus className="h-5 w-5" />} title="No roles to invite">
               Your account cannot invite anyone.
