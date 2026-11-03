@@ -1175,7 +1175,9 @@ def snapshot(db: Session) -> dict:
     saved: dict[str, list] = {}
     for model, columns in _USER_COLUMNS.items():
         rows = []
-        for obj in db.scalars(select(model)):
+        # In primary-key order: the rebuild after a reset consumes the generator's random
+        # sequence in this order, so it must not depend on the database's query plan.
+        for obj in db.scalars(select(model).order_by(*model.__table__.primary_key.columns)):
             row = {c.name: getattr(obj, c.name) for c in model.__table__.columns}
             item = {"row": row, "emails": {c: emails.get(row[c]) for c in columns}}
             if model is Content:

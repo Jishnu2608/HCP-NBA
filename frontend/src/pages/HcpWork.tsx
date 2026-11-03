@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RepCrossTerritory } from "./Territories";
 import { CommercialMeasures } from "./CommercialMeasures";
 import { CalendarClock, CalendarPlus, CheckCircle2, ClipboardList, Hand, Send, XCircle } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, patch, post, query } from "../api";
 import type { Json } from "../api";
@@ -107,7 +107,7 @@ export function TaskForm({
     queryFn: () => api<Json>(`/hcps/${hcpId}/meeting-options?mode=${mode}`),
     enabled: kind === "meeting",
   });
-  const pitchable: Json[] = options.data?.allowed ?? [];
+  const pitchable: Json[] = useMemo(() => options.data?.allowed ?? [], [options.data]);
   const unavailable: Json[] = options.data?.not_allowed ?? [];
   const zones: string[] = options.data?.time_zones ?? [];
   const zone = tz || options.data?.hcp_time_zone || "";
