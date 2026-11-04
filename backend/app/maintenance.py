@@ -31,7 +31,7 @@ def purge_expired(db: Session) -> dict[str, int]:
         ).rowcount,
         "rate_limit": db.execute(
             delete(RateLimitHit).where(
-                RateLimitHit.ts <= now - timedelta(seconds=ratelimit.LONGEST)
+                RateLimitHit.ts <= now - timedelta(seconds=ratelimit.longest())
             )
         ).rowcount,
     }

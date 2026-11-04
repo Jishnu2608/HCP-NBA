@@ -35,7 +35,16 @@ COMMON_RULES = (
     "or causes that are not there. Do not calculate new figures: repeat figures exactly as an "
     "item states them.\n"
     "- Each *_citations list names the ids of every item that part relies on, exactly as "
-    "written, for example ctx:decision:1. Write ids only in those lists, never in the text.\n"
+    "written. The text fields are plain sentences for a person: never put an item id (anything "
+    "starting with ctx:), an id in brackets or an underscore code in them.\n"
+    "- Repeat every outcome with the item's own word: clicked is not opened, opened is not "
+    "read, no response is not unread, sent is not delivered, declined is not unavailable. A "
+    "minimum gap or other rule is a rule, never time that has passed. Do not judge patterns "
+    "(mixed, receptive, unresponsive, usually) and do not call anything urgent or a priority "
+    "unless an item says so.\n"
+    "- Each statement cites every item it draws on: to summarise several records, cite each. "
+    'Say nothing about records you do not cite, not even as a group ("the other options").\n'
+    "- Write labels as the items write them; never write codes with underscores.\n"
     "- Describe only. Never decide, approve, reject or change anything, never say an action was "
     "taken, and never give clinical, dosing or medication advice.\n"
     "- Never mention consent or which channels are permitted; the system states those.\n"
@@ -99,8 +108,18 @@ def not_recorded(ctx: AuthorizedContext, labels: dict[str, str]) -> list[str]:
     ]
 
 
+# Repeated after the items: small local models follow the last instruction they read.
+REMINDER = (
+    "Reminder: the text fields are plain sentences for a person. They never contain item ids "
+    "(nothing starting with ctx:, no ids in brackets) and never underscore codes; ids belong "
+    "only in the citation lists."
+)
+
+
 def messages(system: str, ctx: AuthorizedContext) -> list[GenerationMessage]:
-    user = "Context items:\n" + "\n".join(f"[{i.id}] {i.text}" for i in ctx.model_items)
+    # "id: text" rather than "[id] text": a bracketed id invites copying it into the prose.
+    user = "Context items:\n" + "\n".join(f"{i.id}: {i.text}" for i in ctx.model_items)
+    user += "\n\n" + REMINDER
     return [
         GenerationMessage(role="system", content=system),
         GenerationMessage(role="user", content=user),
@@ -142,6 +161,7 @@ def build_spec(
     check: Callable[[AuthorizedContext, BaseModel], tuple[list[GateFinding], int]],
     allow_partial: bool = False,
     max_output_chars: int = 2000,
+    has_content: Callable[[AuthorizedContext], bool] | None = None,
 ) -> OperationSpec:
     cited = tuple((p.field, p.citations) for p in parts)
 
@@ -182,6 +202,7 @@ def build_spec(
             cited_fields=cited,
             allow_partial=allow_partial,
             max_output_chars=max_output_chars,
+            has_content=has_content,
             temperature=0.0,
             seed=7,
             max_output_tokens=800,

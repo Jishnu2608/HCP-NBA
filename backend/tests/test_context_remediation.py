@@ -43,6 +43,7 @@ APPROVED = (
     "cycle_time",
     "decision_trace",
     "engagement_brief",
+    "hcp_decision_trace",
     "queue_brief",
 )
 

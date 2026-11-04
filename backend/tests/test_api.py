@@ -233,7 +233,12 @@ def test_hcp_sees_patient_adherence_only_with_sharing_consent(env):
     assert "PAT_00001" not in {
         p["patient_id"] for p in call(env, "hcp", "GET", "/api/me/patients").json()
     }
-    call(env, "patient", "PUT", "/api/me/consents/provider-sharing", json={"granted": True})
+    # Sharing is granted per HCP only (Master_Build rule 88); one switch never shares with all.
+    refused = call(
+        env, "patient", "PUT", "/api/me/consents/provider-sharing", json={"granted": True}
+    )
+    assert refused.status_code == 409
+    call(env, "patient", "PUT", "/api/connections/sharing/HCP_0002", json={"granted": True})
     assert "PAT_00001" in {
         p["patient_id"] for p in call(env, "hcp", "GET", "/api/me/patients").json()
     }

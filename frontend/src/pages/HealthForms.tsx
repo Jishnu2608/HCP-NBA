@@ -615,6 +615,12 @@ export function CareTeam({ team }: { team: Json }) {
             <div className="flex items-center gap-1 truncate text-[13px] text-ink-subtle">
               <Stethoscope className="h-3.5 w-3.5 shrink-0" aria-hidden /> {specialtyText(h.specialties)}
             </div>
+            {h.connection && (
+              // How a connected HCP joined (Master_Build rule 88).
+              <div className="truncate text-[12px] text-ink-subtle">
+                {h.connection.source === "hcp_referral" ? "Joined by their invitation" : "Connected at the patient's request"}
+              </div>
+            )}
           </div>
           {h.available === false ? (
             <Badge tone="neutral">No longer available</Badge>

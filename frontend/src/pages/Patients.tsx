@@ -495,7 +495,6 @@ const CONSENT_ROWS: Array<{ purpose: string; channel: string | null }> = [
   { purpose: "outreach", channel: "email" },
   { purpose: "outreach", channel: "portal" },
   { purpose: "outreach", channel: "phone" },
-  { purpose: "provider_sharing", channel: null },
   { purpose: "aggregate_insights", channel: null },
 ];
 
@@ -752,10 +751,20 @@ export function PatientProfile() {
   // Every channel and purpose, with the not-granted default where the patient has given none:
   // privacy by default, never shown as a missing record (care audit F-10).
   const recorded = p.consents.filter((c: Json) => c.in_effect);
-  const current = CONSENT_ROWS.map(
+  const general = CONSENT_ROWS.map(
     (row) =>
-      recorded.find((c: Json) => c.purpose === row.purpose && (c.channel ?? null) === row.channel) ?? { ...row, granted: false, by_default: true },
+      recorded.find((c: Json) => c.purpose === row.purpose && (c.channel ?? null) === row.channel && !c.hcp_id) ?? {
+        ...row,
+        granted: false,
+        by_default: true,
+      },
   );
+  // Sharing with doctors is decided per HCP (Master_Build rule 88).
+  const perHcp = recorded.filter((c: Json) => c.purpose === "provider_sharing" && c.hcp_id);
+  const current = [
+    ...general,
+    ...(perHcp.length ? perHcp : [{ purpose: "provider_sharing", channel: null, granted: false, by_default: true }]),
+  ];
   const outreach = current.filter((c: Json) => c.channel);
   const granted = outreach.filter((c: Json) => c.granted).length;
   const pdcs = p.therapies.map((t: Json) => t.pdc).filter((v: number | null) => v !== null) as number[];
@@ -864,7 +873,9 @@ export function PatientProfile() {
                       ? channelName(c.channel)
                       : c.purpose === "aggregate_insights"
                         ? "Anonymous group statistics"
-                        : "Share adherence with provider"}
+                        : c.hcp_name
+                          ? `Share adherence with ${c.hcp_name}`
+                          : "Share adherence with a doctor"}
                   </span>
                 </span>
                 {c.granted ? (

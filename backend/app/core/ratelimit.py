@@ -144,6 +144,12 @@ def _serialize(db: Session, bucket: str, key: str) -> None:
     db.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": lock_id})
 
 
+def lock(db: Session, bucket: str, key: str) -> None:
+    """Serialises one transaction per bucket and key on PostgreSQL (released at commit), for
+    business checks that must not race (patient-HCP connection quotas)."""
+    _serialize(db, bucket, key)
+
+
 def _count(db: Session, bucket: str, key: str, since):
     return db.execute(
         select(func.count(), func.min(RateLimitHit.ts)).where(
@@ -160,12 +166,35 @@ def _refuse(oldest, window: int, now) -> AuthError:
     return AuthError(429, "rate_limited", MESSAGE, headers={"Retry-After": str(retry)})
 
 
+# Buckets whose limits are deployment settings (patient-HCP connections, Master_Build rule 88).
+CONFIGURED = {
+    "connection_request": lambda s: (
+        s.connection_request_burst,
+        s.connection_request_burst_minutes * MINUTE,
+    ),
+    "hcp_directory": lambda s: (s.hcp_directory_searches_per_minute, MINUTE),
+    "referral_create": lambda s: (s.referrals_per_day, 24 * 60 * MINUTE),
+}
+
+
+def longest() -> int:
+    """The longest window in use: older attempts can be pruned."""
+    settings = get_settings()
+    return max(LONGEST, *(limit(settings)[1] for limit in CONFIGURED.values()))
+
+
+def _limit(bucket: str) -> tuple[int, int]:
+    if bucket in CONFIGURED:
+        return CONFIGURED[bucket](get_settings())
+    return LIMITS[bucket]
+
+
 def check(db: Session, bucket: str, key: str) -> None:
     """Raises 429 if the limit for this key is already used up. Records nothing."""
     if not _enabled():
         return
     _serialize(db, bucket, key)
-    allowed, window = LIMITS[bucket]
+    allowed, window = _limit(bucket)
     now = _now()
     since = now - timedelta(seconds=window)
     count, oldest = _count(db, bucket, key, since)
@@ -181,7 +210,9 @@ def record(db: Session, bucket: str, key: str) -> RateLimitHit | None:
     # Old rows are also purged at start-up and after each sign-in; pruning here only now and then
     # keeps the table small without turning every attempt into a table-wide delete.
     if random.random() < PRUNE_PROBABILITY:
-        db.execute(delete(RateLimitHit).where(RateLimitHit.ts <= now - timedelta(seconds=LONGEST)))
+        db.execute(
+            delete(RateLimitHit).where(RateLimitHit.ts <= now - timedelta(seconds=longest()))
+        )
     hit = RateLimitHit(bucket=bucket, key_hash=_hash(bucket, key), ts=now)
     db.add(hit)
     db.flush()
@@ -198,7 +229,7 @@ def consume(db: Session, bucket: str, key: str) -> None:
         check(db, bucket, key)
         record(db, bucket, key)
         return
-    allowed, window = LIMITS[bucket]
+    allowed, window = _limit(bucket)
     now = _now()
     row = RateLimitHit(bucket=bucket, key_hash=_hash(bucket, key), ts=now)
     db.add(row)

@@ -32,6 +32,30 @@ class InvitationStatus(StrEnum):
     EXPIRED = "expired"
 
 
+class ConnectionSource(StrEnum):
+    """How a patient-HCP connection started (clinical/connections.py)."""
+
+    HCP_REFERRAL = "hcp_referral"
+    PATIENT_INITIATED = "patient_initiated"
+
+
+class ConnectionStatus(StrEnum):
+    """Lifecycle of a patient-HCP connection. Pending until the other side decides; only an
+    accepted connection puts the HCP on the care team, and never shares data by itself."""
+
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    # The side that asked withdrew it (patient request) or the HCP revoked the referral.
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+    # An accepted connection the patient ended, or the HCP's account was disabled.
+    ENDED = "ended"
+
+
+OPEN_CONNECTION = (ConnectionStatus.PENDING, ConnectionStatus.ACCEPTED)
+
+
 class VerificationSource(StrEnum):
     """How a professional account came to be verified (separate from email verification)."""
 

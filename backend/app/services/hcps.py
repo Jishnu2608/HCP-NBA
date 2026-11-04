@@ -24,6 +24,14 @@ from app.services.schemas import (
 READ = (Permission.HCP_READ_ALL, Permission.HCP_READ_ASSIGNED)
 
 
+def specialty_display(code: str) -> str:
+    """The controlled vocabulary's display label of a specialty code ("Cardiology"), as every
+    reader-facing page shows it. A vocabulary lookup, never free text."""
+    from app.clinical import vocabulary
+
+    return vocabulary.specialty_label(code)
+
+
 def scoped_hcp(db: Session, user: User, hcp_id: str) -> Hcp:
     """The HCP record, if this staff reader may see it in full."""
     if not can_any(user, *READ):

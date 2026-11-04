@@ -75,6 +75,14 @@ def test_every_case_brief_context_is_reproduced_exactly(current, frozen):
                 assert _without_row_ids(new[field]) == _without_row_ids(old[field]), key
                 assert all(i.get("source_id") for i in new[field] if isinstance(i, dict)), key
                 continue
+            if field == "messages":
+                # Prompts v11 and v12 (AI remediation 2026-11-04) changed the system instructions
+                # and added a reminder after the items; the items the model reads must be exactly
+                # the frozen ones, in the same order.
+                assert len(new[field]) == len(old[field]), f"{key}: messages changed"
+                for new_msg, old_msg in zip(new[field][1:], old[field][1:], strict=True):
+                    assert new_msg.startswith(old_msg), f"{key}: context message changed"
+                continue
             assert new[field] == old[field], f"{key}: {field} changed"
 
 

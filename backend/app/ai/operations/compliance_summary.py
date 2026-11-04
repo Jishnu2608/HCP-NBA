@@ -26,7 +26,9 @@ from app.core.permissions import Permission
 
 ID = "compliance_summary"
 VERSION = "1"
-PROMPT_VERSION = "2"  # 2: evidence ids only in the citation lists
+# 2: evidence ids only in the citation lists; 3: no ids in text; 4: at most five actions,
+# citing exactly those.
+PROMPT_VERSION = "4"
 KINDS = ("audit_event",)
 PARTS = (Part("summary", "summary_citations", "Audit activity"),)
 
@@ -41,8 +43,10 @@ class Output(BaseModel):
 SYSTEM = (
     "You summarise recorded audit activity for a compliance reviewer: counts of actions per "
     "day over a fixed window.\n"
-    "- summary: two or three sentences on which actions occurred and on which days, repeating "
-    "counts exactly as the items state them, and naming the window.\n"
+    "- summary: two or three sentences naming the window and at most the five most frequent "
+    "actions with their days, repeating counts exactly as the items state them. Do not list "
+    "every action; the system lists them. summary_citations holds exactly the items of the "
+    "actions you name plus the window item, not the items in order.\n"
     "- Describe activity only. Never call anything a violation, breach, misconduct or failure, "
     "never attribute activity to a person, and never infer intent or wrongdoing.\n"
     "- Under 80 words.\n" + COMMON_RULES
@@ -71,13 +75,16 @@ def template(ctx: AuthorizedContext):
 
 
 def key_points(ctx: AuthorizedContext):
-    return [statement(i.text, [i.id], "record") for i in items(ctx, "audit_event")][-16:]
+    # The window, then the most frequent activity (the source's order).
+    return [statement(i.text, [i.id], "record") for i in items(ctx, "audit_event")][:16]
 
 
 def notes(ctx: AuthorizedContext):
     return [
         "Counts per action and day only: no person, patient or record is identified and no "
         "note or payload is included.",
+        "AI activity (generations and their jobs) is not counted here; it is reported in the AI "
+        "diagnostics.",
         "Activity counts are not findings: whether anything needs follow-up is a reviewer's "
         "decision.",
     ]

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RepresentativeCard } from "./Territories";
 import { MaterialLinks } from "./ContentFiles";
+import { ConnectionPrompt, HcpConnections } from "./Connections";
 import {
   AlertTriangle,
   BarChart3,
@@ -251,6 +252,7 @@ export function MyMedications() {
     enabled: can(P.SELF_HEALTH_MANAGE),
   });
   const insights = useInsights("patient", can(P.SELF_HEALTH_MANAGE));
+  const attention = useAttention();
   const [panel, setPanel] = useState<Panel>(null);
   const close = useCallback(() => setPanel(null), []);
   const [skipped, setSkipped] = useState(() => (user ? preferences.profileSkipped(user.id) : false));
@@ -374,6 +376,10 @@ export function MyMedications() {
             </Button>
           </div>
         </section>
+      )}
+
+      {can(P.SELF_HCP_CONNECT) && (
+        <ConnectionPrompt invites={attention.connection_invites ?? 0} connected={(h.care_team?.hcps ?? []).length > 0} />
       )}
 
       {outOfSupply.length > 0 ? (
@@ -948,7 +954,6 @@ export function MyConsents() {
   if (consents.isLoading) return <Loading label="Loading your preferences" rows={4} />;
   if (consents.error) return <ErrorState error={consents.error} retry={() => void consents.refetch()} variant="page" title="Your preferences could not be loaded" />;
   const outreach = consents.data!.filter((c) => c.channel);
-  const sharing = consents.data!.filter((c) => !c.channel && c.purpose === "provider_sharing");
   const statistics = consents.data!.filter((c) => c.purpose === "aggregate_insights");
 
   const Row = ({ c }: { c: Json }) => {
@@ -1013,43 +1018,48 @@ export function MyConsents() {
         }
         aside={
           <>
-        {sharing.length > 0 && (
-          <Card title="Sharing with your doctors">
-            <ul className="divide-y divide-line">
-              {sharing.map((c) => (
-                <Row key="sharing" c={c} />
-              ))}
-            </ul>
-            {confirmSharing && (
-              <Alert tone="warn" title="Stop sharing with your doctors?" className="mt-4">
-                <p>
-                  The doctors on your care team will no longer see how you are getting on with your medicines (days
-                  covered, last refill). A doctor handling a consultation you asked for still sees your conditions and
-                  medicines until that consultation is closed, and no longer afterwards. You can switch sharing back on at
-                  any time.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    busy={change.isPending}
-                    onClick={() =>
-                      change.mutate(
-                        { channel: null, purpose: "provider_sharing", granted: false },
-                        { onSettled: () => setConfirmSharing(false) },
-                      )
-                    }
-                  >
-                    Stop sharing
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmSharing(false)}>
-                    Keep sharing
-                  </Button>
-                </div>
-              </Alert>
-            )}
-          </Card>
-        )}
+        {/* Sharing is decided per doctor on My doctors (Master_Build rule 88). */}
+        <Card
+          title="Sharing with your doctors"
+          description="You choose for each doctor whether they see how you are getting on with your medicines. Connecting with a doctor shares nothing by itself."
+        >
+          <Link to="/my-doctors" className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary">
+            <Stethoscope className="h-4 w-4" aria-hidden /> Manage on My doctors
+          </Link>
+          {confirmSharing ? (
+            <Alert tone="warn" title="Stop sharing with all your doctors?" className="mt-4">
+              <p>
+                None of your doctors will see how you are getting on with your medicines (days covered, last refill). A doctor
+                handling a consultation you asked for still sees your conditions and medicines until that consultation is closed.
+                Your connections stay; you can share again with each doctor on My doctors.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="danger"
+                  busy={change.isPending}
+                  onClick={() =>
+                    change.mutate(
+                      { channel: null, purpose: "provider_sharing", granted: false },
+                      { onSettled: () => setConfirmSharing(false) },
+                    )
+                  }
+                >
+                  Stop sharing with all
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmSharing(false)}>
+                  Keep sharing
+                </Button>
+              </div>
+            </Alert>
+          ) : (
+            <div className="mt-3">
+              <Button size="sm" variant="quiet-danger" onClick={() => setConfirmSharing(true)}>
+                Stop sharing with all doctors
+              </Button>
+            </div>
+          )}
+        </Card>
         {statistics.length > 0 && (
           <Card
             title="Anonymous group statistics"
@@ -1401,6 +1411,7 @@ function ConsultationAnswer({ consultation, onDone }: { consultation: Json; onDo
 }
 
 export function MyPatients() {
+  const { can } = useAuth();
   const patients = useQuery({ queryKey: ["my-patients"], queryFn: () => api<Json[]>("/me/patients") });
   if (patients.isLoading) return <Loading label="Loading your patients" />;
   if (patients.error) return <ErrorState error={patients.error} retry={() => void patients.refetch()} variant="page" title="Your patients could not be loaded" />;
@@ -1449,13 +1460,13 @@ export function MyPatients() {
     <>
       <PageHeader
         title="My patients"
-        subtitle="The adherence of patients in your care who agreed to share it with their doctors. Consultations routed to you are in your Inbox."
+        subtitle="The adherence of patients in your care who chose to share it with you. Consultations routed to you are in your Inbox."
       />
       <h2 className="mb-3 text-[17px] font-semibold text-ink">Adherence of patients who share it with you</h2>
       <Card flush>
         {!rows.length ? (
-          <EmptyState title="No patients have agreed to sharing" icon={<Users className="h-5 w-5" />}>
-            Patients on whose care team you are appear here once they allow their adherence summary to be shared with their doctors.
+          <EmptyState title="No patients share their progress with you yet" icon={<Users className="h-5 w-5" />}>
+            Patients on whose care team you are appear here once they choose to share their medication progress with you.
           </EmptyState>
         ) : (
           <DataTable
@@ -1467,6 +1478,7 @@ export function MyPatients() {
           />
         )}
       </Card>
+      {can(P.SELF_PATIENT_CONNECTIONS) && <HcpConnections />}
     </>
   );
 }

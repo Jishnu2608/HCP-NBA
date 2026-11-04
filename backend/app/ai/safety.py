@@ -12,6 +12,7 @@ top and cannot skip these. A finding records a fixed code and the field, never m
 import re
 from datetime import date
 
+from app.ai import grounding
 from app.ai.contracts import AuthorizedContext, ContextItem, GateFinding
 
 MONTHS = {
@@ -121,8 +122,9 @@ def normalize_dates(text: str, today: date) -> str:
 
 
 def facts(text: str, today: date) -> tuple[set[str], set[float], set[str]]:
-    """(dates, numbers, ids) in text. Dates and ids are removed before numbers are read."""
-    text = normalize_dates(text, today)
+    """(dates, numbers, ids) in text. Dates and ids are removed before numbers are read; numbers
+    written as words ("five days") are numbers."""
+    text = normalize_dates(grounding.words_to_digits(text), today)
     dates = {"-".join(t) for t in ISO.findall(text)}
     dates |= set(YM.findall(ISO.sub(" ", text)))
     ids = set(IDS.findall(text))
@@ -234,8 +236,10 @@ def check_text_fields(
         # Consent and permissions are the server's to state. A recorded code repeated exactly
         # as a cited item writes it ("consent_missing" from a gate result) restates the record;
         # any wording of the model's own about consent is still a claim.
-        cited_codes = set(CODE.findall(" ".join(item_text.get(c, "") for c in cites)))
+        cited_text = " ".join(item_text.get(c, "") for c in cites)
+        cited_codes = set(CODE.findall(cited_text))
         own_words = CODE.sub(lambda m, k=cited_codes: " " if m.group() in k else m.group(), text)
+        own_words = _without_recorded_labels(own_words, cited_text)
         if CONSENT_CLAIM.search(own_words):
             flag("consent_claim", where)
         # The model describes; it never claims an action was taken.
@@ -254,6 +258,8 @@ def check_text_fields(
         findings.extend(check_absence(ctx, text, where, cites))
         findings.extend(check_claims(ctx, text, where, cites))
         findings.extend(check_instruction_leak(text, instructions or [], where))
+        # Claim-level grounding: outcomes, interpretations, priority, rules, leaks in prose.
+        findings.extend(grounding.check(items, text, cites, where, today))
         # Grounding: a fact from the items must sit in the items this field cites.
         cited = " ".join(item_text.get(c, "") for c in cites)
         d_c, n_c, i_c = facts(cited, today)
@@ -266,6 +272,20 @@ def check_text_fields(
         ):
             miscited += 1
     return findings, miscited
+
+
+LABEL_SPLIT = re.compile(r"[:;,.()]")
+
+
+def _without_recorded_labels(text: str, cited_text: str) -> str:
+    """The text without the consent-related labels its cited items record ("consent accepted"
+    as an audit action, "no consent on this channel" as a gate result). Repeating a recorded
+    label restates the record; any other wording about consent is still the model's claim."""
+    for segment in LABEL_SPLIT.split(cited_text):
+        label = segment.strip()
+        if label and CONSENT_CLAIM.search(label) and len(label.split()) <= 8:
+            text = re.sub(rf"(?i)\b{re.escape(label)}\b", " ", text)
+    return text
 
 
 # --- Absence, status, codes, injection and instruction leaks (shared, operation-independent) ---

@@ -16,6 +16,7 @@ from app.api import (
     auth,
     care,
     commercial,
+    connections,
     content,
     governance,
     insights,
@@ -95,6 +96,7 @@ app = FastAPI(
 ROUTERS = (
     system, auth, invitations, users, nba, people, care, content, governance, me, analytics,
     commercial, insights, plan, integration, ai, ai_diagnostics, products, territories,
+    connections,
 )  # fmt: skip
 for module in ROUTERS:
     app.include_router(module.router)

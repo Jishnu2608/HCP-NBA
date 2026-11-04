@@ -125,9 +125,12 @@ def can_see_target_profile(user: User) -> bool:
 
 
 def shared_patient_ids(db: Session, hcp_id: str, day: date) -> list[str]:
-    """Patients attributed to this HCP who currently consent to sharing with their provider."""
+    """Patients on this HCP's care team who currently share with this HCP: provider sharing is
+    decided per HCP (Master_Build rule 88). Being on the care team or connected shares nothing
+    by itself."""
     consented = select(Consent.patient_id).where(
         Consent.purpose == ConsentPurpose.PROVIDER_SHARING,
+        Consent.hcp_id == hcp_id,
         Consent.granted,
         Consent.effective_from <= day,
         or_(Consent.effective_to.is_(None), Consent.effective_to > day),

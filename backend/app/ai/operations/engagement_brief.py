@@ -25,7 +25,9 @@ from app.core.permissions import Permission
 
 ID = "engagement_brief"
 VERSION = "1"
-PROMPT_VERSION = "2"  # 2: evidence ids only in the citation lists
+# 2: evidence ids only in the citation lists; 3: outcomes as recorded, rules are not elapsed
+# time, cite every record summarised, specialty labels (AI-01, AI-06); 4: no ids in text.
+PROMPT_VERSION = "4"
 KINDS = ("hcp", "contact_window", "hcp_touch", "hcp_nba", "hcp_work")
 PARTS = (
     Part("brief", "brief_citations", "Before you engage"),
@@ -44,8 +46,11 @@ class Output(BaseModel):
 
 SYSTEM = (
     "You prepare a medical representative before they engage a healthcare professional.\n"
-    "- brief: up to three sentences: the specialty and preferred channel, the contact window, "
-    "and how recent engagement went (the latest outcomes as recorded).\n"
+    "- brief: two sentences: the specialty and preferred channel with the contact window, then "
+    "the latest engagement record only, with its date and its own recorded outcome word "
+    '(clicked, opened, declined, no response), for example: "The latest engagement, an email '
+    'on 2026-09-30, was clicked." Do not list the earlier records; the system lists them. The '
+    "minimum gap is a rule for the next contact, not time that has passed.\n"
     "- next_step: one sentence: review the open recommendation or the open work if one is "
     "recorded. Never propose contact earlier than the contact window allows.\n"
     "- Under 80 words. Do not mention segments, value, prescribing volume or sales figures.\n"

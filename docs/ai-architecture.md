@@ -185,6 +185,18 @@ Added for the application-wide layer:
 - `leak:instructions`: the operation's own instructions repeated;
 - `injection_echo`: instruction-like patterns in the output.
 
+Claim-level grounding (`app/ai/grounding.py`, 2026-11-04, audit AI-01 to AI-05). A citation that exists is not a citation that supports the claim, so every sentence is also read for the words that carry its meaning:
+- `unsupported_outcome`: an interaction outcome (opened, clicked, read, unread, declined, no response, replied, delivered, completed, accepted, filled, not filled) that no cited item records; when the sentence names a date, the outcome must sit in a cited item clause with that date. Negated forms ("not opened", "never read", "unread") are their own outcome, read before the positive word, so they can never borrow support from an item that says "opened". "Last refill 2026-09-19" supports a fill on that date only;
+- `unsupported_interpretation`: a judgement of a pattern (mixed, receptive, unresponsive, consistently, usually, poor, adherent, ...) no cited item states;
+- `unsupported_priority`: urgency or priority language (urgent, top priority, most important) when no cited item states a priority; list order is never priority;
+- `rule_as_elapsed`: a number the items give only as a rule (minimum gap, at least N days) restated as elapsed time ("five days since then", "it has been 5 days");
+- `leak:evidence_id` and `raw_code`: evidence ids or snake_case codes in prose (the source chips carry the citation; items carry readable labels from `app/ai/labels.py`);
+- `leak:model_identity`, `markup`, `leak:secret`, `leak:personal`: text about the model or product, HTML or script, credential-like strings, dates of birth, street addresses and national identifiers.
+
+Numbers written as words are numbers ("five days" is 5 for every number check). Consent wording that repeats a label a cited item records ("consent accepted" as an audit action) restates the record; any other consent wording is still `consent_claim`. Operations add: `ambiguous_scope` (cycle time: an open-request count without its step or request type, or presented as a whole-queue figure) and `implied_expectation` (Case Brief: a focus that calls an absence "missing" or expected). On an empty record the Case Brief focus is always the server's: "Start by confirming the patient's conditions and medication information."
+
+Outbound inspection (`app/ai/outbound.py`): after the existing request checks and before the provider is called, the assembled messages are read for email addresses, phone numbers, links, personal identifiers, credential-like strings and the application's own secrets (JWT secret, SMTP and seeded passwords). A hit refuses the request (`data_policy`); the trace records `sensitive:<kind>`, never the value, and the provider is not called.
+
 Absence phrases include paraphrases ("could not find any refills", "no recorded fills", "has never refilled", "has not been logged", "unable to locate") and inflected category words. An absence phrase is mapped to the category words inside it, or, if it names none, the first one that closely follows it, or the nearest one before it. A status is checked when asserted ("was approved") and when used as an adjective of an item ("the blocked reminder"); named material ("the approved cost-support offer content") is not a status claim; and when the field cites items that state a status, the claimed status must be one of theirs. A recommendation may be named when an item of any category whose words name a recommendation is in the context (not one consumer's item kind). It is supported only when every target category is `verified_empty`, or when a cited item of that category states the same negated fact about the same medicine ("no fill recorded" with "not yet filled"). These are layered, conservative keyword checks, not semantic proof. When in doubt they reject, and the template stands. Operation checks add their own (Case Brief: length). Schema validation comes first; anything over the size limit is rejected. Before the provider call the request is checked for withheld free text, identifiers and the text of any item outside the model view (a prompt builder that copies server-text-only or non-allowlisted items is refused, `data_policy`). Retrieval drops passages whose text reads like an instruction (`RetrievalResult.flagged`).
 
 ## Modes, configuration and fallback
@@ -212,6 +224,7 @@ Failure categories:
 - `access_lost`;
 - `context_incomplete`;
 - `context_unavailable`;
+- `nothing_to_word` (no model-visible item, or the operation's `has_content` says there is nothing to describe, such as cycle times with no completed step: the provider is never called and the template, which already says so, stands);
 - `interrupted`;
 - `internal`.
 
@@ -322,25 +335,27 @@ The engine, sources, policy, shared checks, orchestrator, jobs, audit and API ne
 
 ## Operations and routes
 
-Approved operations (registry): `case_brief` (2026-10-16) and, since 2026-10-19, `decision_trace` (X1, care manager, a recommendation), `engagement_brief` (M1, medical rep, an assigned HCP), `queue_brief` (C1, care manager, own care-request queue), `compliance_summary` (R2, compliance, audit activity per action and day) and `cycle_time` (X2, care manager, cycle times computed in code). Each has its own `ai:*` permission (never the administrator's), template mode by default, its own checks, and a deterministic template.
+Approved operations (registry): `case_brief` (2026-10-16) and, since 2026-10-19, `decision_trace` (X1, care manager, a patient recommendation; since 2026-11-04 also `hcp_decision_trace`, medical representative, an HCP recommendation, permission `ai:decision_trace:hcp`: the recommendation source refuses the other domain's recommendations to each, so a representative never reaches a patient recommendation), `engagement_brief` (M1, medical rep, an assigned HCP), `queue_brief` (C1, care manager, own care-request queue), `compliance_summary` (R2, compliance, audit activity per action and day) and `cycle_time` (X2, care manager, cycle times computed in code). Each has its own `ai:*` permission (never the administrator's), template mode by default, its own checks, and a deterministic template.
 
 Routes are subject-agnostic: `GET /api/ai/{operation}/current[?subject_id=]` and `POST /api/ai/{operation}/generations` (body `{"subject_id": ...}`); the operation fixes the subject type, so a request cannot choose another. The Case Brief's patient routes remain.
 
-The five newer operations share `app/ai/operations/common.py`: one view (`statements` the model may word, `key_points` and `notes` the server writes, `not_recorded`), the common prompt rules (figures only as items state them, ids only in citation lists, describe never decide), `constrained_schema` citations and `literal_numbers` (`derived_number`). Their own checks:
+The five newer operations share `app/ai/operations/common.py` (items written as `id: text`, not `[id] text`, and a reminder after the items that prose never holds ids or codes: a small local model copies bracketed ids and follows the last instruction it reads): one view (`statements` the model may word, `key_points` and `notes` the server writes, `not_recorded`), the common prompt rules (figures only as items state them, ids only in citation lists, describe never decide), `constrained_schema` citations and `literal_numbers` (`derived_number`). Their own checks:
 
 | Operation | Own checks |
 |---|---|
-| `decision_trace` | `uncited_decision`, `recommendation_change`, `miscited_code` |
+| `decision_trace`, `hcp_decision_trace` | `uncited_decision`, `recommendation_change`, `miscited_code` |
 | `engagement_brief` | `commercial_claim`, `contact_window_violation` |
 | `queue_brief` | `uncited_counts`, `reordered_queue` (start with the server's first open request), `derived_number` |
 | `compliance_summary` | `inferred_misconduct`, `derived_number` |
-| `cycle_time` | `invented_cause`, `derived_number` (template states the figures fully; meant to stay in template mode) |
+| `cycle_time` | `invented_cause`, `derived_number`, `ambiguous_scope` (template states the figures fully; meant to stay in template mode) |
 
-Frontend: one panel (`frontend/src/pages/AiArtifact.tsx`) on the recommendation detail (X1), HCP 360 (M1), care requests (C1, X2) and audit (R2), each shown only with its permission.
+Frontend: one panel (`frontend/src/pages/AiArtifact.tsx`) on the recommendation detail (X1, patient or HCP by domain), HCP 360 (M1), care requests (C1, X2) and audit (R2), each shown only with its permission.
+
+Product identity: readers see **MedNexa AI** on every panel ("Generated with MedNexa AI", "MedNexa AI is preparing your summary…", "MedNexa AI wording could not be verified. Showing the standard summary."), never the underlying model; the generation details say "MedNexa AI (runs locally)". It is the name of the application's AI experience, not a separately trained model. The administrator's AI diagnostics (Health) show the real provider and model identifier. The standard summary (template) is shown first and stays on screen while a generation runs or after it fails.
 
 ## Case Brief
 
-Prompt v10, operation version 2 (`app/ai/operations/case_brief.py`).
+Prompt v12, operation version 3 (`app/ai/operations/case_brief.py`). v11 adds the outcome, priority and code rules, v12 names the forbidden outcome paraphrases (unread, unopened, ignored) and repeats the key rules after the items; version 3 the empty-record focus. The frozen-context test requires the frozen items verbatim at the start of the context message and allows the changed system instructions.
 
 - The server writes key points, consent, what is not recorded and the template summary and focus.
 - Since version 2 the template also states unanswered outreach from recorded outcomes, citing exactly those records.
@@ -362,3 +377,13 @@ $env:NBA_AI_CASE_BRIEF_MODE = "prototype"   # or NBA_AI_OPERATION_MODES; default
 ```
 
 Ollama must be running locally with the model pulled (`ollama pull qwen3.5:9b-q4_K_M`), with `OLLAMA_NO_CLOUD=1` and, on an Intel integrated GPU, `OLLAMA_IGPU_ENABLE=1`.
+
+Browser tests with the local model: the isolated test server (`frontend/e2e/start_server.py`) keeps AI off unless the run opts in. From `frontend`, with Ollama serving the configured model:
+
+```powershell
+$env:E2E_AI = "1"; $env:NBA_AI_PROVIDER = "ollama"; npx playwright test
+```
+
+With `E2E_AI=1` the provider must be named (no silent fallback), every AI operation runs in prototype mode unless `NBA_AI_OPERATION_MODES` says otherwise, and the other `NBA_AI_*` settings pass through.
+
+Live timings of every artifact on the synthetic fixture world (no persistent database): `.venv\Scripts\python scripts\ai_live_measure.py --runs 3 --out <dir>` from `backend`. Each generation's trace and log line record context, provider and validation milliseconds.

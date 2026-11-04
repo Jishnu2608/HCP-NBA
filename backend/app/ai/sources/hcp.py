@@ -1,7 +1,7 @@
 """HCP 360 for a staff reader (`services.hcps.hcp_profile`).
 
-Model-eligible: specialty codes, channel preference, the contact window computed by the engine,
-the structure of the engagement history, the open recommendation and open commercial work
+Model-eligible: specialty display labels, channel preference, the contact window computed by the
+engine, the structure of the engagement history, the open recommendation and open commercial work
 (kind, status, due date). Restricted: identity, NPI, organisation, location and upstream
 identity records. Pending a governance decision: commercial value fields and the HCP's
 de-identified group adherence. The history's "sent by" depends on the reader, so the view is
@@ -36,8 +36,11 @@ def read(db: Session, user: User, request: ContextRequest, b: Builder) -> None:
     b.identifiers += [profile.hcp_id, *(p for p in profile.name.split() if len(p) >= 3)]
     subject = profile.hcp_id
 
-    codes = [s["code"] for s in model["specialties"]]
-    text = "HCP specialties: " + (", ".join(codes) or "not configured") + "."
+    # The display label of each model-visible code, looked up in the controlled specialty
+    # vocabulary as every reader-facing page shows it (AI-06); the projected label field itself
+    # stays out, as every "label" field does.
+    labels = [hcps.specialty_display(s["code"]) for s in model["specialties"]]
+    text = "HCP specialties: " + (", ".join(labels) or "not configured") + "."
     if model.get("channel_affinity"):
         text += f" Preferred channel: {model['channel_affinity']}."
     b.add("hcp", text, f"{SOURCE}.profile", b.ref(subject), subject=subject)
@@ -98,7 +101,7 @@ SOURCE_DEF = ContextSource(
     domain="HCP 360 (staff)",
     subject_types=(SubjectType.HCP,),
     categories=(
-        Category("hcp", "hcp_360", "Specialty codes and preferred channel", freshness="current"),
+        Category("hcp", "hcp_360", "Specialty labels and preferred channel", freshness="current"),
         Category("contact_window", "contact_window", "When the contact limits allow a touch"),
         Category(
             "hcp_touch",

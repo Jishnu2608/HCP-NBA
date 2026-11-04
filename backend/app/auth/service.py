@@ -346,6 +346,10 @@ def verify_otp(db: Session, verify_token: str | None, code: str, user_agent: str
     repo = SqlUserRepository(db)
     repo.activate(user)
     assigned = assignments.auto_provision(db, user)
+    # Referrals an HCP sent to this email are now this patient's to decide (rule 88).
+    from app.clinical import connections
+
+    connections.attach_referrals(db, user)
     repo.record_login(user)
     audit.record(
         db,

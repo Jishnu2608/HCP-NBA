@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Permission, can
-from app.models import Consent, Content, Interaction, Nba, User
+from app.models import Consent, Content, Hcp, Interaction, Nba, User
 from app.models.enums import NbaStatus, TargetType
 from app.services import serializers as out
 from app.services.schemas import ConsentOut, InteractionOut, RecommendationSummary
@@ -27,14 +27,26 @@ def consent_out(c: Consent, today: date) -> dict:
         "effective_to": c.effective_to,
         "in_effect": in_effect,
         "source": c.source,
+        "hcp_id": c.hcp_id,
     }
 
 
 def consents(db: Session, patient_id: str, today: date) -> list[ConsentOut]:
+    """Every consent record. Provider sharing is per HCP (Master_Build rule 88): those rows name
+    the HCP; a row without one is the earlier "all my doctors" switch, history only."""
     rows = db.scalars(
-        select(Consent).where(Consent.patient_id == patient_id).order_by(Consent.effective_from)
-    )
-    return [ConsentOut(**consent_out(c, today)) for c in rows]
+        select(Consent)
+        .where(Consent.patient_id == patient_id)
+        .order_by(Consent.effective_from, Consent.id)
+    ).all()
+    names = {
+        h.hcp_id: out.hcp_name(h)
+        for h in db.scalars(select(Hcp).where(Hcp.hcp_id.in_({c.hcp_id for c in rows})))
+    }
+    return [
+        ConsentOut(**consent_out(c, today), hcp_name=names.get(c.hcp_id) if c.hcp_id else None)
+        for c in rows
+    ]
 
 
 def sent_by(db: Session, reader: User, actor_user_id: int | None, source: str) -> str | None:

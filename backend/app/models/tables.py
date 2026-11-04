@@ -14,6 +14,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -58,6 +60,11 @@ class Hcp(Base):
     segment: Mapped[str | None] = mapped_column(String(32), index=True)
     value_score: Mapped[float | None] = mapped_column(Float)
     channel_affinity: Mapped[str | None] = mapped_column(String(16))
+    # Whether patients may send this HCP connection requests (the HCP pauses it; existing
+    # connections and the HCP's own referrals are unaffected).
+    accepts_patient_requests: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true()
+    )
 
 
 class HcpSpecialty(Base):
@@ -400,6 +407,48 @@ class Invitation(Base):
     patient_id: Mapped[str | None] = mapped_column(ForeignKey("patient.patient_id"))
     # HCP invitations only: specialties chosen by the inviter, applied at acceptance.
     specialties: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+    # Patient referrals only (Master_Build rule 88): the referring HCP. A referral is never
+    # bound to a patient record; it becomes a connection request the patient decides on.
+    referring_hcp_id: Mapped[str | None] = mapped_column(ForeignKey("hcp.hcp_id"), index=True)
+
+
+class HcpConnection(Base):
+    """A patient-HCP connection, from an HCP's referral or the patient's own request: the one
+    record of that relationship's lifecycle (clinical/connections.py). An accepted connection
+    is mirrored in `patient_hcp` (care-team access) in the same transaction; sharing is
+    decided separately, per HCP, by `provider_sharing` consent."""
+
+    __tablename__ = "hcp_connection"
+    __table_args__ = (
+        # At most one open (pending or accepted) connection per patient and HCP.
+        Index(
+            "uq_hcp_connection_open",
+            "patient_id",
+            "hcp_id",
+            unique=True,
+            sqlite_where=text("status IN ('pending', 'accepted') AND patient_id IS NOT NULL"),
+            postgresql_where=text("status IN ('pending', 'accepted') AND patient_id IS NOT NULL"),
+        ),
+        Index("ix_hcp_connection_patient_created", "patient_id", "created_at"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Unknown until the referred person is identified (a new account is verified).
+    patient_id: Mapped[str | None] = mapped_column(ForeignKey("patient.patient_id"))
+    hcp_id: Mapped[str] = mapped_column(ForeignKey("hcp.hcp_id"), index=True)
+    source: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    # Referrals: the invitation that carries the email (its latest reissue).
+    invitation_id: Mapped[int | None] = mapped_column(ForeignKey("invitation.id"))
+    requested_by_user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    decided_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # A short code (never free text about the patient): why it was declined or ended.
+    reason: Mapped[str | None] = mapped_column(String(32))
 
 
 class RepHcp(Base):
@@ -574,6 +623,9 @@ class Consent(Base):
     purpose: Mapped[str] = mapped_column(String(32))
     # Null channel applies to purposes that are not channel-specific (provider sharing).
     channel: Mapped[str | None] = mapped_column(String(16))
+    # Provider sharing is decided per HCP (Master_Build rule 88): the HCP it applies to. A row
+    # without one is the earlier "all my doctors" switch, kept as history only.
+    hcp_id: Mapped[str | None] = mapped_column(ForeignKey("hcp.hcp_id"), index=True)
     granted: Mapped[bool] = mapped_column(Boolean)
     effective_from: Mapped[date] = mapped_column(Date)
     effective_to: Mapped[date | None] = mapped_column(Date)

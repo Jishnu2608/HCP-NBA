@@ -126,7 +126,7 @@ describe("AI artifact panel", () => {
   it("hides Generate in template mode", async () => {
     mockServer({ "GET /api/ai/queue_brief/current": { status: 200, body: view({ mode: "template", can_generate: false }) } });
     renderUi(panel());
-    expect(await screen.findByText(/AI wording is switched off here/)).toBeTruthy();
+    expect(await screen.findByText(/MedNexa AI wording is switched off here/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /generate/i })).toBeNull();
   });
 

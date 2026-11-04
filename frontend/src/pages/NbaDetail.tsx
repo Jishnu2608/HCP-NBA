@@ -820,6 +820,15 @@ export default function NbaDetail() {
               description="Why the engine chose this option, from its recorded reasons and gate results. It never changes the recommendation."
             />
           )}
+          {!isPatient && can(P.AI_DECISION_TRACE_HCP) && (
+            <AiArtifactPanel
+              id="decision-trace"
+              operation="hcp_decision_trace"
+              subjectId={String(n.id)}
+              title="Decision trace"
+              description="Why the engine chose this option for the HCP, from its recorded reasons and gate results. It never changes the recommendation."
+            />
+          )}
 
           <Card title="Audit trail">
             {n.audit.length ? (

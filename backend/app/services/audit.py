@@ -9,12 +9,12 @@ the masking hides. Read only.
 
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.core import clock, pii
 from app.core.permissions import Permission, can
-from app.models import AuditLog, Patient, User
+from app.models import AuditLog, Job, Patient, User
 from app.services import serializers as out
 from app.services.errors import Forbidden
 from app.services.schemas import Contract
@@ -136,11 +136,24 @@ def _masked(db: Session, viewer: pii.PatientViewer, a: AuditLog, row: dict) -> d
     return row
 
 
+# The job kind of an AI generation (`app.ai.orchestrator.JOB_KIND`; services never import the
+# AI layer).
+AI_JOB_KIND = "ai_generation"
+
+
 def audit_activity(
-    db: Session, user: User, *, days: int = 14, actions: tuple[str, ...] = ()
+    db: Session,
+    user: User,
+    *,
+    days: int = 14,
+    actions: tuple[str, ...] = (),
+    exclude_ai: bool = False,
 ) -> list[AuditActivityRow]:
     """Events per action and day over the last `days` days (at most `MAX_DAYS`), oldest first.
-    Optional `actions` narrows to those action codes (for example the AI events)."""
+    Optional `actions` narrows to those action codes (for example the AI events). `exclude_ai`
+    leaves out the AI layer's own bookkeeping (`ai_*` actions and the job events of AI
+    generation jobs): a summary of this activity that counted its own generation would be out
+    of date the moment it finished."""
     _require(user)
     days = max(1, min(days, MAX_DAYS))
     since = datetime.combine(clock.get_today(db) - timedelta(days=days - 1), datetime.min.time())
@@ -148,6 +161,12 @@ def audit_activity(
     query = select(AuditLog.action, day, func.count()).where(AuditLog.ts >= since)
     if actions:
         query = query.where(AuditLog.action.in_(actions))
+    if exclude_ai:
+        ai_jobs = select(cast(Job.id, String)).where(Job.kind == AI_JOB_KIND)
+        query = query.where(
+            ~AuditLog.action.startswith("ai_"),
+            ~((AuditLog.entity_type == "job") & AuditLog.entity_id.in_(ai_jobs)),
+        )
     rows = db.execute(query.group_by(AuditLog.action, day).order_by(day, AuditLog.action)).all()
     return [
         AuditActivityRow(action=a, day=date.fromisoformat(str(d)[:10]), count=n) for a, d, n in rows

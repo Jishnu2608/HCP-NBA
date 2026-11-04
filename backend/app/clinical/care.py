@@ -313,8 +313,30 @@ def care_team(db: Session, patient_id: str) -> dict:
             {"id": u.id, "name": u.display_name}
             for u in records.responsible_care_managers(db, patient_id, active_only=True)
         ],
-        "hcps": [_hcp_brief(db, h) | {"is_primary": primary} for h, primary in hcps],
+        "hcps": [
+            _hcp_brief(db, h)
+            | {"is_primary": primary, "connection": _connection(db, patient_id, h)}
+            for h, primary in hcps
+        ],
     }
+
+
+def _connection(db: Session, patient_id: str, h: Hcp) -> dict | None:
+    """How a connected HCP joined (Master_Build rule 88), so the care manager sees that the
+    patient or the HCP's referral added them, and since when."""
+    from app.models import HcpConnection
+    from app.models.enums import ConnectionStatus
+
+    c = db.scalar(
+        select(HcpConnection)
+        .where(
+            HcpConnection.patient_id == patient_id,
+            HcpConnection.hcp_id == h.hcp_id,
+            HcpConnection.status == ConnectionStatus.ACCEPTED,
+        )
+        .order_by(HcpConnection.id.desc())
+    )
+    return {"source": c.source, "since": c.decided_at} if c else None
 
 
 def _rows(db: Session, model, patient_id: str, *order):
@@ -1429,9 +1451,18 @@ def _release_care_team_link(db: Session, patient_id: str, hcp_id: str) -> None:
             PatientCondition.patient_id == patient_id, PatientCondition.routed_hcp_id == hcp_id
         )
     )
-    if prescribes or other_work or advised or condition:
+    from app.clinical import connections
+
+    # A connection the patient (or their HCP's referral) made keeps the HCP on the team.
+    connected = connections.tied_by_connection(db, patient_id, hcp_id)
+    if prescribes or other_work or advised or condition or connected:
         return
     _drop_link(db, link)
+
+
+def release_care_team_link(db: Session, patient_id: str, hcp_id: str) -> None:
+    """Public form of `_release_care_team_link` (an ended connection, clinical/connections.py)."""
+    _release_care_team_link(db, patient_id, hcp_id)
 
 
 def _drop_link(db: Session, link: PatientHcp) -> None:
@@ -1451,6 +1482,9 @@ def end_care_team(db: Session, actor: User, hcp_id: str) -> int:
     History is kept: consultations, notes, prescriber and routing attribution, visit records
     and audit rows still name the HCP. Reactivating the account restores nothing; the care
     team adds the HCP again by routing a consultation or recording them as prescriber."""
+    from app.clinical import connections
+
+    connections.end_for_hcp(db, actor, hcp_id)
     links = list(db.scalars(select(PatientHcp).where(PatientHcp.hcp_id == hcp_id)))
     for link in links:
         patient_id = link.patient_id

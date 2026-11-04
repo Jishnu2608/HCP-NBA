@@ -178,6 +178,27 @@ class Settings(BaseSettings):
 
     # Invitations for professional roles.
     invitation_ttl_hours: int = 72
+
+    # Patient-HCP connections (clinical/connections.py; Master_Build rule 88). Starting values
+    # for the POC, adjustable per deployment as legitimate use and abuse are observed.
+    # Business quotas on patient-initiated requests (checked atomically with the insert):
+    connection_max_pending: int = 3
+    connection_weekly_requests: int = 5
+    connection_decline_cooldown_days: int = 30
+    # A patient's request nobody answered closes after this many days (it frees a pending slot
+    # but never gives back weekly quota). Referrals follow the invitation deadline above.
+    connection_request_ttl_days: int = 30
+    # API burst guards (core/ratelimit.py), separate from the quotas:
+    connection_request_burst: int = 3
+    connection_request_burst_minutes: int = 10
+    hcp_directory_searches_per_minute: int = 30
+    # Referrals per HCP, on top of the general invitation limit (creations and reissues).
+    referrals_per_day: int = 20
+    # Abuse signals: this many cancellations or declines within a week pauses new requests for
+    # `connection_throttle_hours` (audited; the account is never suspended).
+    connection_churn_threshold: int = 3
+    connection_decline_threshold: int = 3
+    connection_throttle_hours: int = 24
     # Base of links in emails (set to a LAN address to open them on a phone).
     public_base_url: str = "http://localhost:8000"
 

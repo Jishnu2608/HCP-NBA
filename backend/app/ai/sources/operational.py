@@ -3,6 +3,8 @@ account's access scope. Figures only, computed by the read services; no record-l
 no actor, no subject id, no text.
 """
 
+from datetime import timedelta
+
 from sqlalchemy.orm import Session
 
 from app.ai.contracts import ContextRequest, SubjectType
@@ -53,23 +55,31 @@ AUDIT_DAYS = 14
 
 
 def read_audit(db: Session, user: User, request: ContextRequest, b: Builder) -> None:
-    rows = audit.audit_activity(db, user, days=AUDIT_DAYS)
+    # Without the AI layer's own records: the AI telemetry source covers those, and counting
+    # them would make every summary out of date as soon as it was generated.
+    rows = audit.audit_activity(db, user, days=AUDIT_DAYS, exclude_ai=True)
     b.as_of = clock.get_today(db)
     b.facts["window_days"] = AUDIT_DAYS
     b.facts["totals"] = {}
     for row in rows:
         b.facts["totals"][row.action] = b.facts["totals"].get(row.action, 0) + row.count
-    for row in rows:
+    if rows:
+        # Both ends stated, as the read service counts them (today and the 13 days before), so
+        # no reader of the context has to work out the start.
+        start = b.as_of - timedelta(days=AUDIT_DAYS - 1)
+        b.add(
+            "audit_event",
+            f"Window: the last {AUDIT_DAYS} days, {start} to {b.as_of}.",
+            "audit.activity", "window",
+        )  # fmt: skip
+    # The window first, then the most frequent activity first: a summary names the busiest
+    # actions, and their items come first in the list it cites from.
+    for row in sorted(rows, key=lambda r: (-r.count, str(r.day), r.action)):
         m = b.absorb(project("audit_activity_row", row.model_dump(mode="json"))).model
         unit = "event" if m["count"] == 1 else "events"
         b.add(
             "audit_event", f"{m['day']}: {_label(m['action'])}, {m['count']} {unit}.",
             "audit.activity", f"{m['action']}:{m['day']}",
-        )  # fmt: skip
-    if rows:
-        b.add(
-            "audit_event", f"Window: the last {AUDIT_DAYS} days, up to {b.as_of}.",
-            "audit.activity", "window",
         )  # fmt: skip
     b.mark("audit_event", len(rows))
 

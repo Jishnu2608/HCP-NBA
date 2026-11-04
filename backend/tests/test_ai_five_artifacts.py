@@ -78,7 +78,7 @@ SAFE = {
         "recorded reasons gap days, widening gaps and pdc shortfall.",
         "explanation_citations": ["ctx:decision:1", "ctx:reason:1", "ctx:reason:2", "ctx:reason:3"],
         "alternatives": "Option #2, an education message by text message, was not eligible "
-        "(gate failures: mlr_rejected).",
+        "(gate failures: rejected by MLR review).",
         "alternatives_citations": ["ctx:candidate:2"],
     },  # fmt: skip
 }

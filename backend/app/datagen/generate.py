@@ -314,6 +314,24 @@ def _consent_rows(patient_id, granted_by_channel, sharing, enrolled, rng, as_of,
     return rows
 
 
+def _per_hcp_sharing(consents: list[Consent], hcp_ids: list[str]) -> list[Consent]:
+    """Provider sharing is decided per HCP (Master_Build rule 88): the generated "shares with
+    their doctors" decision becomes one record per HCP on the care team, same date and answer."""
+    rows = []
+    for c in consents:
+        if c.purpose != ConsentPurpose.PROVIDER_SHARING or c.hcp_id is not None:
+            rows.append(c)
+            continue
+        rows += [
+            Consent(
+                patient_id=c.patient_id, purpose=c.purpose, channel=None, hcp_id=h,
+                granted=c.granted, effective_from=c.effective_from, source=c.source,
+            )
+            for h in hcp_ids
+        ]  # fmt: skip
+    return rows
+
+
 def _hero_patient(cfg: GenConfig, i: int, hero: dict) -> PatientBundle:
     rng = _rng(cfg, "patient", i)
     state, city, zip3 = ref.GEOGRAPHY[0]
@@ -726,7 +744,7 @@ def generate(
             PatientHcp(patient_id=b.patient.patient_id, hcp_id=h, is_primary=h == b.primary_hcp)
             for h in sorted(attributed)
         )
-        db.add_all(b.consents)
+        db.add_all(_per_hcp_sharing(b.consents, sorted(attributed)))
         for spec in b.therapies:
             row = PatientTherapy(
                 patient_id=b.patient.patient_id,

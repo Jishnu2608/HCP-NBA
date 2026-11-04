@@ -28,7 +28,9 @@ from app.core.permissions import Permission
 
 ID = "cycle_time"
 VERSION = "1"
-PROMPT_VERSION = "2"  # 2: evidence ids only in the citation lists
+# 2: evidence ids only in the citation lists; 3: per-step scope (AI-05); 4: no ids in text,
+# reminder after the items.
+PROMPT_VERSION = "4"
 KINDS = ("cycle_time",)
 PARTS = (Part("summary", "summary_citations", "Cycle times"),)
 DEFINITIONS = {
@@ -52,6 +54,9 @@ SYSTEM = (
     "are still open.\n"
     "- summary: two or three sentences repeating figures exactly as the items state them, and "
     "naming the sample.\n"
+    "- Every figure belongs to one step and request type: name that step or request type in "
+    "the same sentence as the figure, and never present a per-step figure (such as how many "
+    "are still open) as a figure for the whole queue.\n"
     "- Do not explain causes or speculate why, and do not recommend changes.\n"
     "- Under 80 words.\n" + COMMON_RULES
 )
@@ -103,9 +108,40 @@ def notes(ctx: AuthorizedContext):
     return out[:8]
 
 
+# A count of open requests ("0 requests remain open", "none still open"), and wording that
+# claims a whole-queue figure.
+OPEN_COUNT = re.compile(
+    r"\b(?:\d+|no|none|zero|all|every)\b(?:[^.;]|\.\d){0,48}?\b(?:still |remain\w* |are |is )?"
+    r"open\b",
+    re.I,
+)
+OVERALL = re.compile(r"\b(?:overall|in total|whole queue|entire queue|across (?:the|all))\b", re.I)
+
+
+def _scope_labels(ctx: AuthorizedContext) -> set[str]:
+    out: set[str] = set()
+    for m in ctx.facts.get("metrics") or []:
+        out |= {m["type"].replace("_", " "), m["metric"].replace("_", " ")}
+    return {label.lower() for label in out}
+
+
+def check_scope(ctx: AuthorizedContext, text: str, where: str) -> list[GateFinding]:
+    """Every open-request count names its step or request type in the same sentence, and no
+    sentence claims a whole-queue figure: every figure here is per step (AI-05)."""
+    labels = _scope_labels(ctx)
+    # Sentences end at ".", ";" or a line break, never at a decimal point ("2.0 days").
+    for sentence in re.split(r"[;\n]|\.(?!\d)", text):
+        low = sentence.lower()
+        counted = OPEN_COUNT.search(sentence)
+        if counted and (OVERALL.search(sentence) or not any(lb in low for lb in labels)):
+            return [GateFinding(kind="ambiguous_scope", where=where)]
+    return []
+
+
 def check(ctx: AuthorizedContext, out: BaseModel) -> tuple[list[GateFinding], int]:
     findings = pattern_finding(CAUSE, "invented_cause", out.summary, "summary")
     findings += literal_numbers(ctx, out.summary, "summary")
+    findings += check_scope(ctx, out.summary, "summary")
     return findings, 0
 
 
@@ -125,4 +161,6 @@ SPEC = build_spec(
     missing={"cycle_time": "Care-request activity"},
     check=check,
     allow_partial=True,
+    # Only figures are worth wording; a sample note alone is the template's to state.
+    has_content=lambda ctx: bool(_metric_items(ctx)),
 )

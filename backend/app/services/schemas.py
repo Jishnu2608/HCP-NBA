@@ -47,6 +47,9 @@ class ConsentOut(Contract):
     effective_to: date | None
     in_effect: bool
     source: str
+    # Provider sharing only: the HCP the decision applies to (Master_Build rule 88).
+    hcp_id: str | None = None
+    hcp_name: str | None = None
 
 
 class InteractionOut(Contract):

@@ -243,7 +243,11 @@ def test_closed_consultation_ends_clinical_access_and_my_patients_follows_consen
     # My patients (H-12): on the care team after answering, but only with sharing consent.
     assert all(x["patient_id"] != p["pid"]
                for x in client.get("/api/me/patients", headers=mira["h"]).json())  # fmt: skip
-    client.put("/api/me/consents/provider-sharing", json={"granted": True}, headers=p["me"])
+    # Sharing is decided per HCP (Master_Build rule 88).
+    granted = client.put(
+        f"/api/connections/sharing/{mira['hcp_id']}", json={"granted": True}, headers=p["me"]
+    )
+    assert granted.status_code == 200, granted.text
     shared = next(
         x for x in client.get("/api/me/patients", headers=mira["h"]).json()
         if x["patient_id"] == p["pid"]

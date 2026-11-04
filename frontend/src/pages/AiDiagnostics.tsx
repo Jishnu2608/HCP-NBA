@@ -24,6 +24,7 @@ import {
 } from "../ui";
 import type { Tone } from "../ui";
 import AiEvaluation from "./AiEvaluation";
+import { AI_BRAND } from "../ai";
 
 type Tab =
   | "sources"
@@ -549,7 +550,11 @@ function Health() {
         description={`Database profile ${d.database_profile} · AI tables ${d.ai_tables ? "present" : "absent"}`}
       >
         <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-          <span>Provider {provider.provider}:</span>
+          {/* The technical identity, kept exact here: readers elsewhere see the product name. */}
+          <span>
+            Provider {provider.provider}
+            {provider.model ? ` · model ${provider.model}` : ""} (shown to readers as {AI_BRAND}):
+          </span>
           <Badge
             tone={
               provider.state === "available"

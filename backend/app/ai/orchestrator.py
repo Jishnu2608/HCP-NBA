@@ -26,7 +26,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import audit, jobs
-from app.ai import output_contract, safety
+from app.ai import outbound, output_contract, safety
 from app.ai.context_policy import UntrustedContentError, assert_no_free_text
 from app.ai.contracts import (
     ACTIVE_STATUSES,
@@ -562,6 +562,8 @@ class PipelineResult:
     prompt_tokens: int | None = None
     output_tokens: int | None = None
     trace: list[dict] = field(default_factory=list)
+    # Phase durations in milliseconds (context build, provider call, validation).
+    timings: dict = field(default_factory=dict)
 
     def step(self, name: str, outcome: str, **detail) -> None:
         self.trace.append({"step": name, "outcome": outcome, **detail})
@@ -570,6 +572,10 @@ class PipelineResult:
         self.status, self.failure = status, failure
         self.step("disposition", status.value, failure=failure.value if failure else None)
         return self
+
+
+def _ms(since: float) -> int:
+    return int((time.perf_counter() - since) * 1000)
 
 
 def execute(
@@ -596,7 +602,9 @@ def execute(
     try:
         if filed_under is not None and subject_key(spec, user, raw_subject) != filed_under:
             raise NotFound("Not found")  # a scope key belongs to the reader who asked
+        built = time.perf_counter()
         ctx = _context(db, user, spec, raw_subject)
+        r.timings["context_ms"] = _ms(built)
     except (Forbidden, NotFound) as exc:
         r.step("authorisation", "denied", code=type(exc).__name__.lower())
         return r.end(GenerationStatus.FAILED, FailureCategory.ACCESS_LOST)
@@ -609,6 +617,7 @@ def execute(
     r.ctx = ctx
     r.step("authorisation", "allowed", role=str(user.role), permission=spec.permission)
     r.step("context", "built", source=ctx.source, complete=ctx.complete,
+           ms=r.timings.get("context_ms"),
            policy_version=ctx.policy_version, model_items=len(ctx.model_items),
            withheld=len(ctx.withheld_texts), identifiers=len(ctx.identifiers),
            categories=[c.model_dump(mode="json") for c in ctx.categories])  # fmt: skip
@@ -624,6 +633,11 @@ def execute(
         r.step("completeness", "refused", allow_partial=False)
         return r.end(GenerationStatus.FALLBACK, failure)
     r.step("completeness", "passed" if ctx.complete else "partial_allowed")
+    if not ctx.model_items or (spec.has_content is not None and not spec.has_content(ctx)):
+        # An empty queue, no figures yet: a model could only restate that nothing is there,
+        # which the template already says. No provider call (no guaranteed refusal either).
+        r.step("content", "nothing_to_word")
+        return r.end(GenerationStatus.FALLBACK, FailureCategory.NOTHING_TO_WORD)
     if not _consent_in_effect(db, user, spec, ctx):
         # An approved patient-facing audience still needs this patient's consent now; consent
         # alone never enables one (registration requires the owner's approval first).
@@ -662,6 +676,12 @@ def execute(
         assert_no_free_text(request, ctx.withheld_texts, " ".join(i.text for i in ctx.model_items))
         _assert_no_identifiers(request, ctx.identifiers)
         _assert_model_items_only(request, ctx)
+        outbound.inspect(request.messages, settings)
+    except outbound.SensitiveContent as exc:
+        # The code names the kind of value only; the value itself is never recorded.
+        r.step("payload", "refused", code=f"sensitive:{exc.code}")
+        log.warning("AI %s: payload refused (sensitive:%s)", spec.id, exc.code)
+        return r.end(GenerationStatus.FALLBACK, FailureCategory.DATA_POLICY)
     except (DataPolicyError, UntrustedContentError):
         r.step("payload", "refused")
         return r.end(GenerationStatus.FALLBACK, FailureCategory.DATA_POLICY)
@@ -669,8 +689,9 @@ def execute(
         "payload",
         "checked",
         prompt_version=spec.prompt_version,
-        checks=["data_policy", "no_free_text", "no_identifiers", "model_items_only"],
-    )
+        checks=["data_policy", "no_free_text", "no_identifiers", "model_items_only",
+                "outbound_inspection"],
+    )  # fmt: skip
 
     digest = getattr(provider, "digest", None)
     r.model_digest = digest() if callable(digest) else None
@@ -680,16 +701,23 @@ def execute(
     except ProviderError:
         r.step("generation", "provider_error")
         return r.end(GenerationStatus.FALLBACK, FailureCategory.PROVIDER_UNAVAILABLE)
-    log.info("AI %s: provider answered in %.1fs", spec.id, time.perf_counter() - started)
+    r.timings["provider_ms"] = _ms(started)
     r.prompt_tokens, r.output_tokens = result.prompt_tokens, result.output_tokens
-    r.step("generation", "answered", output_chars=len(result.text))
+    r.step("generation", "answered", output_chars=len(result.text), ms=r.timings["provider_ms"])
 
     system = [m.content for m in request.messages if m.role == "system"]
+    checked = time.perf_counter()
     outcome, out = evaluate(spec, ctx, result.text, system)
+    r.timings["validation_ms"] = _ms(checked)
     r.outcome = outcome
     r.step("validation", "passed" if outcome.passed else "rejected", reasons=outcome.reasons,
            findings=[f.model_dump() for f in outcome.findings],
-           miscited=outcome.miscited)  # fmt: skip
+           miscited=outcome.miscited, ms=r.timings["validation_ms"])  # fmt: skip
+    log.info(
+        "AI %s timings: context %sms, provider %sms, validation %sms (%s)", spec.id,
+        r.timings.get("context_ms"), r.timings["provider_ms"], r.timings["validation_ms"],
+        "passed" if outcome.passed else "rejected",
+    )  # fmt: skip
     if not outcome.passed:
         failure = (
             FailureCategory.SCHEMA_INVALID

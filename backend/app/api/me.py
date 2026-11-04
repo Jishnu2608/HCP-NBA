@@ -235,10 +235,13 @@ def my_profile(user: User = Depends(profile_readers), db: Session = Depends(get_
 
 
 def _current_consents(db: Session, patient_id: str, today) -> dict[tuple, Consent]:
-    """The record in effect today for each (purpose, channel)."""
+    """The record in effect today for each (purpose, channel). Per-HCP provider sharing is kept
+    apart (clinical/connections.py, "My doctors")."""
     current: dict[tuple, Consent] = {}
     for c in db.scalars(
-        select(Consent).where(Consent.patient_id == patient_id).order_by(Consent.effective_from)
+        select(Consent)
+        .where(Consent.patient_id == patient_id, Consent.hcp_id.is_(None))
+        .order_by(Consent.effective_from, Consent.id)
     ):
         if c.effective_from <= today and (c.effective_to is None or today < c.effective_to):
             current[(c.purpose, c.channel)] = c
@@ -251,8 +254,8 @@ def my_consents(
 ) -> list[dict]:
     today = clock.get_today(db)
     current = _current_consents(db, own_patient_id(user), today)
+    # Sharing with doctors is decided per HCP on "My doctors" (GET /api/connections/mine).
     keys = [(ConsentPurpose.OUTREACH, ch) for ch in OUTREACH_CHANNELS]
-    keys.append((ConsentPurpose.PROVIDER_SHARING, None))
     keys.append((ConsentPurpose.AGGREGATE_INSIGHTS, None))
     return [
         consent_out(current[k], today)
@@ -320,7 +323,33 @@ def set_aggregate_consent(
 def set_sharing_consent(
     body: ConsentChange, user: User = Depends(consent_managers), db: Session = Depends(get_db)
 ) -> dict:
-    return _change_consent(db, user, ConsentPurpose.PROVIDER_SHARING, None, body.granted)
+    """Stop sharing with every HCP at once. Sharing is granted per HCP only (Master_Build rule
+    88, PUT /api/connections/sharing/{hcp_id}), never to all doctors in one step."""
+    from app.clinical import connections
+
+    if body.granted:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"code": "choose_hcp", "message": "Choose which HCP to share with on My doctors."},
+        )
+    pid = own_patient_id(user)
+    stopped = [
+        hcp_id
+        for hcp_id in sorted(
+            set(
+                db.scalars(
+                    select(Consent.hcp_id).where(
+                        Consent.patient_id == pid,
+                        Consent.purpose == ConsentPurpose.PROVIDER_SHARING,
+                        Consent.hcp_id.is_not(None),
+                    )
+                )
+            )
+        )
+        if connections.record_sharing(db, user, pid, hcp_id, False, "patient_portal")
+    ]
+    db.commit()
+    return {"purpose": ConsentPurpose.PROVIDER_SHARING, "granted": False, "stopped": len(stopped)}
 
 
 @router.get("/patients")
@@ -859,6 +888,10 @@ def attention(user: User = Depends(get_current_user), db: Session = Depends(get_
                 CareRequest.status == CareRequestStatus.AWAITING_HCP,
             )
         )
+    # Referrals waiting for this patient; patients' requests waiting for this HCP (rule 88).
+    from app.clinical import connections
+
+    counts.update(connections.counts(db, user))
     commercial = user.hcp_id and can(user, Permission.SELF_COMMERCIAL_INBOX)
     if can(user, Permission.SELF_INBOX) and (user.patient_id or commercial):
         target_type, target_id = _me(user)

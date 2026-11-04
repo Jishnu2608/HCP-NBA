@@ -21,8 +21,13 @@ from app.ai.registry import register
 from app.core.permissions import Permission
 
 ID = "case_brief"
-VERSION = "2"  # 2: outreach-response line in the template (2026-10-16)
-PROMPT_VERSION = "10"
+VERSION = "3"  # 2: outreach-response line in the template (2026-10-16); 3: empty-record focus
+# 11: outcome words as recorded, no priority, no implied expectations; 12: explicit outcome
+# words, reminder after the items.
+PROMPT_VERSION = "12"
+# The suggested focus for a record that holds no medication, refill, outreach or recommendation
+# yet (a new sign-up): what to establish first, never a "missing" item that should exist (AI-07).
+EMPTY_RECORD_FOCUS = "Start by confirming the patient's conditions and medication information."
 # What the model may read. Consent, notes, contact records and identifiers are not here.
 MODEL_KINDS = ("patient", "rx", "pdc", "touch", "nba", "absent")
 SUMMARY_MAX_WORDS = 70
@@ -83,7 +88,13 @@ SYSTEM = (
     "- Never repeat email addresses, phone numbers, street addresses, member ids or dates of "
     "birth.\n"
     "- Write every date as YYYY-MM-DD. If two items disagree, say they conflict.\n"
-    "- An item may list what is not recorded; never describe those things as existing.\n"
+    "- An item may list what is not recorded; never describe those things as existing, and "
+    "never call them missing or overdue: a new record simply has none yet.\n"
+    "- Repeat every outreach outcome with the item's own word: clicked, replied, no response. "
+    "An item that says no response means no response: never write unread, unopened, not "
+    "opened, ignored or missed. Do not judge patterns (mixed, poor, usually) and do not call "
+    "anything urgent or a priority.\n"
+    "- Never write item ids or underscore codes in the text; the citations carry them.\n"
     "Today is {today}. Answer with JSON only, matching this schema: {schema}"
 )
 
@@ -109,6 +120,10 @@ def build_messages(ctx: AuthorizedContext) -> list[GenerationMessage]:
 
     system = SYSTEM.format(today=ctx.as_of.isoformat(), schema=json.dumps(_schema()))
     user = "Context items:\n" + "\n".join(f"[{i.id}] {i.text}" for i in ctx.model_items)
+    user += (
+        "\n\nReminder: outreach outcomes use the item's own words (no response, never unread); "
+        "no item ids or underscore codes in summary or suggested_focus."
+    )
     return [
         GenerationMessage(role="system", content=system),
         GenerationMessage(role="user", content=user),
@@ -119,14 +134,31 @@ def _words(text: str) -> int:
     return len(re.findall(r"\S+", text))
 
 
+# A focus that treats an absence as a gap someone should fill ("review the missing open
+# recommendation"): an empty category is a fact about the record, not an expectation (AI-07).
+IMPLIED_EXPECTATION = re.compile(
+    r"\bmissing\b|\bshould (?:have|exist|be (?:recorded|on file|in place))\b|\bexpected\b"
+    r"|\bfailed to\b|\bgaps? in (?:the )?record\b",
+    re.I,
+)
+
+
+def empty_record(ctx: AuthorizedContext) -> bool:
+    """True when the record holds no medication, refill, outreach or recommendation yet."""
+    f = ctx.facts
+    return not f.get("therapies") and not f.get("touches") and not f.get("nba")
+
+
 def check(ctx: AuthorizedContext, out: BaseModel) -> tuple[list[GateFinding], int]:
-    """Case Brief checks on top of the shared ones: length limits."""
+    """Case Brief checks on top of the shared ones: length limits and implied expectations."""
     assert isinstance(out, ModelNarrative)
     findings = []
     if _words(out.summary) > SUMMARY_MAX_WORDS:
         findings.append(GateFinding(kind="too_long", where="summary"))
     if _words(out.suggested_focus) > FOCUS_MAX_WORDS:
         findings.append(GateFinding(kind="too_long", where="suggested_focus"))
+    if IMPLIED_EXPECTATION.search(out.suggested_focus):
+        findings.append(GateFinding(kind="implied_expectation", where="suggested_focus"))
     return findings, 0
 
 
@@ -240,7 +272,9 @@ def fallback(ctx: AuthorizedContext) -> dict:
         origin="template",
     )
     nba = ctx.facts["nba"]
-    if nba:
+    if empty_record(ctx):
+        focus = _empty_focus(ctx)
+    elif nba:
         using = f" using {nba['content_id']}" if nba.get("content_id") else ""
         focus = Statement(
             text=f"Review the open recommendation ({nba['action']} by {nba['channel']}{using}).",
@@ -258,15 +292,27 @@ def fallback(ctx: AuthorizedContext) -> dict:
     ).model_dump(mode="json")
 
 
+def _empty_focus(ctx: AuthorizedContext) -> Statement:
+    return Statement(
+        text=EMPTY_RECORD_FOCUS,
+        citations=[ctx.facts.get("absent_item") or ctx.facts["patient_item"]],
+        origin="template",
+    )
+
+
 def compose(ctx: AuthorizedContext, out: BaseModel) -> dict:
-    """The server's facts with the model's two checked statements."""
+    """The server's facts with the model's checked statements. On an empty record the focus is
+    always the server's: there is nothing for a model to prioritise yet (AI-07)."""
     assert isinstance(out, ModelNarrative)
     points, missing = _key_points(ctx)
+    focus = (
+        _empty_focus(ctx)
+        if empty_record(ctx)
+        else Statement(text=out.suggested_focus, citations=out.focus_citations, origin="model")
+    )
     return CaseBriefView(
         summary=Statement(text=out.summary, citations=out.summary_citations, origin="model"),
-        suggested_focus=Statement(
-            text=out.suggested_focus, citations=out.focus_citations, origin="model"
-        ),
+        suggested_focus=focus,
         key_points=points,
         not_recorded=missing,
     ).model_dump(mode="json")

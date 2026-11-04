@@ -91,8 +91,9 @@ def read_queue(db: Session, user: User, request: ContextRequest, b: Builder) -> 
         )  # fmt: skip
         if first_open is None and model.get("status") != "closed":
             first_open = cid
-    # The server's most urgent open request on this page (the queue is ordered most urgent
-    # first; closed requests remain listed after the open ones).
+    # The first open request in the server's work order on this page (closed requests are
+    # listed after the open ones). The order is not a priority value: no item states urgency,
+    # so no wording may claim it (AI-04).
     b.facts["first_open_item"] = first_open
     b.mark("queue_item", queue.total)
     if start + len(page) < queue.total:
@@ -230,9 +231,11 @@ def read_workflow(db: Session, user: User, request: ContextRequest, b: Builder) 
             continue
         b.add(
             "cycle_time",
-            f"{_label(model['metric'])} for {_label(model['type'])}: {model['count']} requests, "
-            f"median {model['median_days']} days, 90th percentile {model['p90_days']} days; "
-            f"{model['open']} still open.",
+            # Every figure keeps its scope: the step and request type (AI-05).
+            f"{_label(model['metric'])} for {_label(model['type'])}: {model['count']} "
+            f"{'request' if model['count'] == 1 else 'requests'}, median {model['median_days']} "
+            f"days, 90th percentile {model['p90_days']} days; {_label(model['type'])} requests "
+            f"still open: {model['open']}.",
             "care_requests.request_times", f"{model['type']}:{model['metric']}",
             field_path="care_workflow_metric",
         )  # fmt: skip
@@ -267,7 +270,7 @@ QUEUE = ContextSource(
     domain="Care-request queue (care manager)",
     subject_types=(SubjectType.CARE_QUEUE,),
     categories=(
-        Category("queue_item", "care_request", "Requests of the reader's panel, most urgent first"),
+        Category("queue_item", "care_request", "Requests of the reader's panel, in work order"),
         Category("queue_counts", "care_request", "Requests per status", freshness="current"),
     ),
     read=read_queue,

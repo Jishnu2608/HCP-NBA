@@ -104,6 +104,14 @@ class Permission(StrEnum):
     INVITE_COMPLIANCE = "invite:compliance"
     # A care manager inviting a clinic patient to the portal (bound to the patient record).
     INVITE_PATIENT = "invite:patient"
+    # An HCP referring a patient they treat to the app by email (Master_Build rule 88). Not a
+    # patient record: the referral becomes a connection request the patient decides on.
+    INVITE_PATIENT_REFERRAL = "invite:patient:referral"
+    # Patient-HCP connections (clinical/connections.py): a patient finds and asks to connect
+    # with their own HCP and decides per HCP what is shared; an HCP answers connection
+    # requests. Neither grants any record access by itself.
+    SELF_HCP_CONNECT = "self:hcp:connect"
+    SELF_PATIENT_CONNECTIONS = "self:patient:connections"
     # See every invitation, not only the ones you sent.
     INVITATION_READ_ALL = "invitation:read:all"
     # Privacy: every account manages its own documents, consents, requests and export;
@@ -128,6 +136,9 @@ class Permission(StrEnum):
     # facts, within the reader's existing scope; the AI layer adds no access:
     # why a recommendation was chosen (care manager, assigned patients' recommendations);
     AI_DECISION_TRACE = "ai:decision_trace"
+    # the same explanation for a medical representative, HCP recommendations of assigned HCPs
+    # only (owner request 2026-11-04; the AI source refuses patient recommendations to it);
+    AI_DECISION_TRACE_HCP = "ai:decision_trace:hcp"
     # a brief before engaging an assigned HCP (medical representative);
     AI_ENGAGEMENT_BRIEF = "ai:engagement_brief"
     # a read-out of the care manager's own care-request queue;
@@ -212,6 +223,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.CONTENT_PROPOSE,
             P.HANDOFF_EXPORT,
             P.AI_ENGAGEMENT_BRIEF,
+            P.AI_DECISION_TRACE_HCP,
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,
@@ -246,6 +258,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.SELF_INBOX,
             P.SELF_COMMERCIAL_INBOX,
             P.SELF_PATIENTS_READ,
+            P.SELF_PATIENT_CONNECTIONS,
+            P.INVITE_PATIENT_REFERRAL,
             P.INVITE_MEDICAL_REP,
             P.INVITE_CARE_MANAGER,
             P.SELF_SPECIALTY_REQUEST,
@@ -265,6 +279,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.SELF_CONSENT_MANAGE,
             P.SELF_HEALTH_MANAGE,
             P.SELF_REPORT_DOWNLOAD,
+            P.SELF_HCP_CONNECT,
             P.PRIVACY_SELF,
             P.PRIVACY_REQUEST,
             P.SELF_ACCOUNT_RECOVERY,
@@ -339,6 +354,9 @@ CARE_PERMISSIONS = frozenset(
         P.SELF_CONSULTATIONS_MANAGE,
         P.INVITE_CARE_MANAGER,
         P.INVITE_PATIENT,
+        P.INVITE_PATIENT_REFERRAL,
+        P.SELF_HCP_CONNECT,
+        P.SELF_PATIENT_CONNECTIONS,
         P.CARE_CLEARANCE_RECORD,
         P.AI_CASE_BRIEF,
         P.AI_DECISION_TRACE,
@@ -361,6 +379,7 @@ PHARMA_PERMISSIONS = frozenset(
         P.HCP_CONTACT_RECORD,
         P.INVITE_MEDICAL_REP,
         P.AI_ENGAGEMENT_BRIEF,
+        P.AI_DECISION_TRACE_HCP,
         P.PRODUCT_MANAGE,
         P.TERRITORY_AUTHORISE,
     }

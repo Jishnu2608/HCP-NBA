@@ -137,6 +137,14 @@ def _authority_holds(db: Session, inv: Invitation) -> bool:
     if inv.inviter_role == OPERATOR_BOOTSTRAP:
         return inv.role == Role.COMPLIANCE
     inviter = db.get(User, inv.invited_by_user_id)
+    if inv.referring_hcp_id is not None:
+        # A patient referral holds while the HCP may still refer and is still that HCP.
+        return (
+            inviter is not None
+            and inviter.status == AccountStatus.ACTIVE
+            and can(inviter, Permission.INVITE_PATIENT_REFERRAL)
+            and inviter.hcp_id == inv.referring_hcp_id
+        )
     holds = (
         inviter is not None
         and inviter.status == AccountStatus.ACTIVE
@@ -189,6 +197,7 @@ def _new(
     inviter_role: str,
     patient_id: str | None = None,
     specialties: list[str] | None = None,
+    referring_hcp_id: str | None = None,
 ):
     token, now = new_token(), _now()
     inv = Invitation(
@@ -197,6 +206,7 @@ def _new(
         role=role,
         patient_id=patient_id,
         specialties=specialties,
+        referring_hcp_id=referring_hcp_id,
         invited_by_user_id=inviter_id,
         inviter_role=inviter_role,
         status=InvitationStatus.PENDING,
@@ -277,9 +287,12 @@ def create(
     ):
         raise AuthError(409, "account_exists", "An account already exists for this email.")
 
+    # Patient referrals (several HCPs may refer one person) are not part of this rule.
     previous = db.scalars(
         select(Invitation).where(
-            Invitation.email == email, Invitation.status == InvitationStatus.PENDING
+            Invitation.email == email,
+            Invitation.status == InvitationStatus.PENDING,
+            Invitation.referring_hcp_id.is_(None),
         )
     ).all()
     still_open = [p for p in previous if refresh(db, p) == InvitationStatus.PENDING]
@@ -329,6 +342,8 @@ def reissue(db: Session, actor: User, invitation_id: int) -> tuple[Invitation, s
     Only someone who may invite this role themselves can obtain a new link (seeing every
     invitation is not authority to hand one out)."""
     inv = visible(db, actor, invitation_id)
+    if inv.referring_hcp_id is not None:
+        raise _forbidden()  # a referral is reissued by its HCP (clinical/connections.py)
     if not _may_manage(actor, inv) or not can_invite(actor, inv.role):
         raise _forbidden()
     if refresh(db, inv) == InvitationStatus.ACCEPTED:
@@ -349,6 +364,7 @@ def reissue(db: Session, actor: User, invitation_id: int) -> tuple[Invitation, s
                 Invitation.email == inv.email,
                 Invitation.status == InvitationStatus.PENDING,
                 Invitation.id != inv.id,
+                Invitation.referring_hcp_id.is_(None),
             )
         )
         if refresh(db, p) == InvitationStatus.PENDING
@@ -392,6 +408,26 @@ def revoke_from(db: Session, inviter: User, actor: User) -> int:
     for inv in pending:
         _revoke(db, actor, inv)
     return len(pending)
+
+
+# --- Patient referrals (clinical/connections.py) ------------------------------------------
+
+
+def new_referral(db: Session, hcp_user: User, email: str) -> tuple[Invitation, str]:
+    """A patient invitation carrying the referring HCP and no patient record. The caller has
+    checked the permission and limits."""
+    return _new(
+        db, email=email, role=Role.PATIENT, inviter_id=hcp_user.id, inviter_role=hcp_user.role,
+        referring_hcp_id=hcp_user.hcp_id,
+    )  # fmt: skip
+
+
+def send_referral(db: Session, inv: Invitation, token: str) -> str | None:
+    return _send(db, inv, token)
+
+
+def revoke_quietly(db: Session, actor: User, inv: Invitation) -> None:
+    _revoke(db, actor, inv)
 
 
 # --- Recipient side ------------------------------------------------------------------------
@@ -647,7 +683,10 @@ def out(db: Session, inv: Invitation, viewer: User) -> dict:
 def listing(db: Session, actor: User, status: str | None, limit: int, offset: int) -> dict:
     query = select(Invitation)
     if not can(actor, Permission.INVITATION_READ_ALL):
-        query = query.where(Invitation.invited_by_user_id == actor.id)
+        # An HCP's patient referrals are managed on My patients, not here.
+        query = query.where(
+            Invitation.invited_by_user_id == actor.id, Invitation.referring_hcp_id.is_(None)
+        )
     rows = db.scalars(query.order_by(Invitation.created_at.desc(), Invitation.id.desc())).all()
     items = [out(db, inv, actor) for inv in rows]
     counts: dict[str, int] = {}

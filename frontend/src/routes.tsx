@@ -62,6 +62,7 @@ const MyConsents = page(() => import("./pages/Portal").then((m) => ({ default: m
 const MyInbox = page(() => import("./pages/Portal").then((m) => ({ default: m.MyInbox })));
 const MyMedications = page(() => import("./pages/Portal").then((m) => ({ default: m.MyMedications })));
 const MyPatients = page(() => import("./pages/Portal").then((m) => ({ default: m.MyPatients })));
+const MyDoctors = page(() => import("./pages/Connections").then((m) => ({ default: m.MyDoctors })));
 const MyProfile = page(() => import("./pages/Portal").then((m) => ({ default: m.MyProfile })));
 const RepresentativeInbox = page(() => import("./pages/Portal").then((m) => ({ default: m.RepresentativeInbox })));
 const Queue = page(() => import("./pages/Queue"));
@@ -310,6 +311,17 @@ export const ROUTES: AppRoute[] = [
     badge: "rep_messages",
   },
   {
+    // Patient-HCP connections (Master_Build rule 88): find, request, answer invitations, and
+    // decide per doctor what is shared.
+    path: "/my-doctors",
+    anyOf: [P.SELF_HCP_CONNECT],
+    element: <MyDoctors />,
+    label: () => "My doctors",
+    icon: icon(Stethoscope),
+    group: "self",
+    badge: "connection_invites",
+  },
+  {
     path: "/consent",
     anyOf: [P.SELF_CONSENT_MANAGE],
     element: <MyConsents />,
@@ -324,6 +336,8 @@ export const ROUTES: AppRoute[] = [
     label: () => "My patients",
     icon: icon(Users),
     group: "self",
+    // Patients' connection requests waiting for this HCP (Master_Build rule 88).
+    badge: "connection_requests",
   },
   {
     path: "/profile",

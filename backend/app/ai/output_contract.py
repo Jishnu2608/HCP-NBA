@@ -217,14 +217,17 @@ def constrained_schema(
         ref = node.get("$ref")
         return defs[ref.rsplit("/", 1)[-1]] if ref else node
 
-    for _, cite_path in cited_fields:
+    def leaf(path: str) -> dict:
         node = schema
-        parts = cite_path.split(".")
+        parts = path.split(".")
         for i, part in enumerate(parts):
             name, is_list = part.removesuffix("[]"), part.endswith("[]")
             prop = resolve(node)["properties"][name]
             if i == len(parts) - 1:
-                prop["items"] = dict(item)
-            else:
-                node = resolve(prop["items"] if is_list else prop)
+                return prop
+            node = resolve(prop["items"] if is_list else prop)
+        raise OutputContractError(path)
+
+    for _, cite_path in cited_fields:
+        leaf(cite_path)["items"] = dict(item)
     return schema

@@ -311,6 +311,7 @@ class FailureCategory(StrEnum):
     INTERRUPTED = "interrupted"  # the worker stopped before the job finished
     CONTEXT_INCOMPLETE = "context_incomplete"  # truncated, stale or partly unavailable context
     CONTEXT_UNAVAILABLE = "context_unavailable"  # the context source could not be read
+    NOTHING_TO_WORD = "nothing_to_word"  # the context holds nothing a model could describe
     INTERNAL = "internal"
 
 
@@ -396,6 +397,10 @@ class OperationSpec:
     # A context with truncated, unavailable or stale categories goes to a model only when the
     # operation says it can describe partial data honestly. Default: fall back.
     allow_partial: bool = False
+    # Whether this context gives a model anything to word (default: any model-visible item).
+    # When not, the provider is never called and the template, which already states what is
+    # there, stands (`nothing_to_word`).
+    has_content: Callable[[AuthorizedContext], bool] | None = None
     # Context budget for this operation; never above the global caps (checked at registration).
     max_context_items: int = 40
     max_context_chars: int = 6000

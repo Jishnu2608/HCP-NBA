@@ -23,7 +23,15 @@ from app import cycle
 from app.core.db import get_db
 from app.datagen.generate import GenConfig, generate
 from app.main import app
-from app.models import CareManagerPatient, CareNote, CareRequest, Patient, PatientHcp, User
+from app.models import (
+    CareManagerPatient,
+    CareNote,
+    CareRequest,
+    Consent,
+    Patient,
+    PatientHcp,
+    User,
+)
 from app.models.enums import CareNoteKind
 from app.models.tables import utcnow
 
@@ -53,6 +61,9 @@ def world():
     db.add(CareManagerPatient(care_manager_user_id=cm1.id, patient_id=g.patient_id))
     db.execute(delete(PatientHcp).where(PatientHcp.patient_id == g.patient_id))
     db.add(PatientHcp(patient_id=g.patient_id, hcp_id=h1, is_primary=True))
+    # Gayatri shares with her HCP (per HCP, Master_Build rule 88).
+    db.add(Consent(patient_id=g.patient_id, purpose="provider_sharing", hcp_id=h1, granted=True,
+                   effective_from=date(2000, 1, 1)))  # fmt: skip
     taken = {g.patient_id}
     if users.get("pat00002") is not None:
         taken.add(users["pat00002"].patient_id)

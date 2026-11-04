@@ -266,13 +266,15 @@ def test_nested_patient_360_records_are_fully_classified():
 
 
 def test_only_registered_operations_exist_and_none_may_opt_into_cloud():
-    # The owner-approved operations only (Case Brief 2026-10-16; five more 2026-10-19).
+    # The owner-approved operations only (Case Brief 2026-10-16; five more 2026-10-19; the
+    # representative's decision trace over HCP recommendations 2026-11-04).
     assert registry.registered() == (
         OP,
         "compliance_summary",
         "cycle_time",
         "decision_trace",
         "engagement_brief",
+        "hcp_decision_trace",
         "queue_brief",
     )
     with pytest.raises(registry.UnknownOperation):
@@ -444,7 +446,7 @@ def test_prototype_success_is_shown_marked_for_review_and_audited_without_text(d
         assert "Refill timing" not in blob and "messages" not in blob
         assert row.actor_user_id == user(db, "cm01").id
     done = audits(db, gen.id)[-1].detail
-    assert done["context_item_ids"] and done["prompt_version"] == "10"
+    assert done["context_item_ids"] and done["prompt_version"] == case_brief.PROMPT_VERSION
     assert done["provider"] == "fake" and done["model"] == "fake-model"
     assert request_is_minimal(provider.requests[0])
 

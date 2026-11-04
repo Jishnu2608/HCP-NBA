@@ -13,6 +13,7 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from app.ai.contracts import ContextRequest, SubjectType
+from app.ai.labels import code_label
 from app.ai.policy import project
 from app.ai.sources.base import Builder, Category, ContextSource
 from app.models import User
@@ -20,6 +21,10 @@ from app.services import recommendations
 from app.services.errors import NotFound
 
 SOURCE = "recommendation"
+# The decision domain each consumer may read (domain-aware retrieval): the care manager's trace
+# covers patient recommendations only, the representative's HCP recommendations only, whatever
+# the reader's other access. Any other consumer (diagnostics) reads what its scope allows.
+TARGET_FOR_OPERATION = {"decision_trace": "patient", "hcp_decision_trace": "hcp"}
 
 
 def _date(value) -> date | None:
@@ -32,6 +37,9 @@ def read(db: Session, user: User, request: ContextRequest, b: Builder) -> None:
     except ValueError:
         raise NotFound("Recommendation not found") from None
     detail = recommendations.recommendation_detail(db, user, nba_id)
+    wanted = TARGET_FOR_OPERATION.get(request.operation)
+    if wanted is not None and str(detail.target_type).lower() != wanted:
+        raise NotFound("Recommendation not found")
     raw = json.loads(detail.model_dump_json())
     model = b.absorb(project("recommendation", raw)).model
     if detail.target_id:
@@ -55,15 +63,19 @@ def read(db: Session, user: User, request: ContextRequest, b: Builder) -> None:
     b.facts["gate_codes"] = sorted({g for c in model["candidates"] for g in c["gate_failures"]})
     b.mark("decision", 1)
 
+    b.facts["target_type"] = str(model["target_type"]).lower()
+    # Item text carries readable labels, never the codes (AI-03); the facts keep the codes.
+    b.facts["reasons"] = [(str(r["kind"]), code_label(r["code"])) for r in model["reason_codes"]]
     for r in model["reason_codes"]:
         b.add(
-            "reason", f"Reason ({r['kind']}): {r['code']}.", f"{SOURCE}.reason_codes", nba_id,
-            field_path="reason.kind,code", as_of=detail.as_of_date,
+            "reason", f"Reason ({code_label(r['kind'])}): {code_label(r['code'])}.",
+            f"{SOURCE}.reason_codes", nba_id, field_path="reason.kind,code",
+            as_of=detail.as_of_date,
         )  # fmt: skip
     b.mark("reason", len(model["reason_codes"]))
 
     for c in model["candidates"]:
-        gates = ", ".join(c["gate_failures"]) or "none"
+        gates = ", ".join(code_label(g) for g in c["gate_failures"]) or "none"
         state = "chosen" if c["chosen"] else ("eligible" if c["eligible"] else "not eligible")
         rank = f"#{c['rank']} " if c.get("rank") is not None else ""
         b.add(
@@ -79,7 +91,7 @@ def read(db: Session, user: User, request: ContextRequest, b: Builder) -> None:
     if resp:
         b.add(
             "response",
-            f"Response: {str(resp['outcome']).replace('_', ' ')} (sent {str(resp['sent_at'])[:10]}"
+            f"Response: {code_label(resp['outcome'])} (sent {str(resp['sent_at'])[:10]}"
             f" by {resp['channel']}).",
             f"{SOURCE}.response", nba_id, _date(resp.get("at") or resp.get("sent_at")),
         )  # fmt: skip

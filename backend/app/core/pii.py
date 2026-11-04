@@ -33,8 +33,8 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import Permission as P
 from app.core.permissions import can
-from app.models import CareManagerPatient, CareRequest, Patient, PatientHcp, User
-from app.models.enums import AccountStatus
+from app.models import CareManagerPatient, CareRequest, HcpConnection, Patient, PatientHcp, User
+from app.models.enums import OPEN_CONNECTION, AccountStatus, ConnectionSource
 
 MASK = "*"
 
@@ -223,7 +223,15 @@ class PatientViewer:
                         CareRequest.status.not_in(FINISHED_CONSULTATION),
                     )
                 )
-                self._hcp = set(team) | set(routed)
+                # A patient who asked this HCP to connect chose to give their name (rule 88).
+                asking = self.db.scalars(
+                    select(HcpConnection.patient_id).where(
+                        HcpConnection.hcp_id == hcp_id,
+                        HcpConnection.source == ConnectionSource.PATIENT_INITIATED,
+                        HcpConnection.status.in_(OPEN_CONNECTION),
+                    )
+                )
+                self._hcp = set(team) | set(routed) | {p for p in asking if p}
         return self._hcp
 
     def sees(self, patient_id: str | None) -> bool:

@@ -93,6 +93,8 @@ def test_admin_has_every_staff_permission_except_content_approval():
     }  # fmt: skip
     # Care management and inviting clinic patients stay with the care manager responsible.
     care = {P.PATIENT_CARE_MANAGE, P.INVITE_PATIENT}
+    # A patient referral is the treating HCP's (Master_Build rule 88), never the administrator's.
+    care |= {P.INVITE_PATIENT_REFERRAL}
     # The administrator handles privacy requests and does not submit their own.
     care |= {P.PRIVACY_REQUEST}
     # The AI Case Brief is a care manager's tool for their own panel (owner decision,
@@ -102,6 +104,7 @@ def test_admin_has_every_staff_permission_except_content_approval():
     # for the administrator; each belongs to the role whose work it describes).
     care |= {
         P.AI_DECISION_TRACE,
+        P.AI_DECISION_TRACE_HCP,
         P.AI_ENGAGEMENT_BRIEF,
         P.AI_QUEUE_BRIEF,
         P.AI_COMPLIANCE_SUMMARY,
