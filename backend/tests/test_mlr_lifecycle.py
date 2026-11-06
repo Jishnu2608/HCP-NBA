@@ -6,7 +6,15 @@ reviewer ownership and a demo reset that keeps governance."""
 from datetime import date
 
 import pytest
-from conftest import REVIEW_CONTEXT, ApiClient, cookie_header, engine_job, new_session, sign_in
+from conftest import (
+    REVIEW_CONTEXT,
+    ApiClient,
+    approve_by_signoffs,
+    cookie_header,
+    engine_job,
+    new_session,
+    sign_in,
+)
 from sqlalchemy import func, select
 
 from app import cycle
@@ -65,6 +73,18 @@ def env():
 
 def call(env, role, method, path, **kw):
     client, _, tokens = env
+    body = kw.get("json") or {}
+    if (
+        path.endswith("/review")
+        and body.get("decision") == "approve"
+        and all(
+            (body.get(d) or {}).get("verdict") == "ok" for d in ("medical", "legal", "regulatory")
+        )
+    ):
+        # A full approval is three sign-offs by different reviewers, this one first (rule 78).
+        rest = {k: v for k, v in body.items() if k != "decision"}
+        cid = path.split("/")[-2]
+        return approve_by_signoffs(client, cid, who=PERSONAS[role], **rest)
     return client.request(method, path, headers=cookie_header(nba_session=tokens[role]), **kw)
 
 
@@ -102,12 +122,19 @@ def test_propose_review_request_changes_revise_approve(env):
 
     # MLR: approval needs all three perspectives; sending back needs feedback for the author.
     review = f"/api/content/{cid}/review"
-    no_views = call(env, "mlr", "POST", review, json={"decision": "approve"})
-    assert code(no_views) == "perspectives_incomplete"
+    # One reviewer never approves alone (rule 78): each discipline is a separate sign-off.
+    alone = call(env, "mlr", "POST", review, json={"decision": "approve"})
+    assert code(alone) == "signoff_required"
+    no_views = call(
+        env, "mlr", "POST", review, json={"decision": "sign_off", "discipline": "legal"}
+    )
+    assert code(no_views) == "perspective_missing"
     no_feedback = call(env, "mlr", "POST", review, json={"decision": "request_changes"})
     assert code(no_feedback) == "feedback_required"
     concern = {**ALL_OK, "legal": {"verdict": "concern", "note": "Benefit wording overstated"}}
-    blocked = call(env, "mlr", "POST", review, json={"decision": "approve", **concern})
+    blocked = call(
+        env, "mlr", "POST", review, json={"decision": "sign_off", "discipline": "legal", **concern}
+    )
     assert code(blocked) == "concern_open"
     sent_back = call(
         env, "mlr", "POST", review,
@@ -161,8 +188,15 @@ def test_propose_review_request_changes_revise_approve(env):
     rows = call(
         env, "mlr", "GET", "/api/audit", params={"entity_id": v2["content_id"], "mine": True}
     ).json()["items"]
-    approved = next(r for r in rows if r["action"] == "content_approved")
-    assert approved["actor_is_you"] and approved["actor_user_id"]
+    # This reviewer's own part is one sign-off; the third sign-off approved it (rule 78).
+    mine = next(r for r in rows if r["action"] == "content_signed_off")
+    assert mine["actor_is_you"] and mine["detail"]["discipline"] == "medical"
+    every = call(env, "mlr", "GET", "/api/audit", params={"entity_id": v2["content_id"]}).json()[
+        "items"
+    ]
+    approved = next(r for r in every if r["action"] == "content_approved")
+    assert approved["actor_user_id"] and not approved["actor_is_you"]
+    assert len(set(approved["detail"]["signed_off_by"].values())) == 3
     assert approved["detail"]["version"] == 2
     assert approved["detail"]["previous_status"] == "pending"
     assert approved["detail"]["resulting_status"] == "approved"

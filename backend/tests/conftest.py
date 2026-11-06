@@ -81,7 +81,15 @@ def login(client, email: str, password: str):
     return client.post("/api/auth/login", json={"email": email, "password": password})
 
 
-REVIEWERS = {"compliance1": "Priya Nair", "compliance2": "Jon Becker"}
+REVIEWERS = {
+    "compliance1": "Priya Nair",
+    "compliance2": "Jon Becker",
+    "compliance3": "Ana Ruiz",
+    "compliance4": "Sam Okafor",
+}
+# A full MLR approval is three sign-offs by different qualified reviewers (rule 78).
+DISCIPLINES = ("medical", "legal", "regulatory")
+SIGNERS = ("compliance1", "compliance2", "compliance3", "compliance4")
 # The MLR review context every submission states (BIZ-06).
 REVIEW_CONTEXT = {
     "purpose": "Synthetic test: help HCPs discuss adherence barriers.",
@@ -209,7 +217,17 @@ def onboard_reviewer(client, username: str) -> dict:
         assert sent.status_code == 201, sent.text
         accepted = accept(client, token_of(sent), name=REVIEWERS.get(username, "Reviewer"))
     assert accepted.status_code == 201, accepted.text
-    return signed_in(verify(client, challenge_of(accepted)))
+    signed = signed_in(verify(client, challenge_of(accepted)))
+    # Test reviewers are qualified for every discipline (an administrator's assignment in the
+    # product; `test_mlr_signoff.py` covers that path).
+    from app.content import qualifications
+    from app.models import MlrQualification
+
+    user = db.scalar(_select(_User).where(_User.email == email))
+    for discipline in qualifications.DISCIPLINES:
+        db.add(MlrQualification(user_id=user.id, discipline=discipline))
+    db.commit()
+    return signed
 
 
 MEDIUM = GenConfig(seed=11, n_patients=900, n_hcps=90, n_reps=6, n_care_managers=3)
@@ -389,3 +407,30 @@ def engine_job(env, response) -> dict:
     job = db.get(Job, response.json()["job"]["id"])
     assert job.status == "succeeded", job.error
     return {"id": job.id, "status": job.status, "result": job.result}
+
+
+def approve_by_signoffs(client, cid, who="compliance1", **extra):
+    """Approves a pending version the only way the product allows (rule 78): a medical, a legal
+    and a regulatory sign-off by three different qualified reviewers. `who` signs first (so a
+    refusal aimed at them, such as four-eyes, comes back as is); the other disciplines go to
+    other test reviewers, skipping one who wrote the version. Returns the last response."""
+    extra = {k: v for k, v in extra.items() if k not in DISCIPLINES}
+    pool = [who] + [r for r in SIGNERS if r != who]
+    last = None
+    for discipline in DISCIPLINES:
+        while pool:
+            signer = pool.pop(0)
+            last = client.post(
+                f"/api/content/{cid}/review",
+                json={"decision": "sign_off", "discipline": discipline,
+                      discipline: {"verdict": "ok", "note": ""}, **extra},
+                headers=auth(client, signer),
+            )  # fmt: skip
+            if last.status_code == 200:
+                break
+            code = (last.json().get("detail") or {}).get("code")
+            if signer == who or code != "four_eyes":
+                return last
+        else:
+            return last
+    return last

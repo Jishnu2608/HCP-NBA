@@ -14,7 +14,7 @@ EXPECTED_TABLES = {
     "summary_snapshot",
     "hcp", "patient", "patient_hcp", "user", "rep_hcp", "care_manager_patient",
     "patient_therapy", "medication_fill", "adherence_snapshot", "consent",
-    "content", "content_review",
+    "content", "content_review", "content_signoff", "mlr_qualification",
     "content_message", "content_message_read", "hcp_task", "care_plan", "care_plan_measure",
     "health_reading", "checkin", "coin_ledger",
     "leaderboard_profile", "engine_cycle", "nba", "nba_candidate",

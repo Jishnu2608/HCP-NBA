@@ -840,6 +840,41 @@ class Content(Base):
     changed_fields: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
 
 
+class MlrQualification(Base):
+    """A Compliance reviewer's qualification to sign off one MLR discipline (medical, legal or
+    regulatory). An assignment recorded by an administrator (`mlr:qualification:manage`); it
+    never changes the account's role. Revoked rows are kept as history."""
+
+    __tablename__ = "mlr_qualification"
+    __table_args__ = (UniqueConstraint("user_id", "discipline"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
+    discipline: Mapped[str] = mapped_column(String(16))
+    granted_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    granted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    revoked_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+
+
+class ContentSignoff(Base):
+    """One discipline's sign-off on one submitted version (Master_Build rule 78). Three different
+    qualified reviewers, none of them an editor of the version, sign medical, legal and
+    regulatory; the third approves the version. A decision on the version (changes requested,
+    rejected) voids the open sign-offs; a resubmission starts again."""
+
+    __tablename__ = "content_signoff"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    content_id: Mapped[str] = mapped_column(ForeignKey("content.content_id"), index=True)
+    content_version: Mapped[int] = mapped_column(Integer)
+    discipline: Mapped[str] = mapped_column(String(16))
+    reviewer_user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    note: Mapped[str | None] = mapped_column(Text)
+    signed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class ContentReview(Base):
     """One MLR decision on one content version."""
 

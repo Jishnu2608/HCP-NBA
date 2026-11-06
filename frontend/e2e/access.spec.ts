@@ -14,15 +14,15 @@ const GUARDED = [
 
 const SIDEBAR: Record<Exclude<Persona, "cm2">, string[]> = {
   admin: ["Dashboard", "All recommendations", "Patients", "HCPs", "Outcomes & learning", "CRM hand-off",
-    "Data & privacy", "Content", "Audit log", "Users & assignments", "Engine", "Data unification",
+    "Data & privacy", "Content", "Audit log", "Territories", "Users & assignments", "Engine", "Data unification",
     "Under the hood", "AI context diagnostics", "Invitations", "Requests"],
   cm: ["Adherence queue", "My patients", "Care requests", "Quality measures", "CRM hand-off",
     "Portal invitations", "Data & privacy", "Approved content"],
   rep: ["HCP queue", "My HCPs", "My HCP work", "CRM hand-off", "Data & privacy", "Content"],
   hcp: ["Inbox", "Medical representative", "My patients", "Profile", "Team", "Data & privacy"],
-  patient: ["My health", "Messages", "Consent & preferences", "Data & privacy"],
+  patient: ["My health", "Messages", "My doctors", "Consent & preferences", "Data & privacy"],
   reviewer: ["Dashboard", "Blocked & held back", "Outcomes & learning", "Team", "Data & privacy",
-    "Content & MLR", "Audit log", "Under the hood"],
+    "Content & MLR", "Products", "Audit log", "Under the hood"],
 };
 
 /** Server routes that must refuse each persona (status 401/403/404), whatever the UI shows. */
@@ -61,7 +61,7 @@ for (const persona of Object.keys(SIDEBAR) as Array<Exclude<Persona, "cm2">>) {
         await page.goto(path);
         const restricted = page.getByRole("heading", { name: "Access restricted" });
         if (!(await restricted.isVisible({ timeout: 0 }).catch(() => false))) {
-          await expect(restricted.or(page.getByRole("heading", { name: "Page not found" }))).toBeVisible();
+          await expect(restricted.or(page.getByRole("heading", { name: "Page not found" })), `${persona} at ${path}`).toBeVisible();
         }
         await expect(page.getByRole("table")).toHaveCount(0);
         refused.push(path);

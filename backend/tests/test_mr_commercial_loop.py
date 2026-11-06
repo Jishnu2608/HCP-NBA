@@ -5,7 +5,15 @@ representative, follow-ups and meetings, richer outcomes, engine signals, reassi
 from datetime import datetime, time, timedelta
 
 import pytest
-from conftest import REVIEW_CONTEXT, ApiClient, cookie_header, engine_job, new_session, sign_in
+from conftest import (
+    REVIEW_CONTEXT,
+    ApiClient,
+    approve_by_signoffs,
+    cookie_header,
+    engine_job,
+    new_session,
+    sign_in,
+)
 from sqlalchemy import select
 
 from app import cycle, pipeline
@@ -47,6 +55,18 @@ def env():
 
 def call(env, role, method, path, **kw):
     client, _, tokens = env
+    body = kw.get("json") or {}
+    if (
+        path.endswith("/review")
+        and body.get("decision") == "approve"
+        and all(
+            (body.get(d) or {}).get("verdict") == "ok" for d in ("medical", "legal", "regulatory")
+        )
+    ):
+        # A full approval is three sign-offs by different reviewers, this one first (rule 78).
+        rest = {k: v for k, v in body.items() if k != "decision"}
+        cid = path.split("/")[-2]
+        return approve_by_signoffs(client, cid, who=PERSONAS[role], **rest)
     return client.request(method, path, headers=cookie_header(nba_session=tokens[role]), **kw)
 
 

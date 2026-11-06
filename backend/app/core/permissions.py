@@ -38,6 +38,9 @@ class Permission(StrEnum):
     CONTENT_READ_APPROVED_HCP = "content:read:approved_hcp"
     CONTENT_READ_APPROVED_PATIENT = "content:read:approved_patient"
     CONTENT_APPROVE = "content:approve"
+    # Record which MLR disciplines (medical, legal, regulatory) a reviewer may sign off: an
+    # assignment, never a role change, and never itself an approval (Master_Build rule 78).
+    MLR_QUALIFICATION_MANAGE = "mlr:qualification:manage"
     # Propose HCP content and revise one's own proposals; the decision stays with MLR.
     CONTENT_PROPOSE = "content:propose"
     # Governance
@@ -187,6 +190,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.INVITE_MEDICAL_REP,
             P.INVITE_CARE_MANAGER,
             P.INVITE_COMPLIANCE,
+            P.MLR_QUALIFICATION_MANAGE,
             P.INVITATION_READ_ALL,
             P.PRIVACY_SELF,
             P.PRIVACY_MANAGE,

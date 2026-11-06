@@ -638,9 +638,10 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
   const [comment, setComment] = useState("");
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const decide = useMutation({
-    mutationFn: (v: { decision: string; take_over?: boolean }) =>
+    mutationFn: (v: { decision: string; take_over?: boolean; discipline?: string }) =>
       post(`/content/${c.content_id}/review`, {
         decision: v.decision,
+        discipline: v.discipline ?? null,
         expected_status: c.mlr_status,
         expected_version: c.version,
         take_over: Boolean(v.take_over),
@@ -662,9 +663,12 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
   const owner = c.review_owner_user_id;
   const ownedByOther = c.mlr_status === "pending" && owner && owner !== user?.id;
   const pending = c.mlr_status === "pending";
-  const allOk = PERSPECTIVES.every((p) => views[p.key]?.verdict === "ok");
+  // Approval is three sign-offs by three different qualified reviewers (one per discipline).
+  const signoff = c.signoff as { signed: Json[]; mine: string[]; can_sign: string[] } | null;
+  const signedBy: Record<string, Json> = Object.fromEntries((signoff?.signed ?? []).map((s) => [s.discipline, s]));
+  const signedCount = Object.keys(signedBy).length;
   return (
-    <Card title={pending ? "Your review" : "Approved material"} description={pending ? "Record each perspective, then decide. The author reads the feedback, not the internal note." : "Withdraw it if it must stop, or ask the author for a new version while it stays in use."}>
+    <Card title={pending ? "Your review" : "Approved material"} description={pending ? "Medical, legal and regulatory each need a sign-off by a different qualified reviewer; the third sign-off approves this version. A concern is sent back with Request changes or Reject. The author reads the feedback, not the internal note." : "Withdraw it if it must stop, or ask the author for a new version while it stays in use."}>
       {pending && !owner && (
         <Alert tone="info" className="mb-4" title="Not yet started">
           <Button size="sm" variant="secondary" busy={claim.isPending} onClick={() => claim.mutate(false)}>
@@ -680,7 +684,7 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
       <ErrorNote error={decide.error ?? claim.error} className="mb-4" />
       {pending && c.four_eyes && (
         <Alert tone="info" className="mb-4" title="You wrote this version">
-          Another reviewer must approve it (four-eyes). You can still request changes or reject it.
+          Other reviewers must sign it off (four-eyes). You can still request changes or reject it.
         </Alert>
       )}
       {pending && c.revision?.kind === "possibly_minor" && (
@@ -706,9 +710,18 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
       {pending && (
         <div className="space-y-4">
           {PERSPECTIVES.map((p) => (
-            <fieldset key={p.key} className="rounded-xl border border-line p-4">
+            <fieldset key={p.key} className="rounded-xl border border-line p-4" data-discipline={p.key}>
               <legend className="px-1 text-sm font-semibold text-ink">{p.label} review</legend>
               <p className="text-[13px] text-ink-subtle">{p.hint}</p>
+              {signedBy[p.key] ? (
+                <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink">
+                  <Badge tone="ok" icon={<CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}>Signed off</Badge>
+                  by {signedBy[p.key].reviewer_name ?? `Reviewer #${signedBy[p.key].reviewer_user_id}`}
+                  {signedBy[p.key].reviewer_user_id === user?.id ? " (you)" : ""} · {fmtDateTime(signedBy[p.key].signed_at)}
+                  {signedBy[p.key].note ? <span className="text-ink-muted">: {signedBy[p.key].note}</span> : null}
+                </p>
+              ) : (
+              <>
               <div className="mt-2 flex flex-wrap gap-4 text-sm">
                 {(["ok", "concern"] as const).map((v) => (
                   <label key={v} className="inline-flex items-center gap-2">
@@ -729,6 +742,26 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
                 maxLength={1000}
                 onChange={(e) => setViews((x) => ({ ...x, [p.key]: { verdict: x[p.key]?.verdict ?? "concern", note: e.target.value } }))}
               />
+              {allowed.includes("sign_off") && signoff?.can_sign.includes(p.key) ? (
+                <Button
+                  className="mt-3"
+                  size="sm"
+                  variant="primary"
+                  disabled={views[p.key]?.verdict !== "ok"}
+                  busy={decide.isPending}
+                  onClick={() => decide.mutate({ decision: "sign_off", discipline: p.key })}
+                >
+                  <CheckCircle2 className="h-4 w-4" aria-hidden /> Sign off {p.label.toLowerCase()} review
+                </Button>
+              ) : (
+                <p className="mt-2 text-[13px] text-ink-subtle">
+                  {signoff?.mine.includes(p.key)
+                    ? "You can sign off one discipline of a version; another qualified reviewer signs this one."
+                    : `A reviewer qualified in ${p.label.toLowerCase()} review signs this off.`}
+                </p>
+              )}
+              </>
+              )}
             </fieldset>
           ))}
         </div>
@@ -743,11 +776,6 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
       />
       <TextArea className="mt-4" label="Internal note (Compliance only, optional)" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
       <div className="mt-4 flex flex-wrap gap-2">
-        {allowed.includes("approve") && (
-          <Button variant="primary" disabled={!allOk} busy={decide.isPending} onClick={() => decide.mutate({ decision: "approve", take_over: Boolean(ownedByOther) })}>
-            <CheckCircle2 className="h-4 w-4" aria-hidden /> Approve version {c.version}
-          </Button>
-        )}
         {allowed.includes("request_changes") && (
           <Button variant="secondary" disabled={!feedback.trim()} busy={decide.isPending} onClick={() => decide.mutate({ decision: "request_changes", take_over: Boolean(ownedByOther) })}>
             <Undo2 className="h-4 w-4" aria-hidden /> Request changes
@@ -784,8 +812,10 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
       )}
       <div>
       </div>
-      {pending && !allOk && (
-        <p className="mt-2 text-[13px] text-ink-subtle">Approval needs all three perspectives recorded with no concern.</p>
+      {pending && (
+        <p className="mt-2 text-[13px] text-ink-subtle">
+          Signed off: {signedCount} of 3. Version {c.version} is approved when medical, legal and regulatory are each signed off by a different reviewer.
+        </p>
       )}
     </Card>
   );

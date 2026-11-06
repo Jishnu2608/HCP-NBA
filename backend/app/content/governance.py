@@ -61,6 +61,7 @@ from app.models import (
     ContentMessage,
     ContentMessageRead,
     ContentReview,
+    ContentSignoff,
     Hcp,
     HcpSpecialty,
     Interaction,
@@ -119,6 +120,8 @@ DECISION_STATUS = {
     "withdraw": MlrStatus.WITHDRAWN,
     "request_revision": MlrStatus.APPROVED,  # stays deliverable until a new version is approved
     "confirm_minor": MlrStatus.APPROVED,
+    # One discipline's sign-off; the third (medical, legal, regulatory) approves the version.
+    "sign_off": MlrStatus.PENDING,
 }
 DECISION_AUDIT = {
     "approve": "content_approved",
@@ -695,6 +698,92 @@ def _perspective(raw: Any, name: str) -> dict | None:
     return {"verdict": verdict, "note": note}
 
 
+def open_signoffs(db: Session, c: Content) -> list[ContentSignoff]:
+    """The sign-offs that count for this version now (not voided by a later decision)."""
+    return list(
+        db.scalars(
+            select(ContentSignoff)
+            .where(
+                ContentSignoff.content_id == c.content_id,
+                ContentSignoff.content_version == c.version,
+                ContentSignoff.voided_at.is_(None),
+            )
+            .order_by(ContentSignoff.id)
+        )
+    )
+
+
+def void_signoffs(db: Session, c: Content) -> None:
+    now = utcnow()
+    for s in open_signoffs(db, c):
+        s.voided_at = now
+
+
+def _sign_off(
+    db: Session, reviewer: User, c: Content, discipline: str | None, raw_views: tuple
+) -> tuple | None:
+    """Records one discipline's sign-off. Three different qualified reviewers, none of whom
+    edited the version, sign medical, legal and regulatory; a concern is never a sign-off (it
+    is a request for changes or a rejection). Returns the three views once all are signed."""
+    from app.content import qualifications
+
+    if discipline not in PERSPECTIVES:
+        raise error("invalid_field", "Choose the medical, legal or regulatory sign-off.", 422)
+    name = qualifications.LABEL[discipline]
+    if not qualifications.qualified(db, reviewer, discipline):
+        raise error(
+            "not_qualified", f"You are not qualified to sign off the {name.lower()} review.", 403
+        )
+    if wrote(reviewer, c):
+        raise error("four_eyes", f"You wrote {label(c)}, so other reviewers must sign it off.", 403)
+    view = _perspective(dict(zip(PERSPECTIVES, raw_views, strict=True))[discipline], discipline)
+    if view is None:
+        raise error(
+            "perspective_missing", f"Record the {name.lower()} review before signing it off.", 422
+        )
+    if view["verdict"] != "ok":
+        raise error(
+            "concern_open",
+            f"A {name.lower()} concern is not a sign-off: request changes or reject instead.",
+            422,
+        )
+    signed = open_signoffs(db, c)
+    if any(s.discipline == discipline for s in signed):
+        raise error("already_signed", f"The {name.lower()} review of {label(c)} is signed off.")
+    mine = next((s for s in signed if s.reviewer_user_id == reviewer.id), None)
+    if mine is not None:
+        raise error(
+            "one_discipline_per_reviewer",
+            f"You signed off the {mine.discipline} review of {label(c)}; another reviewer signs "
+            f"the {name.lower()} review.",
+            403,
+        )
+    # The version must be approvable before anyone signs it, so sign-offs never collect on
+    # material that cannot pass.
+    missing = missing_for_review(c)
+    if missing:
+        raise error(
+            "incomplete_submission",
+            "This version cannot be approved without " + ", ".join(missing) + ".",
+            422,
+        )
+    _promotable(db, c)
+    _check_evidence(db, c)
+    attachments.verify_all(db, c)
+    row = ContentSignoff(
+        content_id=c.content_id, content_version=c.version, discipline=discipline,
+        reviewer_user_id=reviewer.id, note=view["note"] or None,
+    )  # fmt: skip
+    db.add(row)
+    db.flush()
+    _audit(db, reviewer, "content_signed_off", c, c.mlr_status, discipline=discipline)
+    signed.append(row)
+    if {s.discipline for s in signed} != set(PERSPECTIVES):
+        return None
+    by = {s.discipline: s for s in signed}
+    return tuple({"verdict": "ok", "note": by[d].note or ""} for d in PERSPECTIVES)
+
+
 def expire_open_recommendations(
     db: Session, c: Content, reason: str, user: User | None = None, *, withdrawn: bool = False
 ) -> list[int]:
@@ -713,7 +802,7 @@ def expire_open_recommendations(
 
 def _refusal(c: Content, decision: str) -> HTTPException:
     s = c.mlr_status
-    if s == MlrStatus.APPROVED and decision == "approve":
+    if s == MlrStatus.APPROVED and decision in ("approve", "sign_off"):
         if is_expired(c):
             return error(
                 "expired_needs_revision",
@@ -739,8 +828,9 @@ def _refusal(c: Content, decision: str) -> HTTPException:
     return error("invalid_decision", f"This decision does not apply to {label(c)} now.")
 
 
+# A full approval is never one decision: it is three sign-offs by different people (rule 78).
 ALLOWED = {
-    MlrStatus.PENDING: ("approve", "confirm_minor", "request_changes", "reject"),
+    MlrStatus.PENDING: ("sign_off", "confirm_minor", "request_changes", "reject"),
     MlrStatus.APPROVED: ("withdraw", "request_revision"),
 }
 
@@ -759,7 +849,17 @@ def decide(
     feedback: str | None = None,
     comment: str | None = None,
     take_over: bool = False,
-) -> ContentReview:
+    discipline: str | None = None,
+) -> ContentReview | None:
+    """A reviewer's decision on a version. `sign_off` records one discipline and returns None
+    until the third discipline is signed, which approves the version (the returned review)."""
+    if decision == "approve":
+        raise error(
+            "signoff_required",
+            "Approval needs a medical, a legal and a regulatory sign-off by three different "
+            "qualified reviewers. Sign off your discipline instead.",
+            422,
+        )
     if decision not in DECISION_STATUS:
         raise error("invalid_field", "Unknown decision.", 422)
     # Re-read the version under a row lock (PostgreSQL: SELECT ... FOR UPDATE; SQLite has a
@@ -778,8 +878,20 @@ def decide(
         )
     if decision not in ALLOWED.get(c.mlr_status, ()):
         raise _refusal(c, decision)
+    by_signoff = decision == "sign_off"
+    if by_signoff:
+        views_signed = _sign_off(db, reviewer, c, discipline, (medical, legal, regulatory))
+        if views_signed is None:
+            return None
+        # The third sign-off: the version is approved with the three recorded views.
+        decision = "approve"
+        medical, legal, regulatory = views_signed
     owner = c.review_owner_user_id
-    if c.mlr_status == MlrStatus.PENDING and owner not in (None, reviewer.id):
+    if (
+        c.mlr_status == MlrStatus.PENDING
+        and owner not in (None, reviewer.id)
+        and not by_signoff  # sign-offs are by three people by design
+    ):
         if not take_over:
             raise error(
                 "review_owned",
@@ -864,6 +976,11 @@ def decide(
     previous = c.mlr_status
     today = clock.get_today(db)
     extra: dict[str, Any] = {}
+    if by_signoff:
+        extra["signed_off_by"] = {s.discipline: s.reviewer_user_id for s in open_signoffs(db, c)}
+    else:
+        # Any other decision ends this round: open sign-offs no longer count.
+        void_signoffs(db, c)
     if decision in ("approve", "confirm_minor"):
         c.mlr_status = MlrStatus.APPROVED
         c.effective_date = today

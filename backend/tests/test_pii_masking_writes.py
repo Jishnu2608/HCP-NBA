@@ -145,6 +145,7 @@ WRITE_ROUTES = {
     "DELETE /api/content/{content_id}/attachments/{attachment_id}",
     "PUT /api/admin/users/{user_id}/assignments",
     "PUT /api/admin/users/{user_id}/specialties",
+    "PUT /api/admin/users/{user_id}/mlr-qualifications",
     "PATCH /api/admin/users/{user_id}/status",
     "POST /api/ai/diagnostics/aggregate",
     "POST /api/ai/diagnostics/context",

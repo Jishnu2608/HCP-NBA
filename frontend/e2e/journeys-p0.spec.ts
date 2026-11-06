@@ -1,8 +1,9 @@
 // P0 — Core journeys (plan area B): sign-in, the review queue, the patient list and masking, and
 // MLR separation of duties. J3 (reviewer invitation) runs in auth.setup.ts; the demo reset (J9)
 // runs last, in zz-destructive-reset.spec.ts, because it ends every session.
-import { test, expect } from "./fixtures";
-import { account, signIn } from "./support";
+import path from "node:path";
+import { AUTH_DIR, test, expect } from "./fixtures";
+import { account, credentials, signIn } from "./support";
 
 test.describe("J1 sign-in and sign-out", () => {
   test("a wrong password shows one generic message and no session", async ({ page }) => {
@@ -107,12 +108,12 @@ test.describe("J8 MLR separation of duties", () => {
     test.skip(!pending, "no pending content in the seeded data");
     const mlr = await as("reviewer");
     await mlr.goto(`/content/${pending.content_id}`);
-    await expect(mlr.getByRole("button", { name: /^approve version/i })).toBeVisible();
+    await expect(mlr.getByRole("button", { name: /^sign off medical review/i })).toBeVisible();
 
     const admin = await as("admin");
     await admin.goto(`/content/${pending.content_id}`);
     await expect(admin.getByRole("heading").first()).toBeVisible();
-    await expect(admin.getByRole("button", { name: /^approve version/i })).toHaveCount(0);
+    await expect(admin.getByRole("button", { name: /^sign off/i })).toHaveCount(0);
     const forced = await (await api("admin")).post(`/api/content/${pending.content_id}/review`, {
       data: {
         decision: "approve",
@@ -124,29 +125,40 @@ test.describe("J8 MLR separation of duties", () => {
     expect(forced.status(), "admin approval must be refused by the server").toBe(403);
   });
 
-  test("a reviewer approves a pending item with all three perspectives", async ({ as, api }) => {
+  // Rule 78: three different qualified reviewers sign medical, legal and regulatory; the third
+  // sign-off approves the version. No reviewer can approve alone.
+  test("three reviewers sign off medical, legal and regulatory and the version is approved", async ({ api, browser }) => {
     const reviewer = await api("reviewer");
     const all = await (await reviewer.get("/api/content")).json();
     const items = Array.isArray(all) ? all : all.items;
     const pending = items.filter((c: { mlr_status?: string; status?: string }) => (c.mlr_status ?? c.status) === "pending");
     test.skip(pending.length === 0, "no pending content in the seeded data");
     const target = pending[pending.length - 1];
-    const page = await as("reviewer");
-    await page.goto(`/content/${target.content_id}`);
-    const approve = page.getByRole("button", { name: /^approve version/i });
-    await expect(approve).toBeDisabled();
-    for (const group of await page.getByRole("group").filter({ hasText: /review$/ }).all()) {
-      await group.getByRole("radio", { name: "No concern" }).check();
+    const signers: Array<[string, "medical" | "legal" | "regulatory"]> = [
+      ["reviewer", "medical"],
+      ["reviewer2", "legal"],
+      ["reviewer3", "regulatory"],
+    ];
+    for (const [who, discipline] of signers) {
+      const context = await browser.newContext({ storageState: path.join(AUTH_DIR, `${who}.json`), baseURL: credentials().base_url });
+      const page = await context.newPage();
+      await page.goto(`/content/${target.content_id}`);
+      await expect(page.getByRole("button", { name: /^approve version/i })).toHaveCount(0);
+      const box = page.locator(`fieldset[data-discipline="${discipline}"]`);
+      const sign = box.getByRole("button", { name: new RegExp(`^sign off ${discipline} review`, "i") });
+      await expect(sign).toBeDisabled();
+      await box.getByRole("radio", { name: "No concern" }).check();
+      await expect(sign).toBeEnabled();
+      // Wait for the sign-off itself to be saved before moving on.
+      const [saved] = await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith(`/api/content/${target.content_id}/review`) && r.request().method() === "POST"),
+        sign.click(),
+      ]);
+      expect(saved.status(), await saved.text()).toBe(200);
+      if (discipline === "regulatory") await expect(page.getByText(/MLR approved/i).first()).toBeVisible();
+      else await expect(box.getByText(/Signed off/)).toBeVisible();
+      await context.close();
     }
-    for (const radio of await page.getByRole("radio", { name: "No concern" }).all()) await radio.check();
-    await expect(approve).toBeEnabled();
-    // Wait for the decision itself to be saved before reading it back.
-    const [decision] = await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith(`/api/content/${target.content_id}/review`) && r.request().method() === "POST"),
-      approve.click(),
-    ]);
-    expect(decision.status(), await decision.text()).toBe(200);
-    await expect(page.getByText(/MLR approved/i).first()).toBeVisible();
     const after = await (await reviewer.get(`/api/content/${target.content_id}`)).json();
     expect(after.mlr_status ?? after.status).toBe("approved");
   });

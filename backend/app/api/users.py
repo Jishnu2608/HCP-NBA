@@ -22,6 +22,7 @@ from app.auth.service import seeded_reviewer
 from app.auth.sessions import sessions
 from app.clinical import activity, care, records
 from app.clinical import hcps as hcp_records
+from app.content import qualifications
 from app.core import age, jurisdiction, pii, search
 from app.core.db import get_db
 from app.core.permissions import Permission, can, permissions_for
@@ -40,6 +41,7 @@ from app.services import serializers as out
 router = APIRouter(prefix="/api/admin/users", tags=["users"])
 
 manager = require_permission(Permission.USER_MANAGE)
+qualifier = require_permission(Permission.MLR_QUALIFICATION_MANAGE)
 deleter = require_permission(Permission.USER_DELETE)
 
 
@@ -119,6 +121,9 @@ def _detail(db: Session, user: User) -> dict:
     result["lineage"] = _lineage(db, user)
     result["professionally_verified_at"] = user.professionally_verified_at
     result["permissions"] = sorted(permissions_for(user.role))
+    if can(user, Permission.CONTENT_APPROVE):
+        # MLR disciplines this reviewer may sign off (rule 78).
+        result["mlr_disciplines"] = qualifications.disciplines_of(db, user.id)
     kind = result["assignment"]["kind"]
     if kind == PATIENTS:
         ids = assignments.patient_ids(db, user)
@@ -424,6 +429,28 @@ def delete_account(
     result = erasure.erase_patient(db, admin, user, body.confirm, body.privacy_request_id)
     db.commit()
     return result
+
+
+class MlrDisciplinesBody(StrictBody):
+    disciplines: list[Literal["medical", "legal", "regulatory"]] = Field(max_length=3)
+
+
+@router.put("/{user_id}/mlr-qualifications")
+def set_mlr_qualifications(
+    user_id: int,
+    body: MlrDisciplinesBody,
+    admin: User = Depends(qualifier),
+    db: Session = Depends(get_db),
+) -> dict:
+    """An administrator records which MLR disciplines a reviewer may sign off. An assignment:
+    the role is unchanged, and it approves nothing (Master_Build rule 78)."""
+    user = _get(db, user_id)
+    try:
+        qualifications.set_disciplines(db, admin, user, list(dict.fromkeys(body.disciplines)))
+    except qualifications.QualificationError as exc:
+        raise AuthError(409, exc.code, str(exc)) from None
+    db.commit()
+    return _detail(db, user)
 
 
 @router.put("/{user_id}/specialties")

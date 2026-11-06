@@ -9,7 +9,7 @@ to HCPs or other representatives."""
 import json
 
 import pytest
-from conftest import REVIEW_CONTEXT, ApiClient, auth, new_session
+from conftest import REVIEW_CONTEXT, ApiClient, approve_by_signoffs, auth, new_session
 from sqlalchemy import select
 
 from app import cycle
@@ -73,11 +73,8 @@ def link(client, who, cid, evidence: list[list[int]]):
 
 
 def approve(client, cid):
-    return client.post(
-        f"/api/content/{cid}/review",
-        json={"decision": "approve", "take_over": True, **ALL_OK},
-        headers=auth(client, "compliance1"),
-    )
+    # A full approval: three sign-offs by different reviewers (rule 78).
+    return approve_by_signoffs(client, cid, take_over=True)
 
 
 def drafted_with_evidence(client, rep) -> tuple[str, dict, dict]:

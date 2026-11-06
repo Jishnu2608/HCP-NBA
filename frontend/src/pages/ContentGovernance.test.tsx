@@ -65,3 +65,37 @@ it("tells the reviewer who wrote the version that another reviewer must approve 
   expect(screen.queryByRole("button", { name: /Approve version/ })).toBeNull();
   expect(screen.getByRole("button", { name: /Request changes/ })).toBeTruthy();
 });
+
+// Separate medical, legal and regulatory sign-off (rule 78): one discipline per reviewer, and no
+// single "Approve" control.
+it("signs off one discipline and shows who signed the others", async () => {
+  show(
+    pending({
+      actions: { decide: ["sign_off", "request_changes", "reject"] },
+      signoff: {
+        signed: [{ discipline: "medical", reviewer_user_id: 4, reviewer_name: "Priya Nair", signed_at: "2026-11-04T10:00:00Z", note: null }],
+        mine: ["legal", "regulatory"],
+        can_sign: ["legal", "regulatory"],
+      },
+    }),
+  );
+  expect(screen.queryByRole("button", { name: /Approve version/ })).toBeNull();
+  expect(screen.getByText(/Priya Nair/)).toBeTruthy();
+  expect(screen.getByText(/Signed off: 1 of 3/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Sign off medical review/ })).toBeNull();
+  const legal = screen.getByRole("button", { name: /Sign off legal review/ });
+  expect((legal as HTMLButtonElement).disabled).toBe(true);
+  const fieldset = legal.closest("fieldset") as HTMLElement;
+  await userEvent.click(fieldset.querySelector('input[type="radio"]') as HTMLElement);
+  await userEvent.click(legal);
+  await waitFor(() =>
+    expect(posted.some((p) => p.body.decision === "sign_off" && p.body.discipline === "legal")).toBe(true),
+  );
+});
+
+it("offers no sign-off in a discipline the reviewer is not qualified for", () => {
+  show(pending({ actions: { decide: ["sign_off", "request_changes", "reject"] }, signoff: { signed: [], mine: ["medical"], can_sign: ["medical"] } }));
+  expect(screen.getByRole("button", { name: /Sign off medical review/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Sign off legal review/ })).toBeNull();
+  expect(screen.getAllByText(/qualified in (legal|regulatory) review signs this off/)).toHaveLength(2);
+});

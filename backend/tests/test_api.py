@@ -4,6 +4,7 @@ import pytest
 from conftest import (
     DEMO_PASSWORD,
     ApiClient,
+    approve_by_signoffs,
     cookie_header,
     engine_job,
     login,
@@ -352,11 +353,14 @@ def test_mlr_approval_by_compliance_then_cycle_uses_the_content(env):
         if c["content_id"] == pending.content_id
     )
     assert not before["usable"]
-    done = call(
+    # One reviewer can no longer approve alone (rule 78): three sign-offs by three people.
+    alone = call(
         env, "compliance", "POST", f"/api/content/{pending.content_id}/review",
         json={"decision": "approve", "comment": "Claims verified", **ALL_OK},
     )  # fmt: skip
-    assert done.status_code == 200 and done.json()["usable"]
+    assert alone.status_code == 422 and alone.json()["detail"]["code"] == "signoff_required"
+    done = approve_by_signoffs(env[0], pending.content_id, comment="Claims verified")
+    assert done.status_code == 200 and done.json()["usable"], done.text
     engine_job(env, call(env, "admin", "POST", "/api/admin/cycle"))
     rep_content = {c["content_id"] for c in call(env, "rep", "GET", "/api/content").json()}
     assert pending.content_id in rep_content
@@ -364,11 +368,13 @@ def test_mlr_approval_by_compliance_then_cycle_uses_the_content(env):
         env, "compliance", "GET", "/api/audit", params={"action": "content_approved"}
     ).json()
     assert actions["items"][0]["actor"] == "[email]"  # masked for Compliance
-    assert actions["items"][0]["actor_is_you"] and actions["items"][0]["detail"]["version"] == 2
+    # The third sign-off approved it; the audit names who signed each discipline.
+    assert actions["items"][0]["detail"]["version"] == 2
+    assert set(actions["items"][0]["detail"]["signed_off_by"]) == {"medical", "legal", "regulatory"}
     rejected = db.scalar(select(Content).where(Content.mlr_status == "rejected"))
     again = call(
         env, "compliance", "POST", f"/api/content/{rejected.content_id}/review",
-        json={"decision": "approve", **ALL_OK},
+        json={"decision": "sign_off", "discipline": "medical", **ALL_OK},
     )  # fmt: skip
     assert again.status_code == 409 and again.json()["detail"]["code"] == "rejected_final"
 

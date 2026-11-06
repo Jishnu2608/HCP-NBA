@@ -258,6 +258,55 @@ function AssignmentEditor({ account }: { account: Json }) {
   );
 }
 
+const MLR_DISCIPLINES = [
+  { key: "medical", label: "Medical" },
+  { key: "legal", label: "Legal" },
+  { key: "regulatory", label: "Regulatory" },
+] as const;
+
+/** The MLR disciplines a reviewer may sign off: an assignment, never a role change (rule 78). */
+function MlrQualificationEditor({ account }: { account: Json }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const current: string[] = account.mlr_disciplines ?? [];
+  const [value, setValue] = useState<string[]>(current);
+  useEffect(() => setValue(current), [account.id, current.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = useMutation({
+    mutationFn: () => put(`/admin/users/${account.id}/mlr-qualifications`, { disciplines: value }),
+    onSuccess: () => {
+      toast("MLR qualifications saved.");
+      void client.invalidateQueries({ queryKey: ["users"] });
+    },
+  });
+  const changed = [...value].sort().join("|") !== [...current].sort().join("|");
+  return (
+    <section className="border-t border-line pt-5">
+      <h3 className="mb-1 text-sm font-semibold text-ink">MLR sign-off qualifications</h3>
+      <p className="mb-3 text-[13px] text-ink-subtle">
+        The disciplines this reviewer may sign off. Approving a version takes a medical, a legal and a regulatory sign-off
+        by three different reviewers. This does not change the account&apos;s role and approves nothing by itself.
+      </p>
+      <fieldset className="flex flex-wrap gap-4 text-sm">
+        <legend className="sr-only">MLR disciplines</legend>
+        {MLR_DISCIPLINES.map((d) => (
+          <label key={d.key} className="inline-flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={value.includes(d.key)}
+              onChange={(e) => setValue((v) => (e.target.checked ? [...v, d.key] : v.filter((x) => x !== d.key)))}
+            />
+            {d.label}
+          </label>
+        ))}
+      </fieldset>
+      <ErrorNote error={save.error} className="mt-3" />
+      <Button className="mt-3" variant="primary" disabled={!changed} busy={save.isPending} onClick={() => save.mutate()}>
+        Save qualifications
+      </Button>
+    </section>
+  );
+}
+
 /** An HCP's specialties: set here by an administrator only (0..n from the controlled list). */
 function SpecialtyEditor({ account }: { account: Json }) {
   const client = useQueryClient();
@@ -436,6 +485,7 @@ export function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => v
       </section>
 
       {a.hcp && <SpecialtyEditor account={a} />}
+      {a.mlr_disciplines !== undefined && can(P.MLR_QUALIFICATION_MANAGE) && <MlrQualificationEditor account={a} />}
 
       <section className="border-t border-line pt-5">
         <h3 className="mb-2 text-sm font-semibold text-ink">Assignments</h3>

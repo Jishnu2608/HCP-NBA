@@ -87,8 +87,17 @@ class Perspective(StrictBody):
 
 class ReviewBody(StrictBody):
     decision: Literal[
-        "approve", "confirm_minor", "request_changes", "reject", "withdraw", "request_revision"
+        "approve",
+        "sign_off",
+        "confirm_minor",
+        "request_changes",
+        "reject",
+        "withdraw",
+        "request_revision",
     ]
+    # The discipline a `sign_off` records; its view (verdict OK, optional note) is in the
+    # matching perspective field.
+    discipline: Literal["medical", "legal", "regulatory"] | None = None
     expected_status: str | None = None
     expected_version: int | None = None
     medical: Perspective | None = None
@@ -408,7 +417,10 @@ def content_detail(
     # Four-eyes: a reviewer who wrote this version cannot approve it in any form.
     four_eyes = reviewer and gov.wrote(user, c)
     if four_eyes:
-        allowed = [d for d in allowed if d not in ("approve", "confirm_minor")]
+        allowed = [d for d in allowed if d not in ("sign_off", "confirm_minor")]
+    signoff = _signoff_out(db, user, c) if reviewer and c.mlr_status == "pending" else None
+    if signoff is not None and not signoff["can_sign"]:
+        allowed = [d for d in allowed if d != "sign_off"]
     open_version = next((v for v in lineage if v.mlr_status in gov.OPEN), None)
     links = files.supports(db, c.content_id)
     result = {
@@ -431,6 +443,8 @@ def content_detail(
         if involved and c.previous_id
         else None,
         "four_eyes": bool(four_eyes),
+        # Medical, legal and regulatory sign-offs of this version so far (rule 78).
+        "signoff": signoff,
         "versions": [
             {
                 "content_id": v.content_id,
@@ -549,6 +563,33 @@ def claim_review(
     c = _reviewable(db, content_id)
     gov.claim_review(db, user, c, take_over=body.take_over)
     return _done(db, user, c)
+
+
+def _signoff_out(db: Session, user: User, c: Content) -> dict:
+    """The sign-off state of a pending version for a reviewer: who signed which discipline,
+    the disciplines this reviewer is qualified for, and which they may sign now."""
+    from app.content import qualifications
+
+    signed = gov.open_signoffs(db, c)
+    names = _names(db, {s.reviewer_user_id for s in signed})
+    mine = qualifications.disciplines_of(db, user.id)
+    done = {s.discipline for s in signed}
+    signed_one = any(s.reviewer_user_id == user.id for s in signed)
+    can_sign = [] if gov.wrote(user, c) or signed_one else [d for d in mine if d not in done]
+    return {
+        "signed": [
+            {
+                "discipline": s.discipline,
+                "reviewer_user_id": s.reviewer_user_id,
+                "reviewer_name": names.get(s.reviewer_user_id),
+                "signed_at": s.signed_at,
+                "note": s.note,
+            }
+            for s in signed
+        ],
+        "mine": mine,
+        "can_sign": can_sign,
+    }
 
 
 @router.post("/{content_id}/review")

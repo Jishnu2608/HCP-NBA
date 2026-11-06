@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test as setup, expect } from "@playwright/test";
+import type { Browser } from "@playwright/test";
 import { AUTH_DIR, EXPECTED, PERSONAS, authFile, devCode, enterCode, tickAll } from "./fixtures";
 import type { Persona } from "./fixtures";
 import { credentials, signIn } from "./support";
@@ -59,15 +60,15 @@ setup("reviewer accepts the invitation in the browser (J3)", async ({ page }) =>
   await page.context().storageState({ path: authFile("reviewer") });
 });
 
-// A second reviewer (BIZ-12 four-eyes): invited by the first reviewer, as the product requires
-// (the administrator cannot invite reviewers), and onboarded in the browser. Saved apart from
-// the personas so the per-persona sweeps are unchanged.
-setup("first reviewer invites a second reviewer (four-eyes)", async ({ browser }) => {
+// Further reviewers (BIZ-12 four-eyes; rule 78 needs three for an approval): invited by the
+// first reviewer, as the product requires (the administrator cannot invite reviewers), and
+// onboarded in the browser. Saved apart from the personas so the per-persona sweeps are unchanged.
+async function inviteReviewer(browser: Browser, email: string, password: string, name: string, file: string) {
   const c = credentials();
   const inviter = await browser.newContext({ baseURL: c.base_url, storageState: authFile("reviewer") });
   const csrf = (await inviter.cookies()).find((k) => k.name === "nba_csrf")?.value ?? "";
   const sent = await inviter.request.post("/api/invitations", {
-    data: { email: c.reviewer2_email, role: "compliance" },
+    data: { email, role: "compliance" },
     headers: { "X-CSRF-Token": csrf },
   });
   expect(sent.status()).toBe(201);
@@ -76,10 +77,10 @@ setup("first reviewer invites a second reviewer (four-eyes)", async ({ browser }
   const context = await browser.newContext({ baseURL: c.base_url });
   const page = await context.newPage();
   await page.goto(new URL(link).pathname);
-  await page.getByLabel("Full name").fill("Sam Second-Reviewer");
+  await page.getByLabel("Full name").fill(name);
   await page.getByLabel("Date of birth").fill("1986-07-08");
-  await page.getByLabel(/^password/i).fill(c.reviewer2_password);
-  await page.getByLabel(/^confirm password/i).fill(c.reviewer2_password);
+  await page.getByLabel(/^password/i).fill(password);
+  await page.getByLabel(/^confirm password/i).fill(password);
   await page.getByLabel(/country of residence/i).selectOption("US");
   await page.getByLabel(/^state/i).selectOption({ index: 1 });
   await tickAll(page);
@@ -88,6 +89,37 @@ setup("first reviewer invites a second reviewer (four-eyes)", async ({ browser }
   await page.getByRole("button", { name: /verify and continue/i }).click();
   await acceptTermsIfAsked(page);
   await expect(page).toHaveURL(/\/content$/);
-  await context.storageState({ path: path.join(AUTH_DIR, "reviewer2.json") });
+  await context.storageState({ path: path.join(AUTH_DIR, file) });
   await context.close();
+}
+
+setup("first reviewer invites a second reviewer (four-eyes)", async ({ browser }) => {
+  const c = credentials();
+  await inviteReviewer(browser, c.reviewer2_email, c.reviewer2_password, "Sam Second-Reviewer", "reviewer2.json");
+});
+
+setup("first reviewer invites a third reviewer (three sign-offs)", async ({ browser }) => {
+  const c = credentials();
+  await inviteReviewer(browser, c.reviewer3_email, c.reviewer3_password, "Tara Third-Reviewer", "reviewer3.json");
+});
+
+// Approval is a medical, a legal and a regulatory sign-off by three different reviewers (rule
+// 78). An invited reviewer holds no qualification until an administrator records one: the
+// administrator qualifies each reviewer here, through the same API as the Users page.
+setup("administrator records the reviewers' MLR qualifications", async ({ browser }) => {
+  const c = credentials();
+  const admin = await browser.newContext({ baseURL: c.base_url, storageState: authFile("admin") });
+  const csrf = (await admin.cookies()).find((k) => k.name === "nba_csrf")?.value ?? "";
+  const listed = await (await admin.request.get("/api/admin/users?limit=200")).json();
+  const users: Array<{ id: number; email: string }> = listed.items ?? listed;
+  for (const email of [c.reviewer_email, c.reviewer2_email, c.reviewer3_email]) {
+    const account = users.find((u) => u.email === email);
+    expect(account, `reviewer ${email} exists`).toBeTruthy();
+    const saved = await admin.request.put(`/api/admin/users/${account!.id}/mlr-qualifications`, {
+      data: { disciplines: ["medical", "legal", "regulatory"] },
+      headers: { "X-CSRF-Token": csrf },
+    });
+    expect(saved.status(), await saved.text()).toBe(200);
+  }
+  await admin.close();
 });

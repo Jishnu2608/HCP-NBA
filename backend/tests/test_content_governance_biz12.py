@@ -10,7 +10,7 @@
 from types import SimpleNamespace
 
 import pytest
-from conftest import REVIEW_CONTEXT, ApiClient, auth, new_session
+from conftest import REVIEW_CONTEXT, ApiClient, approve_by_signoffs, auth, new_session
 from sqlalchemy import select
 
 from app import cycle
@@ -92,6 +92,9 @@ def new_version(client, who, old: Content, **changes) -> dict:
 
 
 def decide(client, who, cid, decision, **extra):
+    if decision == "approve":
+        # A full approval is three sign-offs by different reviewers, `who` first (rule 78).
+        return approve_by_signoffs(client, cid, who=who, take_over=True, **extra)
     return client.post(
         f"/api/content/{cid}/review",
         json={"decision": decision, "take_over": True, **extra},
@@ -147,12 +150,14 @@ def test_the_reviewer_who_wrote_a_library_version_cannot_approve_it(env):
     cid = v2["content_id"]
     detail = client.get(f"/api/content/{cid}", headers=auth(client, "compliance1")).json()
     assert detail["four_eyes"] is True
-    assert "approve" not in detail["actions"]["decide"]
+    assert "sign_off" not in detail["actions"]["decide"]
+    assert detail["signoff"]["can_sign"] == []
     for decision, extra in (("approve", ALL_OK), ("confirm_minor", {})):
         r = decide(client, "compliance1", cid, decision, **extra)
         assert r.status_code == 403 and r.json()["detail"]["code"] == "four_eyes"
     other = client.get(f"/api/content/{cid}", headers=auth(client, "compliance2")).json()
-    assert other["four_eyes"] is False and "approve" in other["actions"]["decide"]
+    assert other["four_eyes"] is False and "sign_off" in other["actions"]["decide"]
+    assert other["signoff"]["can_sign"] == ["medical", "legal", "regulatory"]
     r = decide(client, "compliance2", cid, "approve", **ALL_OK)
     assert r.status_code == 200, r.text
     db.expire_all()

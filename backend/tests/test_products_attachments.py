@@ -6,7 +6,7 @@ import zipfile
 from datetime import timedelta
 
 import pytest
-from conftest import REVIEW_CONTEXT, ApiClient, auth, new_session
+from conftest import REVIEW_CONTEXT, ApiClient, approve_by_signoffs, auth, new_session
 from sqlalchemy import select
 
 from app import cycle
@@ -75,6 +75,9 @@ def upload(client, who, cid, name, data):
 
 
 def decide(client, who, cid, decision, **extra):
+    if decision == "approve":
+        # A full approval is three sign-offs by different reviewers, `who` first (rule 78).
+        return approve_by_signoffs(client, cid, who=who, take_over=True, **extra)
     return client.post(
         f"/api/content/{cid}/review",
         json={"decision": decision, "take_over": True, **extra},

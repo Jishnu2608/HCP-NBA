@@ -139,6 +139,10 @@ def main() -> int:
         # (BIZ-12: whoever wrote a version never approves it) can be exercised.
         "reviewer2_email": "reviewer2.e2e@example.org",
         "reviewer2_password": f"E2e-{secrets.token_urlsafe(12)}7",
+        # A third reviewer: approval needs medical, legal and regulatory sign-offs by three
+        # different people (Master_Build rule 78).
+        "reviewer3_email": "reviewer3.e2e@example.org",
+        "reviewer3_password": f"E2e-{secrets.token_urlsafe(12)}7",
         # Where this run's data lives: the tests refuse destructive steps unless it is here.
         "db_path": str(database.resolve()),
     }
