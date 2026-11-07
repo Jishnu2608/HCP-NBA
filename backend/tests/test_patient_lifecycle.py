@@ -238,7 +238,14 @@ def test_care_manager_confirms_routes_and_patient_sees_the_hcp(env):
     # No HCP was linked by looking.
     assert count(db, PatientHcp, patient_id=pid) == 0
 
-    cardiologist = db.scalar(select(Hcp).where(Hcp.specialty == "Cardiovascular Disease"))
+    # A cardiologist in the same country as a suited HCP, so only the specialty is wrong
+    # (without ORDER BY, PostgreSQL may otherwise return one abroad: hcp_not_eligible).
+    near = db.get(Hcp, options["items"][0]["hcp_id"])
+    cardiologist = db.scalar(
+        select(Hcp)
+        .where(Hcp.specialty == "Cardiovascular Disease", Hcp.country == near.country)
+        .order_by(Hcp.hcp_id)
+    )
     wrong = client.put(
         f"/api/care/patients/{pid}/hcp",
         json={"hcp_id": cardiologist.hcp_id, "condition_id": condition["id"]}, headers=cm,

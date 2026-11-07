@@ -725,10 +725,11 @@ def eligible_hcp_count(db: Session, c: Content) -> int:
         return 0
     query = select(Hcp)
     if c.specialty:
-        query = query.join(HcpSpecialty, HcpSpecialty.hcp_id == Hcp.hcp_id).where(
-            HcpSpecialty.specialty == c.specialty
+        # A subquery, not DISTINCT over the row: PostgreSQL cannot compare JSON columns.
+        query = query.where(
+            Hcp.hcp_id.in_(select(HcpSpecialty.hcp_id).where(HcpSpecialty.specialty == c.specialty))
         )
-    hcps = db.scalars(query.distinct()).all()
+    hcps = db.scalars(query).all()
     return sum(1 for h in hcps if not gates.place_failures(c, *jurisdiction.place_of(h)))
 
 
