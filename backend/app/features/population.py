@@ -22,7 +22,7 @@ from app.models import (
     Patient,
     PatientTherapy,
 )
-from app.models.enums import ReviewStatus
+from app.models.enums import ReviewStatus, TargetType
 
 
 @dataclass
@@ -140,9 +140,25 @@ def load_population(db: Session, *, patient_id: str | None = None) -> Population
         interactions[(i.target_type, i.target_id)].append(i)
     for c in db.scalars(one(select(Consent), Consent.patient_id)):
         consents[c.patient_id].append(c)
+    if patient_id is None:
+        # Restriction of processing (F8): population-wide processing leaves the patient out;
+        # a single-patient load (the care team's view of the record) still reads it.
+        from app.legal import restriction
+
+        for pid in restriction.restricted_ids(db):
+            therapies.pop(pid, None)
+            consents.pop(pid, None)
+            interactions.pop((TargetType.PATIENT, pid), None)
+        skip = restriction.restricted_ids(db)
+    else:
+        skip = set()
     return Population(
         as_of=as_of,
-        patients={p.patient_id: p for p in db.scalars(one(select(Patient), Patient.patient_id))},
+        patients={
+            p.patient_id: p
+            for p in db.scalars(one(select(Patient), Patient.patient_id))
+            if p.patient_id not in skip
+        },
         # The engine's HCP population: synthetic HCPs and invited HCPs whose account is
         # active. An invited HCP has no history; the same gates, models and review apply.
         hcps=({} if patient_id else _engine_hcps(db)),

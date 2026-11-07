@@ -103,6 +103,7 @@ class RecommendationSummary(Contract):
     has_withheld: bool
     block_reason: str | None
     as_of_date: date
+    therapy_id: int | None = None
     gate_now: GateNow | None
     response_reviewed_ts: datetime | None
 
@@ -184,6 +185,8 @@ class PatientProfile(Contract):
     features: dict[str, Any] | None
     interactions: list[InteractionOut]
     open_nba: RecommendationSummary | None
+    # Every open recommendation of this patient, one per therapy, highest priority first.
+    open_recommendations: list[RecommendationSummary] = []
     # Conditions, reported and confirmed medications, care requests, notes (clinical/care.py).
     health: dict[str, Any]
 
@@ -259,6 +262,7 @@ class HcpProfile(Contract):
     rx_volume_annual: int | None
     segment: str | None
     value_score: Num | None
+    value_basis: dict[str, Any] | None = None
     channel_affinity: str | None
     as_of_date: date
     features: dict[str, Any] | None

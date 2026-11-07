@@ -14,6 +14,7 @@ import { P } from "../permissions";
 import { useToast } from "../toast";
 import { Badge, Button, Card, EmptyState, ErrorNote, ErrorState, LoadingRows, PageHeader, TextArea, TextField, fmtDate } from "../ui";
 import type { Tone } from "../ui";
+import { ValidityEditor } from "./ContentDetail";
 
 const TONE: Record<string, Tone> = { approved: "ok", pending: "warn", not_approved: "neutral" };
 
@@ -64,6 +65,24 @@ function ApprovalForm({ product, countries }: { product: Json; countries: Json[]
       <TextField label="Reference" hint="Required for an approval, e.g. the authorisation number." value={reference} maxLength={200} onChange={(e) => setReference(e.target.value)} />
       <Button busy={save.isPending} onClick={() => save.mutate()}>Record</Button>
       <ErrorNote error={save.error} className="sm:col-span-5" />
+    </div>
+  );
+}
+
+/** How long MLR approvals of this product's material last (F6). */
+function ProductValidity({ product }: { product: Json }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const save = useMutation({
+    mutationFn: (days: number | null) => put(`/products/${product.product_id}/approval-validity`, { days }),
+    onSuccess: () => {
+      toast("Validity saved.");
+      void client.invalidateQueries({ queryKey: ["products"] });
+    },
+  });
+  return (
+    <div className="mt-4 border-t border-line pt-4">
+      <ValidityEditor label="MLR approval validity (days)" value={product.approval_valid_days} busy={save.isPending} error={save.error} onSave={(d) => save.mutate(d)} />
     </div>
   );
 }
@@ -161,6 +180,7 @@ export default function Products() {
                 <p className="text-sm text-ink-muted">No country recorded: not approved anywhere.</p>
               )}
               {manage && <ApprovalForm product={p} countries={countries} />}
+              {manage && <ProductValidity product={p} />}
             </Card>
           ))}
         </div>

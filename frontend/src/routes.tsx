@@ -24,6 +24,7 @@ import {
   UserRound,
   ScanSearch,
   Users,
+  HeartPulse,
   MapPinned,
   Package,
 } from "lucide-react";
@@ -49,6 +50,8 @@ const Audit = page(() => import("./pages/Audit"));
 const ContentLibrary = page(() => import("./pages/Content"));
 const ProductsPage = page(() => import("./pages/Products"));
 const TerritoriesPage = page(() => import("./pages/Territories"));
+const SpecialtiesPage = page(() => import("./pages/Specialties"));
+const MeasuresPage = page(() => import("./pages/Measures"));
 const ContentDetail = page(() => import("./pages/ContentDetail"));
 const NewContent = page(() => import("./pages/ContentDetail").then((m) => ({ default: m.NewContent })));
 const Dashboard = page(() => import("./pages/Dashboard"));
@@ -205,7 +208,7 @@ export const ROUTES: AppRoute[] = [
     label: (can) =>
       can(P.CONTENT_APPROVE)
         ? "Content & MLR"
-        : can(P.CONTENT_READ_ALL) || can(P.CONTENT_PROPOSE)
+        : can(P.CONTENT_READ_ALL) || can(P.CONTENT_PROPOSE) || can(P.CONTENT_PROPOSE_PATIENT)
           ? "Content"
           : "Approved content",
     icon: icon(FileCheck2),
@@ -222,6 +225,22 @@ export const ROUTES: AppRoute[] = [
     icon: icon(MapPinned),
     group: "admin",
     badge: "territory_requests",
+  },
+  {
+    path: "/measures",
+    anyOf: [P.MEASURE_MANAGE],
+    element: <MeasuresPage />,
+    label: () => "Health Plan measurements",
+    icon: icon(HeartPulse),
+    group: "admin",
+  },
+  {
+    path: "/specialties",
+    anyOf: [P.SPECIALTY_MANAGE],
+    element: <SpecialtiesPage />,
+    label: () => "Specialties",
+    icon: icon(MapPinned),
+    group: "admin",
   },
   {
     // The product catalogue and each product's approval per country (BIZ-02).
@@ -379,7 +398,7 @@ export const ROUTES: AppRoute[] = [
   },
   // Detail pages: guarded the same way, not shown in the menu.
   { path: "/nba/:id", anyOf: NBA_READ, element: <NbaDetail />, title: "Recommendation" },
-  { path: "/content/new", anyOf: [P.CONTENT_PROPOSE], element: <NewContent />, title: "New content proposal" },
+  { path: "/content/new", anyOf: [P.CONTENT_PROPOSE, P.CONTENT_PROPOSE_PATIENT], element: <NewContent />, title: "New content proposal" },
   { path: "/content/:id", anyOf: CONTENT_READ, element: <ContentDetail />, title: "Content item" },
   { path: "/patients/:id", anyOf: PATIENT_READ, element: <PatientProfile />, title: "Patient 360" },
   { path: "/hcps/:id", anyOf: HCP_READ, element: <HcpProfile />, title: "HCP 360" },

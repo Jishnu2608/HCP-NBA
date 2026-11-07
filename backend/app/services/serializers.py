@@ -191,6 +191,8 @@ def nba_summary(
         "has_withheld": nba.withheld is not None,
         "block_reason": nba.block_reason,
         "as_of_date": nba.as_of_date,
+        # The therapy a patient recommendation is about (one per therapy); None for HCPs.
+        "therapy_id": nba.therapy_id,
         # The safeguards as they stand now, not as they stood when it was generated: a
         # consent withdrawn or an approval lapsed since then shows before anyone acts.
         "gate_now": gate_now(db, nba) if gate is _UNSET else gate,

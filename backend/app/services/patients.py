@@ -134,6 +134,9 @@ def patient_profile(
         features=out.features_out(db, TargetType.PATIENT, patient_id, today),
         interactions=common.history(db, TargetType.PATIENT, patient_id),
         open_nba=common.open_recommendation(db, TargetType.PATIENT, patient_id, viewer),
+        open_recommendations=common.open_recommendations(
+            db, TargetType.PATIENT, patient_id, viewer
+        ),
         health=care.health_record(db, p, for_patient=False, refresh=refresh, viewer=viewer),
     )
     # Notes, reasons and answers can name the patient: masked for a reader who may not see it.

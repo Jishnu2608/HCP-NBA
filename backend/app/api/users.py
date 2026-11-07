@@ -20,10 +20,10 @@ from app.auth.errors import AuthError
 from app.auth.provisioning import HCPS, OWN_HCP, OWN_PATIENT, PATIENTS, assignments
 from app.auth.service import seeded_reviewer
 from app.auth.sessions import sessions
-from app.clinical import activity, care, records
+from app.clinical import activity, care, records, specialties
 from app.clinical import hcps as hcp_records
 from app.content import qualifications
-from app.core import age, jurisdiction, pii, search
+from app.core import age, jurisdiction, pii, ratelimit, search
 from app.core.db import get_db
 from app.core.permissions import Permission, can, permissions_for
 from app.models import (
@@ -42,6 +42,7 @@ router = APIRouter(prefix="/api/admin/users", tags=["users"])
 
 manager = require_permission(Permission.USER_MANAGE)
 qualifier = require_permission(Permission.MLR_QUALIFICATION_MANAGE)
+location_verifiers = require_permission(Permission.SPECIALTY_MANAGE)
 deleter = require_permission(Permission.USER_DELETE)
 
 
@@ -76,6 +77,19 @@ class AssignmentBody(StrictBody):
     hcp_id: str | None = Field(None, max_length=16)
 
 
+def account_state(user: User) -> str:
+    if user.status == AccountStatus.DISABLED:
+        return "disabled"
+    if not user.verified:
+        return "pending_registration"
+    return "verified"
+
+
+def _pending_registration(user: User) -> None:
+    if account_state(user) != "pending_registration":
+        raise AuthError(409, "not_pending", "This account is not waiting for email verification.")
+
+
 def _summary(db: Session, user: User) -> dict:
     """Account administration never shows patient PII: a patient's account is listed with a
     masked name and email (`core.pii`); administrators act on it by id."""
@@ -87,6 +101,9 @@ def _summary(db: Session, user: User) -> dict:
         "email": pii.mask_email(user.email) if patient else user.email,
         "role": user.role,
         "status": user.status,
+        # F8: pending registration (registered, code not entered), verified, disabled. A
+        # pending invitation has no account yet: it is listed with invitations.
+        "account_state": account_state(user),
         "verified": user.verified,
         "email_verified": user.verified,
         "professionally_verified": user.professionally_verified,
@@ -121,6 +138,10 @@ def _detail(db: Session, user: User) -> dict:
     result["lineage"] = _lineage(db, user)
     result["professionally_verified_at"] = user.professionally_verified_at
     result["permissions"] = sorted(permissions_for(user.role))
+    if user.hcp_id is not None:
+        h = db.get(Hcp, user.hcp_id)
+        if h is not None:
+            result["practice"] = specialties.location_out(h)
     if can(user, Permission.CONTENT_APPROVE):
         # MLR disciplines this reviewer may sign off (rule 78).
         result["mlr_disciplines"] = qualifications.disciplines_of(db, user.id)
@@ -431,8 +452,67 @@ def delete_account(
     return result
 
 
+@router.post("/{user_id}/verification/resend")
+def resend_verification(
+    user_id: int, admin: User = Depends(manager), db: Session = Depends(get_db)
+) -> dict:
+    """Sends a pending registration a fresh one-time code (F8): the earlier code stops
+    working, the usual expiry and resend cooldown apply, the account stays pending until the
+    holder enters the code. The code is never shown to the administrator."""
+    from app.auth.otp import otp_service
+
+    user = _get(db, user_id)
+    _pending_registration(user)
+    ratelimit.consume(db, "admin_verification_resend", str(user.id))
+    issued = otp_service.issue(db, user, respect_cooldown=True)
+    audit.record(
+        db, "verification_resent_by_admin", "user", user.id, actor=admin.username,
+        actor_role=admin.role,
+    )  # fmt: skip
+    db.commit()
+    return {"sent": True, "expires_in": issued.expires_in, "resend_in": issued.resend_in}
+
+
+class CancelBody(StrictBody):
+    # The account's deletion reference, typed to confirm.
+    confirm: str = Field(max_length=64)
+
+
+@router.post("/{user_id}/verification/cancel")
+def cancel_verification(
+    user_id: int, body: CancelBody, admin: User = Depends(deleter),
+    db: Session = Depends(get_db),
+) -> dict:  # fmt: skip
+    """Cancels a pending registration (F8): the unverified account and its codes are removed
+    through the erasure path (audit rows kept, identifiers redacted), so the address can
+    register again. A verified account is never removed this way."""
+    user = _get(db, user_id)
+    _pending_registration(user)
+    audit.record(
+        db, "registration_cancelled", "user", user.id, actor=admin.username,
+        actor_role=admin.role,
+    )  # fmt: skip
+    result = erasure.erase_patient(db, admin, user, body.confirm)
+    db.commit()
+    return {"cancelled": True, **result}
+
+
 class MlrDisciplinesBody(StrictBody):
     disciplines: list[Literal["medical", "legal", "regulatory"]] = Field(max_length=3)
+
+
+@router.post("/{user_id}/hcp-location/verify")
+def verify_hcp_location(
+    user_id: int, admin: User = Depends(location_verifiers), db: Session = Depends(get_db)
+) -> dict:
+    """An administrator marks an HCP's recorded practice location as checked (F1)."""
+    user = _get(db, user_id)
+    hcp = db.get(Hcp, user.hcp_id) if user.hcp_id else None
+    if hcp is None:
+        raise AuthError(409, "not_an_hcp", "Practice locations apply to HCP accounts only.")
+    specialties.verify_location(db, admin, hcp)
+    db.commit()
+    return _detail(db, user)
 
 
 @router.put("/{user_id}/mlr-qualifications")

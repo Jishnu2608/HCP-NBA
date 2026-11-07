@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
 from app.api.schemas import StrictBody
+from app.auth.errors import AuthError
 from app.core import jurisdiction, ratelimit
 from app.core.db import get_db
 from app.core.permissions import Permission
@@ -69,6 +70,8 @@ class RequestBody(StrictBody):
         "consent_withdrawal", "other",
     ]  # fmt: skip
     details: str | None = Field(default=None, max_length=2000)
+    # A correction of name or date of birth (F8): {"first_name": ..., "birth_date": "YYYY-MM-DD"}.
+    changes: dict[str, str] | None = Field(default=None, max_length=3)
 
 
 @router.get("/status")
@@ -117,7 +120,7 @@ def submit_request(
     body: RequestBody, user: User = Depends(requester), db: Session = Depends(get_db)
 ) -> dict:
     ratelimit.consume(db, "privacy_request", str(user.id))
-    row = requests.create_request(db, user, body.type, body.details)
+    row = requests.create_request(db, user, body.type, body.details, body.changes)
     db.commit()
     return requests.out(row)
 
@@ -140,13 +143,23 @@ QUEUE_PAGE = 50
 
 
 class UpdateBody(StrictBody):
-    status: Literal["in_review", "completed", "rejected"]
+    status: Literal["in_review", "info_required", "approved", "rejected", "completed", "closed"]
     resolution: str | None = Field(default=None, max_length=2000)
 
 
 @admin.get("")
 def queue(
-    status: Literal["open", "submitted", "in_review", "completed", "rejected"] | None = None,
+    status: Literal[
+        "open",
+        "submitted",
+        "in_review",
+        "info_required",
+        "approved",
+        "completed",
+        "rejected",
+        "closed",
+    ]
+    | None = None,
     limit: int = Query(default=QUEUE_PAGE, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     _: User = Depends(handler),
@@ -181,3 +194,61 @@ def update_request(
     row = requests.update(db, user, request_id, body.status, body.resolution)
     db.commit()
     return requests.out(row, with_requester=db.get(User, row.user_id) if row.user_id else None)
+
+
+class IdentityBody(StrictBody):
+    method: Literal["id_document", "video_call", "verified_account_and_dob", "in_person"]
+
+
+class ReasonBody(StrictBody):
+    reason: str = Field(min_length=5, max_length=500)
+
+
+def _detail(db: Session, row) -> dict:
+    return requests.out(row, with_requester=db.get(User, row.user_id) if row.user_id else None)
+
+
+@admin.post("/{request_id}/identity")
+def verify_identity(
+    request_id: int, body: IdentityBody, user: User = Depends(handler),
+    db: Session = Depends(get_db),
+) -> dict:  # fmt: skip
+    row = requests.verify_identity(db, user, request_id, body.method)
+    db.commit()
+    return _detail(db, row)
+
+
+@admin.post("/{request_id}/apply-rectification")
+def apply_rectification(
+    request_id: int, user: User = Depends(handler), db: Session = Depends(get_db)
+) -> dict:
+    row = requests.apply_rectification(db, user, request_id)
+    db.commit()
+    return _detail(db, row)
+
+
+@admin.post("/{request_id}/apply-restriction")
+def apply_restriction(
+    request_id: int, body: ReasonBody, user: User = Depends(handler),
+    db: Session = Depends(get_db),
+) -> dict:  # fmt: skip
+    row = requests.apply_restriction(db, user, request_id, body.reason)
+    db.commit()
+    return _detail(db, row)
+
+
+@admin.post("/{request_id}/lift-restriction")
+def lift_restriction(
+    request_id: int, body: ReasonBody, user: User = Depends(handler),
+    db: Session = Depends(get_db),
+) -> dict:  # fmt: skip
+    """Lifts the restriction this request started (only privacy:manage)."""
+    from app.legal import restriction
+
+    row = requests._get(db, request_id)
+    requester = db.get(User, row.user_id) if row.user_id else None
+    if requester is None or not requester.patient_id:
+        raise AuthError(409, "no_patient_record", "Restriction applies to a patient record.")
+    restriction.lift(db, user, requester.patient_id, body.reason)
+    db.commit()
+    return _detail(db, row)

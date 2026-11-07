@@ -60,6 +60,8 @@ def product_out(db: Session, p: Product) -> dict:
         "therapy_area": p.therapy_area,
         "indication": p.indication,
         "synthetic": p.synthetic,
+        # Days an approval of this product's material lasts; null: the global default (F6).
+        "approval_valid_days": p.approval_valid_days,
         "approvals": [
             {
                 "country": a.country,
@@ -144,6 +146,26 @@ def update(db: Session, user: User, p: Product, body: dict) -> Product:
             db, "product_updated", "product", p.product_id, actor=user.username,
             actor_role=user.role, detail={"fields": sorted(changed)},
         )  # fmt: skip
+    return p
+
+
+def set_validity(db: Session, user: User, p: Product, days: int | None) -> Product:
+    """Compliance sets how long approvals of this product's material last (F6)."""
+    from app.core.engine_config import VALIDITY_MAX, VALIDITY_MIN
+
+    if days is not None and not VALIDITY_MIN <= days <= VALIDITY_MAX:
+        raise HTTPException(
+            422,
+            {
+                "code": "invalid_field",
+                "message": f"Validity is {VALIDITY_MIN} to {VALIDITY_MAX} days.",
+            },
+        )
+    previous, p.approval_valid_days = p.approval_valid_days, days
+    audit.record(
+        db, "product_validity_set", "product", p.product_id, actor=user.username,
+        actor_role=user.role, detail={"days": days, "previous": previous},
+    )  # fmt: skip
     return p
 
 

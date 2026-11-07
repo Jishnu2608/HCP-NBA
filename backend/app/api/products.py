@@ -68,6 +68,23 @@ def create_product(
     return products.product_out(db, p)
 
 
+class ValidityBody(StrictBody):
+    days: int | None = None
+
+
+@router.put("/{product_id}/approval-validity")
+def set_validity(
+    product_id: str,
+    body: ValidityBody,
+    user: User = Depends(managers),
+    db: Session = Depends(get_db),
+) -> dict:
+    """How long MLR approvals of this product's material last (F6)."""
+    p = products.set_validity(db, user, _product(db, product_id), body.days)
+    db.commit()
+    return products.product_out(db, p)
+
+
 @router.patch("/{product_id}")
 def update_product(
     product_id: str,

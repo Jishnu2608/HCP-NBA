@@ -62,6 +62,7 @@ PENDING_GROUP: dict[tuple[str, str], str] = {
     ("hcp_360", "rx_volume_annual"): "hcp_commercial",
     ("hcp_360", "segment"): "hcp_commercial",
     ("hcp_360", "value_score"): "hcp_commercial",
+    ("hcp_360", "value_basis"): "hcp_commercial",
     ("hcp_360", "panel_adherence"): "group_adherence",
     ("task_content", "title"): "mlr_wording",
     ("recommendation", "content_title"): "mlr_wording",

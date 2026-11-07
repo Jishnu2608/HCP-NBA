@@ -52,6 +52,8 @@ PATIENT_360: dict[str, Use] = {
     "features": Use.EXCLUDED,
     "interactions": Use.MODEL,  # structured fields only, see INTERACTION
     "open_nba": Use.MODEL,
+    # Every open recommendation, one per therapy (the model keeps reading `open_nba`).
+    "open_recommendations": Use.EXCLUDED,
     # Conditions, reported medicines, care requests and care notes: typed by people.
     "health": Use.READER_ONLY,
 }
@@ -136,6 +138,7 @@ RECOMMENDATION: dict[str, Use] = {
     "has_withheld": Use.EXCLUDED,
     "block_reason": Use.EXCLUDED,
     "as_of_date": Use.EXCLUDED,
+    "therapy_id": Use.EXCLUDED,
     "gate_now": Use.EXCLUDED,
     "response_reviewed_ts": Use.EXCLUDED,
 }

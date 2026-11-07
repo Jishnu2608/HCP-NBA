@@ -1,8 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, CheckCircle2, Clock3, Send, ShieldAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, query } from "../api";
+import { api, post, query } from "../api";
 import type { Json } from "../api";
 import { useAttention } from "../attention";
 import { useAuth } from "../auth";
@@ -11,6 +11,7 @@ import { OriginBadge } from "./Care";
 import {
   Alert,
   Badge,
+  Button,
   Card,
   ChannelIcon,
   DataTable,
@@ -60,6 +61,83 @@ const FILTERS: Array<{ key: FilterKey; label: string; statuses: string[] }> = [
 
 const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+const SELECTABLE = ["ready_for_review", "approved"];
+const OUTCOME_TONE: Record<string, "ok" | "warn" | "bad" | "neutral"> = {
+  completed: "ok",
+  skipped: "neutral",
+  already_processed: "neutral",
+  blocked: "warn",
+  failed: "bad",
+};
+
+/** Approve and send several of the reviewer's own recommendations. The server re-checks every
+ *  item as a single approval does; a person's contact limits are shared by all their
+ *  recommendations, so a second one for someone just contacted waits for a later day. */
+export function BulkBar({ rows, selected, setSelected }: { rows: Json[]; selected: number[]; setSelected: (ids: number[]) => void }) {
+  const client = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const [result, setResult] = useState<Json | null>(null);
+  const ready = rows.filter((n) => SELECTABLE.includes(n.status)).map((n) => n.id);
+  const run = useMutation({
+    mutationFn: () => post("/nba/bulk", { ids: selected, key: `bulk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` }),
+    onSuccess: (data: Json) => {
+      setResult(data);
+      setConfirm(false);
+      setSelected([]);
+      void client.invalidateQueries({ queryKey: ["nba"] });
+    },
+  });
+  return (
+    <div className="mb-3 space-y-3" data-bulk>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-medium text-ink">{selected.length} selected</span>
+        <Button size="sm" variant="ghost" disabled={!ready.length} onClick={() => setSelected(ready)}>
+          Select all ready on this page
+        </Button>
+        <Button size="sm" variant="ghost" disabled={!selected.length} onClick={() => setSelected([])}>
+          Clear
+        </Button>
+        <Button size="sm" variant="primary" disabled={!selected.length} onClick={() => setConfirm(true)}>
+          <Send className="h-4 w-4" aria-hidden /> Approve and send…
+        </Button>
+      </div>
+      {confirm && (
+        <Alert tone="info" title={`Approve and send ${selected.length} recommendation${selected.length === 1 ? "" : "s"}?`}>
+          <p>
+            Each one is checked again now, exactly as a single approval and send are. One that no longer passes a safeguard is
+            blocked; one for a person already contacted within their limits waits for a later day.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" busy={run.isPending} onClick={() => run.mutate()}>
+              Confirm
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+              Cancel
+            </Button>
+          </div>
+          {run.error ? <p className="mt-2 text-[13px] text-bad">{String((run.error as Error).message ?? run.error)}</p> : null}
+        </Alert>
+      )}
+      {result && (
+        <Alert tone={result.failed || result.blocked ? "warn" : "ok"} title={`${result.completed} sent, ${result.skipped} skipped, ${result.blocked} blocked, ${result.failed} failed`}>
+          <ul className="mt-1 space-y-1 text-[13px]" aria-label="Bulk results">
+            {(result.results as Json[]).map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-2">
+                <Badge tone={OUTCOME_TONE[r.outcome] ?? "neutral"}>{r.outcome.replace("_", " ")}</Badge>
+                <Link className="underline underline-offset-2" to={`/nba/${r.id}`}>#{r.id}</Link>
+                <span className="text-ink-muted">
+                  {r.reason}
+                  {r.next_allowed ? ` Next allowed ${r.next_allowed}.` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Alert>
+      )}
+    </div>
+  );
+}
+
 export default function Queue() {
   const { can } = useAuth();
   const navigate = useNavigate();
@@ -81,6 +159,8 @@ export default function Queue() {
     setParams(next, { replace: true });
   }, [filter, audience, setParams]);
   const [realOnly, setRealOnly] = useState(false);
+  const [selected, setSelected] = useState<number[]>([]);
+  const canBulk = can(P.NBA_REVIEW_PATIENT) || can(P.NBA_REVIEW_HCP);
   const [page, setPage] = useState(0);
   const statuses = FILTERS.find((f) => f.key === filter)!.statuses;
   const list = useQuery({
@@ -121,7 +201,28 @@ export default function Queue() {
 
   // Scheduled items show the day they can go; dates are UTC days, as on the server.
   const today = new Date().toISOString().slice(0, 10);
+  const toggle = (id: number) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const selectColumn: Column<Json>[] = canBulk
+    ? [
+        {
+          key: "select",
+          header: "Select",
+          className: "w-10",
+          cell: (n) =>
+            SELECTABLE.includes(n.status) ? (
+              <input
+                type="checkbox"
+                aria-label={`Select recommendation ${n.id}`}
+                checked={selected.includes(n.id)}
+                onClick={(e) => e.stopPropagation()}
+                onChange={() => toggle(n.id)}
+              />
+            ) : null,
+        },
+      ]
+    : [];
   const columns: Column<Json>[] = [
+    ...selectColumn,
     {
       key: "who",
       header: "Who",
@@ -373,6 +474,11 @@ export default function Queue() {
           </EmptyState>
         ) : (
           <>
+            {canBulk && (
+              <div className="px-4 pt-4">
+                <BulkBar rows={list.data.items} selected={selected} setSelected={setSelected} />
+              </div>
+            )}
             <DataTable
               caption={title}
               tableFrom="4xl"

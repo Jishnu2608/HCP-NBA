@@ -129,6 +129,20 @@ class InvitationEmail:
     # A clinic patient invited by their care manager: plainer wording. No health
     # information either way (neither subject nor body names a condition).
     patient: bool = False
+    # The inviter's optional plain-text note (F9), already validated; shown escaped, quoted
+    # and labelled as theirs, after the system wording, which stays authoritative.
+    note: str | None = None
+
+
+def _note_block(data: InvitationEmail) -> str:
+    if not data.note:
+        return ""
+    return (
+        f'<blockquote style="margin:16px 0;padding:8px 12px;border-left:3px solid {MUTED};'
+        f'color:{MUTED};"><p style="margin:0 0 4px;font-size:13px;">Personal note from '
+        f'{escape(data.inviter_name)}</p><p style="margin:0;white-space:pre-line;">'
+        f"{escape(data.note)}</p></blockquote>"
+    )
 
 
 def invitation_email(data: InvitationEmail) -> EmailMessage:
@@ -152,7 +166,8 @@ def invitation_email(data: InvitationEmail) -> EmailMessage:
         f"You have been invited by {who} {joins}.\n\n"
         f"{why}\n\n"
         f"This invitation is intended for {data.to}.\n\n"
-        f"Accept the invitation:\n{data.link}\n\n"
+        + (f"Personal note from {data.inviter_name}:\n  {data.note}\n\n" if data.note else "")
+        + f"Accept the invitation:\n{data.link}\n\n"
         f"This invitation expires on {expires} and can only be used once.\n"
         "Please do not forward or share this invitation link: anyone with it could start "
         "your registration.\n\n"
@@ -174,6 +189,7 @@ def invitation_email(data: InvitationEmail) -> EmailMessage:
 <p style="margin:0 0 16px;color:{MUTED};">{escape(why)}</p>
 <p style="margin:0 0 8px;">This invitation is intended for
 <strong>{escape(data.to)}</strong>.</p>
+{_note_block(data)}
 {button}
 <p style="margin:0 0 8px;font-size:13px;color:{MUTED};">If the button above does not work,
 copy and paste this link into your browser:</p>
@@ -276,3 +292,53 @@ away (account menu, &ldquo;Change password&rdquo;, or &ldquo;Forgot password?&rd
 your administrator.</p>""",
     )
     return _message(to, f"Your {_product()} health report was downloaded", text, html)
+
+
+# --- Specialty request decided ----------------------------------------------------------
+
+
+def specialty_decision_email(
+    to: str, name: str, approved: bool, labels: list[str], notes: str | None
+) -> EmailMessage:
+    """Tells an HCP their specialty change request was decided (F5)."""
+    base = get_settings().public_base_url.rstrip("/")
+    what = ", ".join(labels) or "no specialty"
+    verdict = "approved" if approved else "not approved"
+    note = f"\nNote from the administrator: {notes}\n" if notes else ""
+    text = (
+        f"Hello {name},\n\nYour request to change your specialties to {what} was {verdict}.\n"
+        f"{note}\nSee it on your profile: {base}/profile\n"
+    )
+    html = _frame(
+        f"Your specialty request was {verdict}",
+        f"""<p style="margin:0 0 16px;">Hello {escape(name)},</p>
+<p style="margin:0 0 16px;">Your request to change your specialties to {escape(what)} was
+<strong>{verdict}</strong>.</p>"""
+        + (f'<p style="margin:0 0 16px;">Note from the administrator: {escape(notes)}</p>'
+           if notes else "")
+        + f"""<p style="margin:0;"><a href="{escape(base)}/profile" style="color:{PRIMARY};">See
+your profile</a></p>""",
+    )  # fmt: skip
+    return _message(to, f"Your specialty request was {verdict}", text, html)
+
+
+def checkin_reminder_email(to: str, name: str, missed_day) -> EmailMessage:
+    """A gentle reminder about a missed Health Plan check-in (F3). No readings, no condition."""
+    base = get_settings().public_base_url.rstrip("/")
+    from app.core.clock import day_label
+
+    when = day_label(missed_day, year=False)
+    text = (
+        f"Hello {name},\n\nYour health plan check-in for {when} was not completed. "
+        f"When you are ready, you can record today's check-in: {base}/portal\n\n"
+        "If something is wrong, contact your care team.\n"
+    )
+    html = _frame(
+        "A reminder about your check-in",
+        f"""<p style="margin:0 0 16px;">Hello {escape(name)},</p>
+<p style="margin:0 0 16px;">Your health plan check-in for {escape(when)} was not completed.
+When you are ready, you can record today's check-in.</p>
+<p style="margin:0;"><a href="{escape(base)}/portal" style="color:{PRIMARY};">Open your
+health plan</a></p>""",
+    )
+    return _message(to, "A reminder about your health plan check-in", text, html)

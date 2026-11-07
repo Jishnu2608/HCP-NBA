@@ -88,7 +88,7 @@ export function HcpList() {
       align: "right",
       cell: (h) => (
         <div className="ml-auto flex w-28 items-center gap-2">
-          <Meter value={(h.value_score ?? 0) / 100} label="Value score" className="flex-1" />
+          <Meter value={(h.value_score ?? 0) / 100} label="Engagement score" className="flex-1" />
           <span className="tabular w-7 text-right font-semibold text-ink" title={h.origin === "synthetic" ? "Synthetic value score" : undefined}>
             {h.value_score?.toFixed(0)}
           </span>
@@ -215,9 +215,9 @@ export function HcpProfile() {
 
       <KpiGrid>
         <Stat
-          label={h.origin === "synthetic" ? "Value score (synthetic)" : "Value score"}
+          label={h.origin === "synthetic" ? "Engagement score (synthetic)" : "Engagement score"}
           value={`${h.value_score?.toFixed(0) ?? "—"} / 100`}
-          hint={h.origin === "synthetic" ? "synthetic prescribing volume and engagement; not real performance" : "not rated: no prescribing data recorded"}
+          hint={scoreHint(h.value_basis)}
           icon={<Award className="h-4 w-4" aria-hidden />}
           tone="brand"
         />
@@ -326,4 +326,12 @@ export function HcpProfile() {
       </BentoGrid>
     </>
   );
+}
+
+/** How the behaviour-based score was derived (F4): evidence, window and main outcomes. */
+function scoreHint(basis: Json | null | undefined): string {
+  if (!basis) return "not scored yet";
+  if (basis.category === "insufficient_evidence") return `not enough responses yet (${basis.delivered} in ${basis.window_days} days)`;
+  const parts = (basis.contributions ?? []).map((c: Json) => `${String(c.outcome).replace("_", " ")} ${c.weight > 0 ? "+" : ""}${c.weight}`);
+  return `${basis.category}: ${basis.delivered} responses in ${basis.window_days} days, recent weigh more${parts.length ? ` · ${parts.join(", ")}` : ""}`;
 }

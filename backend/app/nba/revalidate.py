@@ -7,6 +7,7 @@ kind of record instead of several per recommendation.
 """
 
 from collections import defaultdict
+from datetime import date
 
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
@@ -50,6 +51,9 @@ def current_failures_many(
             consents[c.patient_id].append(c)
     if hcp_ids:
         consents.update(hcp_contact_preferences(db, hcp_ids))
+    from app.legal import restriction
+
+    restricted = restriction.restricted_ids(db) if patient_ids else set()
     states: dict[tuple[str, str], EngagementState] = defaultdict(EngagementState)
     if include_frequency:
         targets = {(n.target_type, n.target_id) for n in nbas}
@@ -80,9 +84,26 @@ def current_failures_many(
         therapy = therapies.get(nba.therapy_id)
         if therapy is not None and therapy.review_status != ReviewStatus.CONFIRMED:
             failures.append(gates.THERAPY_INACTIVE)
+        if nba.target_type == TargetType.PATIENT and nba.target_id in restricted:
+            # Restriction of processing (F8): no outreach of any kind.
+            failures.append(restriction.GATE)
         result[nba.id] = failures
     return result
 
 
 def current_failures(db: Session, nba: Nba, *, include_frequency: bool = True) -> list[str]:
     return current_failures_many(db, [nba], include_frequency=include_frequency)[nba.id]
+
+
+def next_allowed(db: Session, nba: Nba, day: date) -> date | None:
+    """The first day the person's contact limits allow another touch (within 60 days), across
+    every recommendation for them."""
+    caps = get_config(db, "frequency_caps")
+    state = EngagementState()
+    for i in db.scalars(
+        select(Interaction)
+        .where(Interaction.target_type == nba.target_type, Interaction.target_id == nba.target_id)
+        .order_by(Interaction.int_ts)
+    ):
+        state.touch(i.int_ts.date())
+    return gates.next_allowed_day(state, day, caps[nba.target_type], 60)

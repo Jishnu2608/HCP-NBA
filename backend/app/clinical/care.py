@@ -1174,6 +1174,31 @@ def _hcp_country(h: Hcp) -> str | None:
     return h.country or ("US" if h.origin == hcp_records.SYNTHETIC and h.state else None)
 
 
+MATCH_REASON = {
+    "same_country": "Same country",
+    "remote": "Remote care for this country",
+    "missing_location": "No practice location recorded",
+    "country_not_supported": "Not serving this country",
+    "patient_country_missing": "The patient's country is not recorded",
+}
+
+
+def country_match(h: Hcp, patient_country: str | None) -> tuple[bool, str]:
+    """Whether this HCP may be offered for a patient in that country (F1), and why. Same
+    country, or remote care the HCP explicitly offers for that country; a missing practice
+    location never matches, and a specialty match alone never crosses a border."""
+    country = _hcp_country(h)
+    if country is None:
+        return False, "missing_location"
+    if not patient_country:
+        return False, "patient_country_missing"
+    if country == patient_country:
+        return True, "same_country"
+    if h.remote_care and patient_country in (h.remote_countries or []):
+        return True, "remote"
+    return False, "country_not_supported"
+
+
 def declines(db: Session, request_id: int) -> dict[str, str]:
     """HCPs who declined this consultation, with the reason they gave the care team."""
     return {
@@ -1196,10 +1221,11 @@ def hcp_options(
     request_id: int | None = None,
 ):
     """HCPs with at least one specialty that suits the patient's condition (an HCP may hold
-    several): those in the patient's country first, then specialist before primary care,
-    HCPs who answer in the app before the rest, then those in the patient's state. An HCP
-    without a configured specialty, or whose account is disabled, is never offered. Never
-    assigns anyone by itself."""
+    several) and who may serve the patient's country (`country_match`: same country, or remote
+    care the HCP offers for it): same country first, then specialist before primary care, HCPs
+    who answer in the app before the rest, then those in the patient's state. An HCP without a
+    configured specialty, without a practice location, or whose account is disabled, is never
+    offered; the answer counts the suitable HCPs left out and why. Never assigns anyone."""
     condition = db.get(PatientCondition, condition_id) if condition_id else None
     if condition is not None and condition.patient_id != patient.patient_id:
         raise AuthError(404, "not_found", "Condition not found.")
@@ -1212,10 +1238,7 @@ def hcp_options(
     active_account = select(User.hcp_id).where(
         User.hcp_id.is_not(None), User.status == AccountStatus.ACTIVE
     )
-    practice_country = func.coalesce(
-        Hcp.country, case((Hcp.origin == hcp_records.SYNTHETIC, "US"), else_=None)
-    )
-    in_country = case((practice_country == patient.country, 0), else_=1)
+    in_country = case((Hcp.country == patient.country, 0), else_=1)
     order = [in_country, rank, case((Hcp.hcp_id.in_(active_account), 0), else_=1)]
     if patient.state:
         order.append(case((Hcp.state == patient.state, 0), else_=1))
@@ -1225,14 +1248,22 @@ def hcp_options(
         .where(HcpSpecialty.specialty.in_(specialties), Hcp.hcp_id.not_in(disabled))
         .group_by(Hcp.hcp_id)
         .order_by(*order, Hcp.last_name, Hcp.hcp_id)
-        .limit(limit)
     ).all()
+    excluded: dict[str, int] = {}
+    allowed = []
+    for h, best in rows:
+        ok, why = country_match(h, patient.country)
+        if ok:
+            allowed.append((h, best, why))
+        else:
+            excluded[why] = excluded.get(why, 0) + 1
+    rows = allowed[:limit]
     label = vocabulary.condition_label(code, condition.other_text if condition else None)
     # The consultation must be this patient's: its decline reasons are care-team notes.
     request = _patient_request(db, patient, request_id)
     declined = declines(db, request.id) if request else {}
     items = []
-    for h, best in rows:
+    for h, best, why in rows:
         matched = vocabulary.specialty_label(specialties[best])
         country = _hcp_country(h)
         items.append(
@@ -1244,6 +1275,8 @@ def hcp_options(
                 "country_label": jurisdiction.label(country, None) if country else None,
                 "location": out.hcp_location_label(h),
                 "same_country": country is not None and country == patient.country,
+                "match": why,
+                "match_label": MATCH_REASON[why],
                 "reason": f"{matched} · {label}" if condition else matched,
                 # Already said they cannot take this consultation, and why.
                 "declined_this_request": h.hcp_id in declined,
@@ -1257,6 +1290,12 @@ def hcp_options(
         "patient_location": out.location_label(patient),
         # False when no suitable HCP is known to practise in the patient's country.
         "local_match": any(i["same_country"] for i in items),
+        # Suitable by specialty but left out, by reason (missing location, other country).
+        "excluded": [
+            {"reason": k, "label": MATCH_REASON[k], "count": n} for k, n in sorted(excluded.items())
+        ],
+        # Nothing to offer: the care manager reviews the case by hand.
+        "no_match": not items,
         "items": items,
     }
 
@@ -1299,6 +1338,9 @@ def assign_hcp(
         )
     if condition is not None and condition.status == ConditionStatus.DISMISSED:
         raise AuthError(409, "condition_not_added", "This condition was not added to the record.")
+    ok, why = country_match(hcp, patient.country)
+    if not ok:
+        raise AuthError(409, "hcp_not_eligible", f"{MATCH_REASON[why]}: this HCP cannot be routed.")
     held = set(hcp_records.specialties_of(db, hcp.hcp_id))
     if condition is not None and not held & set(vocabulary.specialties_for(condition.condition)):
         raise AuthError(
@@ -1348,6 +1390,7 @@ def assign_hcp(
         _release_care_team_link(db, patient.patient_id, previous)
     _audit(
         db, cm, "hcp_assigned", patient.patient_id, hcp=hcp.hcp_id, specialties=sorted(held),
+        country_match=why,
         condition=condition.condition if condition else None,
         request=request.id if request is not None else None,
     )  # fmt: skip

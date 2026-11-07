@@ -34,6 +34,17 @@ class InviteBody(StrictBody):
     role: str = Field(max_length=32)
     # HCP invitations only: 0..n specialties from the controlled list (none = not configured).
     specialties: list[str] | None = Field(default=None, max_length=10)
+    # An optional plain-text personal note (F9).
+    note: str | None = Field(default=None, max_length=300)
+
+
+class BulkInviteBody(StrictBody):
+    emails: list[str] = Field(min_length=1, max_length=50)
+    role: str = Field(max_length=32)
+    specialties: list[str] | None = Field(default=None, max_length=10)
+    note: str | None = Field(default=None, max_length=300)
+    # The client's batch key: a retry with the same key returns the first answer.
+    key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class TokenBody(StrictBody):
@@ -96,11 +107,25 @@ def create(
         result = _created(
             db,
             user,
-            invitations.create(db, user, body.email, body.role, specialties=body.specialties),
+            invitations.create(
+                db, user, body.email, body.role, specialties=body.specialties, note=body.note
+            ),
         )
     except AuthError:
         db.commit()  # an expiry noticed on the way is still recorded
         raise
+    db.commit()
+    return result
+
+
+@router.post("/bulk")
+def bulk(
+    body: BulkInviteBody, user: User = Depends(inviter), db: Session = Depends(get_db)
+) -> dict:
+    """Several invitations to one role with per-recipient results (F9)."""
+    result = invitations.bulk_create(
+        db, user, body.emails, body.role, body.key, specialties=body.specialties, note=body.note
+    )
     db.commit()
     return result
 

@@ -856,7 +856,33 @@ export function PatientProfile() {
         {/* Shown only to accounts the server grants the Case Brief; the API checks again. */}
         {can(P.AI_CASE_BRIEF) && <CaseBriefPanel id="case-brief" patientId={p.patient_id} />}
         <BentoCell span="wide" id="recommendation">
-          <OpenNba nba={p.open_nba} lastCycle={p.last_cycle_at} />
+          <OpenNba nba={p.open_recommendations?.[0] ?? p.open_nba} lastCycle={p.last_cycle_at} />
+          {(p.open_recommendations ?? []).length > 1 && (
+            // One recommendation per therapy, each with its own lifecycle; contact limits are
+            // the patient's, shared by all of them.
+            <div className="mt-3 rounded-xl border border-line p-4" data-therapy-recommendations>
+              <p className="mb-2 text-sm font-semibold text-ink">
+                Open recommendations by therapy ({p.open_recommendations.length})
+              </p>
+              <ul className="divide-y divide-line text-sm">
+                {p.open_recommendations.map((r: Json) => {
+                  const t = p.therapies.find((x: Json) => x.therapy_id === r.therapy_id);
+                  return (
+                    <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <span>
+                        <span className="font-medium text-ink">{t ? titleCase(t.drug_name) : "Therapy"}</span>
+                        <span className="text-ink-muted"> · {r.action_label} by {r.channel_label}</span>
+                      </span>
+                      <Link className="underline underline-offset-2" to={`/nba/${r.id}`}>
+                        {r.status.replaceAll("_", " ")}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="mt-2 text-[12px] text-ink-subtle">Contact limits are shared: one contact counts for every therapy.</p>
+            </div>
+          )}
         </BentoCell>
         <BentoCard span="narrow" icon={<ShieldCheck />} title="Consent on record" description="Only the patient can change consent.">
           <ul className="divide-y divide-line">

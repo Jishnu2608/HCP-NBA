@@ -92,6 +92,18 @@ def history(
     return items
 
 
+def open_recommendations(
+    db: Session, target_type: str, target_id: str, viewer=None
+) -> list[RecommendationSummary]:
+    """Every live recommendation for this target (a patient has one per therapy)."""
+    rows = db.scalars(
+        select(Nba)
+        .where(Nba.target_type == target_type, Nba.target_id == target_id, Nba.status.in_(LIVE))
+        .order_by(Nba.priority.desc(), Nba.id.desc())
+    ).all()
+    return [RecommendationSummary(**out.nba_summary(db, n, viewer=viewer)) for n in rows]
+
+
 def open_recommendation(
     db: Session, target_type: str, target_id: str, viewer=None
 ) -> RecommendationSummary | None:

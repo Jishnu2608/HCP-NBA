@@ -52,6 +52,13 @@ class Hcp(Base):
     # Country of practice: "US" for the synthetic population; for an invited HCP the
     # country of residence they gave when accepting the invitation.
     country: Mapped[str | None] = mapped_column(String(8))
+    # Remote care (F1): an HCP serves patients outside their country only when they say so and
+    # name the countries (ISO 3166-1 alpha-2); their practice country is not their service area.
+    remote_care: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    remote_countries: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+    # Where the practice location came from: synthetic, missing (none recorded), confirmed (the
+    # HCP entered it) or verified (an administrator checked it).
+    location_status: Mapped[str | None] = mapped_column(String(16))
     rx_volume_annual: Mapped[int] = mapped_column(Integer, default=0)
     origin: Mapped[str] = mapped_column(
         String(16), default="synthetic", server_default="synthetic", index=True
@@ -59,6 +66,8 @@ class Hcp(Base):
     # Derived by the feature layer.
     segment: Mapped[str | None] = mapped_column(String(32), index=True)
     value_score: Mapped[float | None] = mapped_column(Float)
+    # How the behaviour-based score was derived (F4): version, window, evidence, category.
+    value_basis: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     channel_affinity: Mapped[str | None] = mapped_column(String(16))
     # Whether patients may send this HCP connection requests (the HCP pauses it; existing
     # connections and the HCP's own referrals are unaffected).
@@ -338,6 +347,18 @@ class PrivacyRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     respond_by: Mapped[date | None] = mapped_column(Date)
+    # F8: the decision and its reason, when it was completed, and for a correction what was
+    # asked, the identity check made before applying it, and the values before and after
+    # (kept on the request, readable only by privacy:manage; the audit names the fields).
+    decision: Mapped[str | None] = mapped_column(String(16))
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    requested_changes: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    identity_method: Mapped[str | None] = mapped_column(String(64))
+    identity_verified_at: Mapped[datetime | None] = mapped_column(DateTime)
+    identity_verified_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    previous_values: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    applied_values: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class IdempotencyRecord(Base):
@@ -391,6 +412,9 @@ class Invitation(Base):
     email: Mapped[str] = mapped_column(String(254), index=True)
     role: Mapped[str] = mapped_column(String(32))
     invited_by_user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
+    # An optional plain-text note from the inviter (F9), shown below the system wording,
+    # escaped, never replacing it. The inviter and time are the invitation's own.
+    personal_note: Mapped[str | None] = mapped_column(String(300))
     # The inviter's role when the invitation was sent (lineage survives later changes).
     inviter_role: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
@@ -649,6 +673,8 @@ class Product(Base):
     synthetic: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Days an MLR approval of this product's material lasts; null: the global default (F6).
+    approval_valid_days: Mapped[int | None] = mapped_column(Integer)
     # Read with the product, so the delivery gates need no query of their own.
     approvals: Mapped[list["ProductApproval"]] = relationship(lazy="selectin", viewonly=True)
 
@@ -795,6 +821,11 @@ class Content(Base):
     mlr_status: Mapped[str] = mapped_column(String(20), index=True)
     effective_date: Mapped[date | None] = mapped_column(Date)
     expiry_date: Mapped[date | None] = mapped_column(Date)
+    # Days this version's approval lasts, set by MLR before deciding; null: the product's
+    # or the global default (F6). `approval_policy` records what was applied at approval:
+    # {"days": n, "source": "content" | "product" | "default"}.
+    approval_valid_days: Mapped[int | None] = mapped_column(Integer)
+    approval_policy: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     # One row per version: `content_id` names a version everywhere (recommendations,
     # interactions, reviews). Versions of the same material share `lineage_id`.
     lineage_id: Mapped[str | None] = mapped_column(String(16), index=True)
@@ -838,6 +869,24 @@ class Content(Base):
     target_all_specialties: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     revision_kind: Mapped[str | None] = mapped_column(String(16))
     changed_fields: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class Specialty(Base):
+    """The HCP specialty catalogue, managed by an administrator (F5). Codes are stable (the
+    synthetic data uses NUCC names); a specialty is deactivated, never deleted, so history keeps
+    its meaning."""
+
+    __tablename__ = "specialty"
+
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    label: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Plain account ids, no foreign key: the catalogue outlives a demo rebuild of accounts.
+    created_by_user_id: Mapped[int | None] = mapped_column(Integer)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    updated_by_user_id: Mapped[int | None] = mapped_column(Integer)
 
 
 class MlrQualification(Base):
@@ -1126,9 +1175,84 @@ class HealthReading(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     patient_id: Mapped[str] = mapped_column(ForeignKey("patient.patient_id"))
     measure: Mapped[str] = mapped_column(String(32))
+    # In the type's canonical unit, computed once from what was entered (F3).
     values: Mapped[dict[str, Any]] = mapped_column(JSON)
     taken_at: Mapped[datetime] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # What the patient entered and in which unit, and the validated rule used (F3). Readings
+    # from before units existed were entered in the canonical unit.
+    unit: Mapped[str | None] = mapped_column(String(16))
+    original_values: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    conversion: Mapped[str | None] = mapped_column(String(48))
+
+
+class MeasureType(Base):
+    """A Health Plan measurement type (F3), managed by an administrator. The code is stable
+    and never deleted; `components` hold the recordable range in `canonical_unit`; `units`
+    are the units a reading may be entered in (others than canonical only through a
+    validated rule in `clinical.units`)."""
+
+    __tablename__ = "measure_type"
+
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    label: Mapped[str] = mapped_column(String(64))
+    description: Mapped[str | None] = mapped_column(String(500))
+    category: Mapped[str] = mapped_column(String(32), default="general")
+    components: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    canonical_unit: Mapped[str] = mapped_column(String(16))
+    units: Mapped[list[str]] = mapped_column(JSON)
+    default_unit: Mapped[str] = mapped_column(String(16))
+    input_type: Mapped[str] = mapped_column(String(16), default="numeric")
+    precision: Mapped[int] = mapped_column(Integer, default=1)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Plain ids (no foreign key), so a demo rebuild can keep the catalogue.
+    updated_by_user_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class CheckinReminder(Base):
+    """A reminder about a missed check-in (F3): one attempt per row. `status` is the in-app
+    reminder's (pending, sent, failed, cancelled); `email_status` the email's, as it really
+    went (sent, failed, not_consented, no_address, not_configured)."""
+
+    __tablename__ = "checkin_reminder"
+    __table_args__ = (
+        UniqueConstraint("patient_id", "missed_day", "attempt", name="uq_checkin_reminder"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patient.patient_id"), index=True)
+    missed_day: Mapped[date] = mapped_column(Date)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    email_status: Mapped[str | None] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(String(32))
+    scheduled_for: Mapped[datetime] = mapped_column(DateTime)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ProcessingRestriction(Base):
+    """Restriction of processing of a patient's data (F8; owner decision 2026-11-07). While
+    active the record is kept and the care team may read it; the engine, outreach,
+    reminders, AI, analytics, learning and exports leave it out; audit and retention go on.
+    Only an administrator with privacy:manage starts or lifts it."""
+
+    __tablename__ = "processing_restriction"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patient.patient_id"), index=True)
+    request_id: Mapped[int | None] = mapped_column(ForeignKey("privacy_request.id"))
+    reason: Mapped[str] = mapped_column(String(500))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    started_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    lifted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    lifted_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    lift_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 class CheckIn(Base):

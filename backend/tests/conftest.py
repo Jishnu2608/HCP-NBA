@@ -434,3 +434,18 @@ def approve_by_signoffs(client, cid, who="compliance1", **extra):
         else:
             return last
     return last
+
+
+def serve_uk_remotely(db) -> None:
+    """The demo HCP accounts (US practices) offer remote care to UK and Irish patients, so
+    journeys with such a patient can route to them: a cross-border match needs exactly this
+    authorisation (F1)."""
+    from sqlalchemy import select as _select
+
+    from app.models import Hcp as _Hcp
+    from app.models import User as _User
+
+    ids = db.scalars(_select(_User.hcp_id).where(_User.hcp_id.is_not(None))).all()
+    for hcp in db.scalars(_select(_Hcp).where(_Hcp.hcp_id.in_(ids), _Hcp.country == "US")):
+        hcp.remote_care, hcp.remote_countries = True, ["GB", "IE"]
+    db.flush()

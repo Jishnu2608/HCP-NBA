@@ -1,5 +1,6 @@
 // Portal pages for the two audiences themselves: an HCP and a patient. Plain language,
 // own record only.
+import { PracticeLocationCard } from "./PracticeLocation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RepresentativeCard } from "./Territories";
 import { MaterialLinks } from "./ContentFiles";
@@ -1675,6 +1676,7 @@ export function MyProfile() {
         )
         }
       />
+      {p.practice && <PracticeLocationCard practice={p.practice} />}
       {can(P.SELF_CONTACT_PREFERENCES) && (
         <Card className="mt-6" title="Contact preferences" description="How pharmaceutical representatives and their outreach may contact you. Changes apply at once.">
           <ContactPreferencesPanel onBehalf={false} />

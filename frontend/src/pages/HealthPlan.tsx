@@ -99,8 +99,13 @@ export function ReadingsCharts({
             table={
               <ChartTable
                 caption={`${m.label} readings`}
-                head={["Taken", ...m.components.map((c: Json) => `${c.label} (${c.unit})`)]}
-                rows={[...m.readings].reverse().map((r: Json) => [fmtDateTime(r.taken_at), ...m.components.map((c: Json) => r.values[c.key])])}
+                head={["Taken", ...m.components.map((c: Json) => `${c.label} (${c.unit})`), "As entered"]}
+                rows={[...m.readings].reverse().map((r: Json) => [
+                  fmtDateTime(r.taken_at),
+                  ...m.components.map((c: Json) => r.values[c.key]),
+                  // The value and unit the patient entered (F3); conversions are shown, never hidden.
+                  `${m.components.map((c: Json) => (r.original_values ?? r.values)[c.key]).join(" / ")} ${r.unit ?? m.components[0]?.unit}`,
+                ])}
               />
             }
           >
@@ -175,6 +180,8 @@ function TodayCheckins({ data }: { data: Json }) {
   const progress = data.progress;
   const [open, setOpen] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
+  // The unit chosen per measurement (F3); the type's default until changed.
+  const [unitOf, setUnitOf] = useState<Record<string, string>>({});
   const refresh = (r: Json) => {
     void client.invalidateQueries({ queryKey: ["insights"] });
     if (r?.progress?.coin_today && !progress.coin_today) toast("Daily check-in goal reached. You earned a coin.");
@@ -183,6 +190,7 @@ function TodayCheckins({ data }: { data: Json }) {
     mutationFn: (m: Json) =>
       post("/me/readings", {
         measure: m.key,
+        unit: unitOf[m.key] ?? m.default_unit,
         values: Object.fromEntries(m.components.map((c: Json) => [c.key, Number(values[`${m.key}.${c.key}`])])),
       }),
     onSuccess: (r) => {
@@ -231,15 +239,27 @@ function TodayCheckins({ data }: { data: Json }) {
             </div>
             {open === m.key && (
               <form onSubmit={submit(m)} className="mt-3 flex flex-wrap items-end gap-3">
+                {(m.units ?? []).length > 1 && (
+                  <label className="text-sm font-medium text-ink">
+                    Unit
+                    <select
+                      className="mt-1.5 block h-11 rounded-lg border border-line bg-surface px-3 text-sm"
+                      value={unitOf[m.key] ?? m.default_unit}
+                      onChange={(e) => setUnitOf((u) => ({ ...u, [m.key]: e.target.value }))}
+                    >
+                      {m.units.map((u: string) => (
+                        <option key={u} value={u}>{u}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {m.components.map((c: Json) => (
                   <TextField
                     key={c.key}
-                    label={`${c.label} (${c.unit})`}
+                    label={`${c.label} (${unitOf[m.key] ?? m.default_unit ?? c.unit})`}
                     type="number"
                     inputMode="decimal"
-                    min={c.min}
-                    max={c.max}
-                    step={c.step}
+                    step="any"
                     required
                     className="w-36"
                     value={values[`${m.key}.${c.key}`] ?? ""}
@@ -452,6 +472,7 @@ export function HealthPlanSection({ onContact }: { onContact: () => void }) {
             <CheckinCalendar calendar={d.calendar} query={q} />
             <ReadingsCharts readings={d.readings} query={q} />
           </BentoGrid>
+          <ReminderList reminders={d.reminders} />
           <div className="mt-4">
             <Board />
           </div>
@@ -639,6 +660,42 @@ export function CarePlanEditor({ patientId }: { patientId: string }) {
           <ReadingsCharts readings={d.readings} query={q} title="Readings vs target" staff />
         </BentoGrid>
       )}
+      {plan && <ReminderList reminders={d.reminders} />}
     </section>
+  );
+}
+
+const REMINDER_LABEL: Record<string, string> = {
+  pending: "Scheduled",
+  sent: "Shown in your portal",
+  failed: "Not delivered",
+  cancelled: "Cancelled",
+};
+const EMAIL_LABEL: Record<string, string> = {
+  sent: "email sent",
+  failed: "email failed",
+  not_consented: "no email (not consented)",
+  no_address: "no email address",
+  not_configured: "email not configured",
+};
+
+/** Missed check-in reminders with their real status (F3): nothing is shown as delivered
+ * that was only scheduled, and an email that failed says so. */
+export function ReminderList({ reminders }: { reminders: Json[] | undefined }) {
+  if (!reminders?.length) return null;
+  return (
+    <Card className="mt-6" title="Check-in reminders" description="Sent when a day's check-ins were missed: at most one, never at night.">
+      <ul className="divide-y divide-line text-sm" data-reminders>
+        {reminders.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span>Missed on {fmtDate(r.missed_day)}{r.attempt > 1 ? " · retry" : ""}</span>
+            <span className="text-ink-subtle">
+              <Badge tone={r.status === "sent" ? "ok" : r.status === "failed" ? "warn" : "neutral"}>{REMINDER_LABEL[r.status] ?? r.status}</Badge>
+              {r.email_status ? ` ${EMAIL_LABEL[r.email_status] ?? r.email_status}` : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }

@@ -7,9 +7,23 @@ from sqlalchemy.orm import Session
 
 from app.models import EngineConfig
 
+# The range an MLR approval validity may take, wherever it is set (F6).
+VALIDITY_MIN, VALIDITY_MAX = 30, 1095
+
 DEFAULTS: dict[str, Any] = {
     # Rolling window for proportion of days covered, and the adequacy threshold.
     "pdc_window_days": 180,
+    # How long an MLR approval lasts when neither the content nor its product sets it (F6).
+    "mlr_approval_valid_days": 730,
+    # Missed check-in reminders (F3; owner decision 2026-11-07): conservative by default.
+    "checkin_reminders": {
+        "enabled": True,
+        "delay_hours": 1,
+        "max_attempts": 2,
+        "cooldown_hours": 24,
+        "quiet_start_hour": 21,
+        "quiet_end_hour": 8,
+    },
     "pdc_threshold": 0.80,
     # Points each driver can add to the 0-100 adherence risk score.
     "risk_weights": {
@@ -107,6 +121,19 @@ def validate_value(key: str, value: Any) -> str | None:
     problem = check(DEFAULTS[key], value, "")
     if problem is None and key == "auto_cycle" and value["hour_utc"] > 23:
         return "auto_cycle.hour_utc must be between 0 and 23."
+    if (
+        problem is None
+        and key == "mlr_approval_valid_days"
+        and not (VALIDITY_MIN <= value <= VALIDITY_MAX)
+    ):
+        return f"mlr_approval_valid_days must be between {VALIDITY_MIN} and {VALIDITY_MAX}."
+    if problem is None and key == "checkin_reminders":
+        if not 1 <= value["max_attempts"] <= 2:
+            return "checkin_reminders.max_attempts must be 1 or 2."
+        if value["cooldown_hours"] < 24:
+            return "checkin_reminders.cooldown_hours must be at least 24."
+        if value["quiet_start_hour"] > 23 or value["quiet_end_hour"] > 23:
+            return "checkin_reminders quiet hours must be between 0 and 23."
     if problem is None and key == "aggregate_min_cohort" and value < 5:
         # Below this, de-identified figures could point at individuals.
         return "aggregate_min_cohort must be at least 5."

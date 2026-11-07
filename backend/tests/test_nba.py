@@ -182,9 +182,19 @@ def cycled(tmp_path_factory):
 
 
 def latest(db, target_id) -> Nba | None:
+    """The person's top live recommendation (a patient may have one per therapy, F2)."""
     return db.scalar(
-        select(Nba).where(Nba.target_id == target_id, Nba.status.in_(LIVE)).order_by(Nba.id.desc())
+        select(Nba)
+        .where(Nba.target_id == target_id, Nba.status.in_(LIVE))
+        .order_by(Nba.priority.desc(), Nba.id.desc())
     )
+
+
+def live(db, target_id) -> list[Nba]:
+    """Every live recommendation of the person (one per therapy for a patient, F2)."""
+    return db.scalars(
+        select(Nba).where(Nba.target_id == target_id, Nba.status.in_(LIVE)).order_by(Nba.id)
+    ).all()
 
 
 def test_ready_recommendations_never_violate_a_gate(cycled):
@@ -235,11 +245,17 @@ def test_blocked_recommendations_carry_the_failed_gate_in_audit(cycled):
 
 
 def test_one_recommendation_per_target_per_cycle(cycled):
+    """One per HCP; one per patient therapy (F2, 2026-11-07), never two for one therapy."""
     db, result = cycled
     rows = db.execute(
-        select(Nba.target_type, Nba.target_id).where(Nba.cycle_id == result.cycle.id)
+        select(Nba.target_type, Nba.target_id, Nba.therapy_id).where(
+            Nba.cycle_id == result.cycle.id
+        )
     ).all()
     assert len(rows) == len(set(rows))
+    hcps = [(t, i) for t, i, _ in rows if t == "HCP"]
+    assert len(hcps) == len(set(hcps))
+    assert all(th is not None for t, _, th in rows if t == "PATIENT")
     ranks = db.execute(
         select(NbaCandidate.nba_id, NbaCandidate.rank).where(NbaCandidate.nba_id.is_not(None))
     ).all()
@@ -263,7 +279,9 @@ def test_scenario_3_forgetful_patient_gets_text_refill_reminder(cycled):
 
 def test_scenario_4_unconsented_preferred_channel_is_avoided_and_explained(cycled):
     db, _ = cycled
-    nba = latest(db, "PAT_00002")
+    nba = next(
+        n for n in live(db, "PAT_00002") if (n.withheld or {}).get("kind") == "preferred_channel"
+    )
     assert nba.status == "ready_for_review" and nba.channel != "sms"
     assert nba.withheld == {
         "kind": "preferred_channel",
@@ -284,8 +302,10 @@ def test_opted_out_patient_is_blocked_and_adherent_patient_is_left_alone(cycled)
 
 def test_cost_barrier_and_never_starter_get_fitting_actions(cycled):
     db, _ = cycled
-    assert latest(db, "PAT_00005").action == "cost_support"
-    never_started = latest(db, "PAT_00006")
+    assert "cost_support" in {n.action for n in live(db, "PAT_00005")}
+    never_started = next(
+        n for n in live(db, "PAT_00006") if "no fill on record" in n.rationale.lower()
+    )
     assert never_started.action != "refill_nudge"
     assert "no fill on record" in never_started.rationale.lower()
 

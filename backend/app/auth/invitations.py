@@ -20,6 +20,7 @@ so at most one link per invitation works at a time.
 """
 
 import logging
+import re
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
@@ -177,6 +178,7 @@ def _send(db: Session, inv: Invitation, token: str) -> str | None:
             link=_link(token),
             expires_at=inv.expires_at,
             patient=inv.role == Role.PATIENT,
+            note=inv.personal_note,
         )
     )
     try:
@@ -247,6 +249,30 @@ def _reveals_accounts(actor: User) -> bool:
     return can(actor, Permission.USER_MANAGE)
 
 
+NOTE_MAX = 300
+_URL = re.compile(r"(https?://|www\.|\b[\w-]+\.(com|net|org|io|co|info|link|xyz)\b)", re.I)
+_PATIENT_ID = re.compile(r"\bPAT_\w+|\bHCP_\w+", re.I)
+
+
+def clean_note(note: str | None) -> str | None:
+    """An optional personal note (F9): plain text, at most 300 characters, no links, markup
+    or record identifiers. It is escaped when shown and never replaces the system wording."""
+    if note is None:
+        return None
+    text = "".join(ch for ch in str(note) if ch == "\n" or ch.isprintable()).strip()
+    if not text:
+        return None
+    if len(text) > NOTE_MAX:
+        raise AuthError(422, "note_too_long", f"The note is at most {NOTE_MAX} characters.")
+    if "<" in text or ">" in text or _URL.search(text):
+        raise AuthError(422, "note_not_allowed", "The note is plain text without links or markup.")
+    if _PATIENT_ID.search(text):
+        raise AuthError(
+            422, "note_not_allowed", "Leave record identifiers and health details out of the note."
+        )
+    return text
+
+
 def create(
     db: Session,
     actor: User,
@@ -254,7 +280,9 @@ def create(
     role: str,
     patient_id: str | None = None,
     specialties: list[str] | None = None,
+    note: str | None = None,
 ) -> tuple[Invitation, str | None]:
+    note = clean_note(note)
     if role not in INVITE_PERMISSION:
         raise AuthError(422, "invalid_role", "Choose a role that can be invited.")
     if not can_invite(actor, role):
@@ -306,12 +334,14 @@ def create(
         db, email=email, role=role, inviter_id=actor.id, inviter_role=actor.role,
         patient_id=patient_id, specialties=chosen,
     )  # fmt: skip
+    inv.personal_note = note
     for old in still_open:
         _revoke(db, actor, old, replaced_by=inv)
     dev_link = _send(db, inv, token)
     audit.record(
         db, "invitation_created", "invitation", inv.id, actor=actor.username,
-        actor_role=actor.role, detail={"role": role, "delivery": inv.delivery},
+        actor_role=actor.role,
+        detail={"role": role, "delivery": inv.delivery, "note": bool(note)},
     )  # fmt: skip
     return inv, dev_link
 
@@ -695,3 +725,73 @@ def listing(db: Session, actor: User, status: str | None, limit: int, offset: in
     if status:
         items = [i for i in items if i["status"] == status]
     return {"total": len(items), "counts": counts, "items": items[offset : offset + limit]}
+
+
+BULK_MAX = 50
+
+
+def bulk_create(
+    db: Session,
+    actor: User,
+    emails: list[str],
+    role: str,
+    key: str,
+    specialties: list[str] | None = None,
+    note: str | None = None,
+) -> dict:
+    """Invites several people to one role (F9). Each recipient is validated and invited on
+    its own, so one bad address never stops the rest; duplicates in the batch are reported;
+    the role hierarchy, the duplicate-invitation rule and the inviter's rate limit apply to
+    every recipient exactly as to a single invitation. Patients are invited from their record,
+    never in bulk. A repeated batch key returns the first answer."""
+    from app.core import ratelimit
+    from app.models import AuditLog
+
+    if role == Role.PATIENT:
+        raise AuthError(422, "invite_from_record", "Invite a patient from their record.")
+    if not can_invite(actor, role):
+        raise _forbidden()
+    if not emails or len(emails) > BULK_MAX:
+        raise AuthError(422, "batch_size", f"Invite 1 to {BULK_MAX} people at a time.")
+    note = clean_note(note)
+    prior = db.scalar(
+        select(AuditLog).where(
+            AuditLog.action == "invitation_bulk_processed",
+            AuditLog.entity_id == f"{actor.id}:{key}"[:64],
+        )
+    )
+    if prior is not None:
+        return {**prior.detail["result"], "replayed": True}
+    results, seen = [], set()
+    for raw in emails:
+        email = (raw or "").strip().lower()
+        entry = {"email": email}
+        if email in seen:
+            results.append({**entry, "status": "duplicate", "code": "duplicate_in_batch"})
+            continue
+        seen.add(email)
+        nested = db.begin_nested()
+        try:
+            ratelimit.consume(db, "invite_create", f"user:{actor.id}")
+            inv, _ = create(db, actor, email, role, specialties=specialties, note=note)
+            nested.commit()
+            results.append({**entry, "status": "invited", "invitation_id": inv.id,
+                            "delivery": inv.delivery})  # fmt: skip
+        except AuthError as exc:
+            nested.rollback()
+            results.append({**entry, "status": "failed", "code": exc.code,
+                            "message": exc.detail.get("message")})  # fmt: skip
+    summary = {
+        "invited": sum(r["status"] == "invited" for r in results),
+        "failed": sum(r["status"] == "failed" for r in results),
+        "duplicates": sum(r["status"] == "duplicate" for r in results),
+    }
+    result = {"results": results, **summary}
+    audit.record(
+        db, "invitation_bulk_processed", "invitation_batch", f"{actor.id}:{key}"[:64],
+        actor=actor.username, actor_role=actor.role,
+        detail={"role": role, **summary, "result": {**summary, "results": [
+            {k: v for k, v in r.items() if k != "email"} | {"n": i} for i, r in enumerate(results)
+        ]}},
+    )  # fmt: skip
+    return result

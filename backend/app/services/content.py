@@ -18,7 +18,12 @@ APPROVED_AUDIENCE = {
     Permission.CONTENT_READ_APPROVED_HCP: TargetType.HCP,
     Permission.CONTENT_READ_APPROVED_PATIENT: TargetType.PATIENT,
 }
-READ = (Permission.CONTENT_READ_ALL, Permission.CONTENT_PROPOSE, *APPROVED_AUDIENCE)
+READ = (
+    Permission.CONTENT_READ_ALL,
+    Permission.CONTENT_PROPOSE,
+    Permission.CONTENT_PROPOSE_PATIENT,
+    *APPROVED_AUDIENCE,
+)
 
 
 def audiences(user: User) -> set[str]:

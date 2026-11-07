@@ -322,7 +322,7 @@ export default function ContentLibrary() {
   const { can } = useAuth();
   const reviewer = can(P.CONTENT_APPROVE);
   const governance = can(P.CONTENT_READ_ALL);
-  const proposer = can(P.CONTENT_PROPOSE);
+  const proposer = can(P.CONTENT_PROPOSE) || can(P.CONTENT_PROPOSE_PATIENT);
   const [view, setView] = useState<ReviewView>(reviewer ? "review" : "all");
   const [repView, setRepView] = useState<RepView>("approved");
   const list = useQuery({ queryKey: ["content"], queryFn: () => api<Json[]>("/content"), refetchInterval: 60_000 });

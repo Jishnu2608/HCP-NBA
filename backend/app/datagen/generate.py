@@ -115,6 +115,49 @@ CONDITION_OF_MEASURE = {
 }
 
 
+def _specialty_rows(db: Session) -> list[dict]:
+    from app.core.db import has_table
+    from app.models import Specialty
+
+    if not has_table(db, "specialty"):
+        return []
+    return [
+        {"code": s.code, "label": s.label, "description": s.description, "active": s.active,
+         "created_at": s.created_at, "updated_at": s.updated_at}
+        for s in db.scalars(select(Specialty))
+    ]  # fmt: skip
+
+
+def _restore_specialties(db: Session, rows: list[dict]) -> None:
+    from app.models import Specialty
+
+    if rows:
+        db.add_all(Specialty(**r) for r in rows)
+        db.flush()
+    vocabulary.seed_specialties(db)
+
+
+def _measure_rows(db: Session) -> list[dict]:
+    """The measurement catalogue an administrator configured (F3), kept across a rebuild."""
+    from app.core.db import has_table
+    from app.models import MeasureType
+
+    if not has_table(db, "measure_type"):
+        return []
+    cols = [c.key for c in MeasureType.__table__.columns]
+    return [{k: getattr(m, k) for k in cols} for m in db.scalars(select(MeasureType))]
+
+
+def _restore_measures(db: Session, rows: list[dict]) -> None:
+    from app.clinical import measure_catalogue
+    from app.models import MeasureType
+
+    if rows:
+        db.add_all(MeasureType(**r) for r in rows)
+        db.flush()
+    measure_catalogue.seed(db)
+
+
 def wipe(db: Session) -> None:
     for table in reversed(present_tables(db)):
         if table.name not in KEPT_TABLES:
@@ -124,6 +167,32 @@ def wipe(db: Session) -> None:
 
 
 # --- HCPs --------------------------------------------------------------------
+
+
+# Some synthetic HCPs practise outside the US, serve patients remotely or have no recorded
+# location (F1), chosen by position so no other generated value changes. Heroes stay as they are.
+INTERNATIONAL = {
+    "GB": [("London", None), ("Manchester", None), ("Leeds", None)],
+    "IN": [("Mumbai", "MH"), ("Bengaluru", "KA"), ("Delhi", "DL")],
+}
+
+
+def _place_internationally(i: int, hcp: Hcp) -> None:
+    if i <= 20:
+        return
+    if i % 13 == 0:
+        city, region = INTERNATIONAL["GB"][i % 3]
+        hcp.country, hcp.state, hcp.city, hcp.zip = "GB", region, city, None
+    elif i % 17 == 0:
+        city, region = INTERNATIONAL["IN"][i % 3]
+        hcp.country, hcp.state, hcp.city, hcp.zip = "IN", region, city, None
+    elif i % 11 == 0:
+        # A US practice offering remote care to UK and Indian patients.
+        hcp.remote_care, hcp.remote_countries = True, ["GB", "IN"]
+    elif i % 19 == 0:
+        # An incomplete profile: never offered for routing until a location is recorded.
+        hcp.country = hcp.state = hcp.city = hcp.zip = None
+        hcp.location_status = "missing"
 
 
 def build_hcps(cfg: GenConfig) -> tuple[list[Hcp], dict[str, dict]]:
@@ -154,7 +223,13 @@ def build_hcps(cfg: GenConfig) -> tuple[list[Hcp], dict[str, dict]]:
             country="US",
             zip=f"{zip3}{rng.randrange(100):02d}",
             rx_volume_annual=hero.get("rx_volume", int(median_rx * rng.lognormvariate(0, 0.5))),
+            location_status="synthetic",
         )
+        # The state drawn for the HCP, kept for the patient pools below so that placing some
+        # HCPs abroad (F1) leaves every generated patient exactly as before.
+        hcp.generated_state = state
+        if not hero:
+            _place_internationally(i, hcp)
         hcps.append(hcp)
         traits[hcp.hcp_id] = hero.get("traits") or behavior.make_hcp_traits(rng, specialty)
     return hcps, traits
@@ -618,7 +693,12 @@ def build_users(cfg: GenConfig, hcps: list[Hcp], patients: list[Patient]):
 
 def assign_reps(reps: list[User], hcps: list[Hcp]) -> list[RepHcp]:
     """One territory per state, shared round-robin by the reps covering it. Heroes go to rep 1."""
-    states = sorted({h.state for h in hcps})
+
+    # A territory is a US state, or the country for practices abroad or without a location.
+    def area(h: Hcp) -> str:
+        return h.state or h.country or "-"
+
+    states = sorted({area(h) for h in hcps})
     reps_in_state = defaultdict(list)
     for n, rep in enumerate(reps):
         reps_in_state[states[n % len(states)]].append(rep)
@@ -627,9 +707,9 @@ def assign_reps(reps: list[User], hcps: list[Hcp]) -> list[RepHcp]:
         if n in HCP_HEROES:
             rep = reps[0]
         else:
-            pool = reps_in_state[hcp.state] or reps
-            rep = pool[counter[hcp.state] % len(pool)]
-            counter[hcp.state] += 1
+            pool = reps_in_state[area(hcp)] or reps
+            rep = pool[counter[area(hcp)] % len(pool)]
+            counter[area(hcp)] += 1
         rows.append(RepHcp(rep_user_id=rep.id, hcp_id=hcp.hcp_id))
     return rows
 
@@ -651,7 +731,7 @@ def _hcps_by_state(hcps: list[Hcp]) -> dict:
     hcps_by_state: dict = defaultdict(lambda: defaultdict(list))
     for h in hcps:
         key = "primary" if h.specialty in ref.PRIMARY_CARE else h.specialty
-        hcps_by_state[h.state][key].append(h.hcp_id)
+        hcps_by_state[getattr(h, "generated_state", h.state)][key].append(h.hcp_id)
     all_primary = [h.hcp_id for h in hcps if h.specialty in ref.PRIMARY_CARE]
     for state_map in hcps_by_state.values():
         state_map["primary"] = state_map["primary"] or all_primary
@@ -700,6 +780,9 @@ def generate(
     # Registered and invited accounts, invitations and the security audit trail are not
     # demo data: carry them across the rebuild. No session survives it.
     registered = assignments.snapshot(db)
+    # The specialty catalogue is administrator-managed, not demo data: carried across (F5).
+    kept_specialties = _specialty_rows(db)
+    kept_measures = _measure_rows(db)
     # Real patients (self-registered or clinic) and what they and their care team recorded
     # are not demo data either.
     registered["real_patients"] = records.snapshot(db)
@@ -874,6 +957,8 @@ def generate(
     from app.datagen import geography
 
     geography.apply(db)
+    _restore_specialties(db, kept_specialties)
+    _restore_measures(db, kept_measures)
 
     # The outcome simulator has played the population up to its generation day.
     clock.set_simulated_through(db, cfg.as_of)

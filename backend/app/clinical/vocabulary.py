@@ -10,14 +10,62 @@ from app.models.enums import Measure
 
 PRIMARY_CARE = ("Family Medicine", "Internal Medicine")
 
-# The controlled list of HCP specialties (code -> display label). Codes are the NUCC
-# specialty names the synthetic data uses; an HCP may hold several. No default exists.
-SPECIALTIES: dict[str, str] = {
+# HCP specialties (code -> display label). The administrator-managed `specialty` table is
+# the source of truth (F5); these four seed it (migration c8d4e6a2f1b7, synthetic data) and
+# stand in only while a database has no catalogue yet. Codes are the NUCC specialty names the
+# synthetic data uses; an HCP may hold several. No default exists.
+BUILTIN_SPECIALTIES: dict[str, str] = {
     "Cardiovascular Disease": "Cardiology",
     "Endocrinology": "Endocrinology",
     "Family Medicine": "Family Medicine",
     "Internal Medicine": "Internal Medicine (general medicine)",
 }
+# Every known specialty, active or not, so history keeps its labels; refreshed from the table.
+SPECIALTIES: dict[str, str] = dict(BUILTIN_SPECIALTIES)
+_ACTIVE: list[str] = list(BUILTIN_SPECIALTIES)
+_loaded_at = 0.0
+CACHE_SECONDS = 30
+
+
+def load_specialties(db, *, force: bool = False) -> None:
+    """Refreshes the in-process catalogue from the `specialty` table (at most every 30 s
+    unless forced; other server processes catch up within that time)."""
+    global _loaded_at
+    import time
+
+    from sqlalchemy import select
+
+    if not force and time.monotonic() - _loaded_at < CACHE_SECONDS:
+        return
+    from app.core.db import has_table
+    from app.models import Specialty
+
+    # Through the session's own connection: a separate inspector connection could roll back
+    # the caller's open transaction where the pool shares one connection (SQLite in memory).
+    if not has_table(db, "specialty"):
+        return
+    rows = db.scalars(select(Specialty).order_by(Specialty.created_at, Specialty.code)).all()
+    known = {r.code: r.label for r in rows} or dict(BUILTIN_SPECIALTIES)
+    SPECIALTIES.clear()
+    SPECIALTIES.update(known)
+    _ACTIVE[:] = [r.code for r in rows if r.active] if rows else list(BUILTIN_SPECIALTIES)
+    _loaded_at = time.monotonic()
+
+
+def seed_specialties(db) -> None:
+    """Writes the built-in specialties into an empty catalogue (new or rebuilt databases)."""
+    from sqlalchemy import func, select
+
+    from app.models import Specialty
+
+    if not db.scalar(select(func.count()).select_from(Specialty)):
+        db.add_all(Specialty(code=c, label=lb) for c, lb in BUILTIN_SPECIALTIES.items())
+        db.flush()
+    load_specialties(db, force=True)
+
+
+def active_specialties() -> list[str]:
+    return list(_ACTIVE)
 
 
 def specialty_label(code: str) -> str:
@@ -25,7 +73,8 @@ def specialty_label(code: str) -> str:
 
 
 def specialty_options() -> list[dict]:
-    return [{"code": code, "label": label} for code, label in SPECIALTIES.items()]
+    """The active specialties to choose from (deactivated ones keep their label in history)."""
+    return [{"code": code, "label": SPECIALTIES.get(code, code)} for code in _ACTIVE]
 
 
 # Specialist per adherence measure (also used by the synthetic data generator).

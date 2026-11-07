@@ -55,6 +55,8 @@ LIMITS: dict[str, tuple[int, int]] = {
     "login_fail_email": (20, 15 * MINUTE),
     "signup_ip": (5, 15 * MINUTE),
     "otp_send": (3, 10 * MINUTE),
+    # An administrator resending a pending registration's code (F8), per account.
+    "admin_verification_resend": (3, 60 * MINUTE),
     "otp_send_email": (6, 60 * MINUTE),
     "otp_verify": (5, 10 * MINUTE),
     # Forgot password: requests per client address (the email + address limit is otp_send).

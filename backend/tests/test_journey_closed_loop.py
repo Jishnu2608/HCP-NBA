@@ -17,6 +17,7 @@ from conftest import (
     auth,
     challenge_of,
     new_session,
+    serve_uk_remotely,
     signed_in,
     verify,
 )
@@ -48,6 +49,7 @@ def env():
     db = new_session()
     generate(db, GenConfig(seed=73, n_patients=160, n_hcps=40, n_reps=3, n_care_managers=3))
     cycle.run(db)
+    serve_uk_remotely(db)
     db.commit()
     app.dependency_overrides[get_db] = lambda: db
     yield ApiClient(app), db
@@ -552,8 +554,14 @@ def test_routing_shows_country_and_says_when_none_is_local(env, reon):
         params={"condition_id": reon["condition"]},
         headers=reon["cm"],
     ).json()
-    assert options["patient_country"] == "GB" and options["local_match"] is False
-    assert all(o["country_label"] in ("United States", None) for o in options["items"])
+    # No suitable HCP practises in the UK: only US practices that serve the UK remotely are
+    # offered (F1), and the others are counted as not serving this country.
+    assert options["patient_country"] == "GB"
+    matches = [o["match"] for o in options["items"]]
+    assert matches and set(matches) <= {"same_country", "remote"}
+    assert matches == sorted(matches, key=lambda m: m != "same_country")
+    assert all((o["country"] == "GB") == (o["match"] == "same_country") for o in options["items"])
+    assert {e["reason"] for e in options["excluded"]} >= {"country_not_supported"}
 
 
 # --- B15: a disabled HCP is not routable, and their waiting consultations come back ----------

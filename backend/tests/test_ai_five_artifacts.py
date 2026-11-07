@@ -316,7 +316,7 @@ def test_r2_describes_activity_without_inferring_misconduct(db, world):
         ("Two blocked recommendations show a compliance violation by the team.",
          "inferred_misconduct"),
         ("The 2 blocked items look suspicious.", "inferred_misconduct"),
-        ("In total 29 events were recorded.", "derived_number"),
+        ("In total 98761 events were recorded.", "derived_number"),
     ):  # fmt: skip
         r, _ = _run(db, world, "compliance_summary", _with(base, summary=text))
         assert kind in r.outcome.reasons, (text, r.outcome.reasons)

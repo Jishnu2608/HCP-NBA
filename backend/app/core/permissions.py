@@ -41,8 +41,15 @@ class Permission(StrEnum):
     # Record which MLR disciplines (medical, legal, regulatory) a reviewer may sign off: an
     # assignment, never a role change, and never itself an approval (Master_Build rule 78).
     MLR_QUALIFICATION_MANAGE = "mlr:qualification:manage"
+    # Manage the HCP specialty catalogue and verify HCP practice locations (F1, F5).
+    SPECIALTY_MANAGE = "specialty:manage"
+    # Manage the Health Plan measurement catalogue and its units (F3).
+    MEASURE_MANAGE = "measure:manage"
     # Propose HCP content and revise one's own proposals; the decision stays with MLR.
     CONTENT_PROPOSE = "content:propose"
+    # Propose patient education or care-support material (never promotional) and revise
+    # one's own proposals; MLR signs it off and the hospital clears it per place (F6).
+    CONTENT_PROPOSE_PATIENT = "content:propose:patient"
     # Governance
     AUDIT_READ = "audit:read"
     # Audit detail with account emails and patient / HCP ids left in (others see them masked).
@@ -191,6 +198,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.INVITE_CARE_MANAGER,
             P.INVITE_COMPLIANCE,
             P.MLR_QUALIFICATION_MANAGE,
+            P.SPECIALTY_MANAGE,
+            P.MEASURE_MANAGE,
             P.INVITATION_READ_ALL,
             P.PRIVACY_SELF,
             P.PRIVACY_MANAGE,
@@ -241,6 +250,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.NBA_REVIEW_PATIENT,
             P.CONTENT_READ_APPROVED_PATIENT,
             P.PATIENT_CARE_MANAGE,
+            P.CONTENT_PROPOSE_PATIENT,
             P.AI_CASE_BRIEF,
             P.AI_DECISION_TRACE,
             P.AI_QUEUE_BRIEF,
@@ -351,6 +361,7 @@ CARE_PERMISSIONS = frozenset(
         P.NBA_REVIEW_PATIENT,
         P.CONTENT_READ_APPROVED_PATIENT,
         P.PATIENT_CARE_MANAGE,
+        P.CONTENT_PROPOSE_PATIENT,
         P.SELF_CONSENT_MANAGE,
         P.SELF_PATIENTS_READ,
         P.SELF_HEALTH_MANAGE,

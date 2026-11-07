@@ -16,6 +16,7 @@ from conftest import (
     auth,
     challenge_of,
     new_session,
+    serve_uk_remotely,
     signed_in,
     token_of,
     verify,
@@ -50,6 +51,7 @@ def env():
     db = new_session()
     generate(db, GenConfig(seed=61, n_patients=160, n_hcps=40, n_reps=4, n_care_managers=3))
     cycle.run(db)
+    serve_uk_remotely(db)
     db.commit()
     app.dependency_overrides[get_db] = lambda: db
     yield ApiClient(app), db

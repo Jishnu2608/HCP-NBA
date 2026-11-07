@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
+from app.commercial import engagement_score
 from app.core.db import SessionLocal
 from app.core.engine_config import all_config, get_config
 from app.features import engagement as eng
@@ -219,10 +220,13 @@ def refresh_hcp_features(db: Session, pop: Population, settings: dict) -> dict:
             # nothing is known about engagement: neither is guessed.
             level = level if any(state.sent.values()) else "new"
             hcp.segment = f"unrated_{level}"
-            hcp.value_score = None
         else:
             hcp.segment = f"{tier}_value_{level}"
-            hcp.value_score = round(100 * (0.7 * vol_pct + 0.3 * percentile(rates, rate)), 1)
+        # Behaviour-based score from recorded responses, for every HCP (F4); the segment
+        # tier above still reads prescribing volume.
+        hcp.value_score, hcp.value_basis = engagement_score.score(
+            pop.interactions.get((TargetType.HCP, hcp_id), []), as_of
+        )
         hcp.channel_affinity = _best_channel(channels)
         segments[hcp.segment] += 1
 

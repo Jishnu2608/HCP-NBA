@@ -25,6 +25,7 @@ from app.models import (
     ConsentRecord,
     Hcp,
     Invitation,
+    MlrQualification,
     Nba,
     Patient,
     PrivacyRequest,
@@ -336,6 +337,8 @@ class AssignmentService:
                     "invited_by": emails.get(user.invited_by_user_id),
                     "patient_ids": self.patient_ids(db, user),
                     "hcp_ids": self.hcp_ids(db, user),
+                    # MLR disciplines an administrator qualified this reviewer for (rule 78).
+                    "mlr_disciplines": _mlr_disciplines(db, user.id),
                 }
             )
         invites = []
@@ -405,6 +408,10 @@ class AssignmentService:
                 if p in patients
             )
             db.add_all(RepHcp(rep_user_id=user.id, hcp_id=h) for h in item["hcp_ids"] if h in hcps)
+            db.add_all(
+                MlrQualification(user_id=user.id, discipline=d)
+                for d in item.get("mlr_disciplines", [])
+            )
         db.flush()
 
         ids = dict(db.execute(select(User.email, User.id)).all())
@@ -448,3 +455,9 @@ class AssignmentService:
 
 
 assignments = AssignmentService()
+
+
+def _mlr_disciplines(db: Session, user_id: int) -> list[str]:
+    from app.content import qualifications
+
+    return qualifications.disciplines_of(db, user_id)

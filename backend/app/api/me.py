@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.api.deps import get_current_user, require_permission
 from app.api.schemas import StrictBody
-from app.clinical import activity, care, records, vocabulary, workload
+from app.clinical import activity, care, records, specialties, vocabulary, workload
 from app.clinical import hcps as hcp_records
 from app.commercial import hcp_contact, tasks
 from app.core import clock, ratelimit, rbac
@@ -200,6 +200,8 @@ def my_profile(user: User = Depends(profile_readers), db: Session = Depends(get_
             "country": h.country,
             # From the practice (synthetic) or the residence the HCP gave when joining.
             "location": out.hcp_location_label(h),
+            # Practice location and remote care, as routing reads them (F1, F5).
+            "practice": specialties.location_out(h),
         }
     p = db.get(Patient, user.patient_id)
     therapies = db.scalars(
@@ -741,6 +743,31 @@ class SpecialtyRequest(StrictBody):
     action: Literal["add", "remove", "replace"]
     specialties: list[str] = Field(max_length=10)
     notes: str | None = Field(default=None, max_length=500)
+
+
+class PracticeLocation(StrictBody):
+    organization: str | None = Field(default=None, max_length=128)
+    city: str | None = Field(default=None, max_length=64)
+    country: str = Field(min_length=2, max_length=8)
+    region: str | None = Field(default=None, max_length=8)
+    remote_care: bool = False
+    remote_countries: list[str] = Field(default_factory=list, max_length=20)
+
+
+@router.put("/practice-location")
+def set_practice_location(
+    body: PracticeLocation, user: User = Depends(specialty_requesters),
+    db: Session = Depends(get_db),
+) -> dict:  # fmt: skip
+    """The HCP's own practice location and the countries they serve remotely. Routing offers
+    an HCP only to patients in their country or a remote-care country they name (F1)."""
+    hcp = db.get(Hcp, own_hcp_id(user))
+    specialties.set_location(
+        db, user, hcp, organization=body.organization, city=body.city, country=body.country,
+        region=body.region, remote_care=body.remote_care, remote_countries=body.remote_countries,
+    )  # fmt: skip
+    db.commit()
+    return specialties.location_out(hcp)
 
 
 @router.get("/specialty-requests")

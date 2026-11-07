@@ -77,6 +77,8 @@ def hcp_profile(db: Session, user: User, hcp_id: str) -> HcpProfile:
         rx_volume_annual=h.rx_volume_annual,
         segment=h.segment,
         value_score=h.value_score,
+        # How the behaviour-based score was derived (F4).
+        value_basis=h.value_basis,
         channel_affinity=h.channel_affinity,
         as_of_date=today,
         features=out.features_out(db, TargetType.HCP, hcp_id, today),

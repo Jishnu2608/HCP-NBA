@@ -37,12 +37,27 @@ function RequestCard({ request }: { request: Json }) {
   const update = useMutation({
     mutationFn: (status: string) => patch(`/admin/privacy-requests/${request.id}`, { status, resolution: resolution.trim() || null }),
     onSuccess: (_, status) => {
-      toast(status === "in_review" ? "Marked in review" : "Request closed");
+      toast(STEP_DONE[status] ?? "Request updated");
       setResolution("");
       void client.invalidateQueries({ queryKey: ["privacy-requests"] });
     },
   });
-  const open = request.status === "submitted" || request.status === "in_review";
+  const [method, setMethod] = useState("id_document");
+  const [reason, setReason] = useState("");
+  const act = useMutation({
+    mutationFn: (step: "identity" | "apply-rectification" | "apply-restriction" | "lift-restriction") =>
+      post(
+        `/admin/privacy-requests/${request.id}/${step}`,
+        step === "identity" ? { method } : step === "apply-rectification" ? {} : { reason: reason.trim() },
+      ),
+    onSuccess: () => {
+      toast("Done and recorded.");
+      setReason("");
+      void client.invalidateQueries({ queryKey: ["privacy-requests"] });
+    },
+  });
+  const next: string[] = request.next_statuses ?? [];
+  const open = !["completed", "rejected", "closed"].includes(request.status);
   return (
     <li className="rounded-xl border border-line bg-surface p-4 shadow-card sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -57,11 +72,41 @@ function RequestCard({ request }: { request: Json }) {
         </div>
         <RequestStatus status={request.status} />
       </div>
+      {!open && request.restriction?.active && (
+        <div className="mt-3 flex flex-wrap items-end gap-2" data-restriction-lift>
+          <FormField label="Why the restriction is lifted" htmlFor={`${id}-l`}>
+            <input id={`${id}-l`} className="block h-10 w-72 rounded-lg border border-line bg-surface px-3 text-sm" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </FormField>
+          <Button size="sm" variant="secondary" disabled={reason.trim().length < 5} busy={act.isPending} onClick={() => act.mutate("lift-restriction")}>
+            Lift restriction
+          </Button>
+        </div>
+      )}
       {request.details && <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-ink-muted">{request.details}</p>}
       <div className="mt-3 text-[13px] text-ink-subtle">
         Submitted {fmtDateTime(request.created_at)}
         {request.respond_by && ` · respond by ${fmtDate(request.respond_by)}`}
       </div>
+      {request.requested_changes && (
+        <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-3" data-requested-changes>
+          {Object.entries(request.requested_changes as Record<string, string>).map(([k, v]) => (
+            <div key={k}>
+              <dt className="text-[13px] text-ink-subtle">{FIELD_LABEL[k] ?? k}: requested</dt>
+              <dd className="font-semibold text-ink">{v}</dd>
+              {request.previous_values?.[k] && <dd className="text-[13px] text-ink-subtle">was {request.previous_values[k]}</dd>}
+            </div>
+          ))}
+        </dl>
+      )}
+      {request.identity?.verified_at && (
+        <p className="mt-2 text-[13px] text-ink-subtle">Identity checked: {request.identity.method_label} · {fmtDateTime(request.identity.verified_at)}</p>
+      )}
+      {request.restriction?.active && (
+        <Alert tone="warn" className="mt-3" title="Processing is restricted">
+          Since {fmtDateTime(request.restriction.started_at)}: the record is kept and the care team may read it; recommendations,
+          outreach, reminders, AI, analytics and exports leave it out. Reason: {request.restriction.reason}
+        </Alert>
+      )}
       {request.resolution && (
         <p className="mt-3 rounded-lg bg-subtle p-3 text-sm text-ink">
           <span className="font-semibold">Outcome: </span>
@@ -84,24 +129,80 @@ function RequestCard({ request }: { request: Json }) {
           {request.type === "erasure" && request.requester?.deletable && (
             <DeleteAccount account={request.requester} privacyRequestId={request.id} />
           )}
-          <div className="flex flex-wrap gap-2">
-            {request.status === "submitted" && (
-              <Button size="sm" busy={update.isPending && update.variables === "in_review"} onClick={() => update.mutate("in_review")}>
-                <Clock3 className="h-3.5 w-3.5" aria-hidden /> Mark in review
+          {request.type === "rectification" && request.requested_changes && (
+            <div className="flex flex-wrap items-end gap-2" data-identity-check>
+              <label className="text-sm font-medium text-ink">
+                Identity check
+                <select className="mt-1.5 block h-10 rounded-lg border border-line bg-surface px-3 text-sm" value={method} onChange={(e) => setMethod(e.target.value)}>
+                  {Object.entries(IDENTITY_METHODS).map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
+                </select>
+              </label>
+              <Button size="sm" variant="secondary" busy={act.isPending && act.variables === "identity"} onClick={() => act.mutate("identity")}>
+                Record identity check
               </Button>
-            )}
-            <Button size="sm" variant="primary" busy={update.isPending && update.variables === "completed"} onClick={() => update.mutate("completed")}>
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Complete
-            </Button>
-            <Button size="sm" variant="quiet-danger" busy={update.isPending && update.variables === "rejected"} onClick={() => update.mutate("rejected")}>
-              <XCircle className="h-3.5 w-3.5" aria-hidden /> Reject
-            </Button>
+              {request.status === "approved" && (
+                <Button size="sm" variant="primary" disabled={!request.identity?.verified_at} busy={act.isPending && act.variables === "apply-rectification"} onClick={() => act.mutate("apply-rectification")}>
+                  Apply correction
+                </Button>
+              )}
+            </div>
+          )}
+          {request.type === "restriction" && request.status === "approved" && (
+            <div className="flex flex-wrap items-end gap-2" data-restriction-apply>
+              <FormField label="Reason recorded with the restriction" htmlFor={`${id}-r`}>
+                <input id={`${id}-r`} className="block h-10 w-72 rounded-lg border border-line bg-surface px-3 text-sm" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+              </FormField>
+              <Button size="sm" variant="primary" disabled={reason.trim().length < 5} busy={act.isPending && act.variables === "apply-restriction"} onClick={() => act.mutate("apply-restriction")}>
+                Restrict processing
+              </Button>
+            </div>
+          )}
+          <ErrorNote error={act.error} />
+          <div className="flex flex-wrap gap-2">
+            {next.map((s) => (
+              <Button
+                key={s}
+                size="sm"
+                variant={s === "rejected" ? "quiet-danger" : s === "approved" || s === "completed" ? "primary" : "secondary"}
+                busy={update.isPending && update.variables === s}
+                onClick={() => update.mutate(s)}
+              >
+                {s === "rejected" ? <XCircle className="h-3.5 w-3.5" aria-hidden /> : s === "in_review" ? <Clock3 className="h-3.5 w-3.5" aria-hidden /> : <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}{" "}
+                {STEP_LABEL[s] ?? s}
+              </Button>
+            ))}
           </div>
         </div>
       )}
     </li>
   );
 }
+
+const STEP_LABEL: Record<string, string> = {
+  in_review: "Mark in review",
+  info_required: "Ask for more information",
+  approved: "Approve",
+  rejected: "Reject",
+  completed: "Complete",
+  closed: "Close",
+};
+const STEP_DONE: Record<string, string> = {
+  in_review: "Marked in review",
+  info_required: "Asked for more information",
+  approved: "Approved",
+  rejected: "Rejected",
+  completed: "Completed",
+  closed: "Closed",
+};
+const FIELD_LABEL: Record<string, string> = { first_name: "First name", last_name: "Last name", birth_date: "Date of birth" };
+const IDENTITY_METHODS: Record<string, string> = {
+  id_document: "Identity document checked",
+  video_call: "Video call with identity document",
+  verified_account_and_dob: "Verified email and current date of birth",
+  in_person: "In person at the clinic",
+};
 
 function SpecialtyRequestCard({ request }: { request: Json }) {
   const client = useQueryClient();
@@ -299,7 +400,7 @@ function PrivacyRequests() {
       />
       <KpiGrid>
         <Stat label="Submitted" value={shown(counts.submitted)} tone={counts.submitted ? "warn" : undefined} icon={<Inbox className="h-4 w-4" aria-hidden />} hint="waiting for review" />
-        <Stat label="In review" value={shown(counts.in_review)} icon={<Clock3 className="h-4 w-4" aria-hidden />} hint="being worked" />
+        <Stat label="In review" value={shown((counts.in_review ?? 0) + (counts.info_required ?? 0) + (counts.approved ?? 0))} icon={<Clock3 className="h-4 w-4" aria-hidden />} hint="being worked" />
         <Stat label="Completed" value={shown(counts.completed)} tone="ok" icon={<CheckCircle2 className="h-4 w-4" aria-hidden />} hint="closed with an outcome" />
         <Stat label="Rejected" value={shown(counts.rejected)} icon={<XCircle className="h-4 w-4" aria-hidden />} hint="closed with a reason" />
       </KpiGrid>
@@ -319,8 +420,11 @@ function PrivacyRequests() {
             options={[
               { value: "open", label: "Open" },
               { value: "all", label: "All" },
+              { value: "info_required", label: "Needs information" },
+              { value: "approved", label: "Approved" },
               { value: "completed", label: "Completed" },
               { value: "rejected", label: "Rejected" },
+              { value: "closed", label: "Closed" },
             ]}
           />
         </div>

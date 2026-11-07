@@ -296,8 +296,17 @@ def test_play_out_resolves_responses_and_real_days_bring_refills(env):
         select(Nba)
         .where(Nba.status == NbaStatus.READY_FOR_REVIEW, Nba.scheduled_for <= DEFAULT_AS_OF)
         .order_by(Nba.priority.desc())
-        .limit(40)
     ).all()
+    # One per person: a patient's recommendations (one per therapy) share their contact limits,
+    # so a second one sent the same day is refused by the minimum gap.
+    seen: set[tuple[str, str]] = set()
+    from app.nba.revalidate import current_failures_many
+
+    batch = [n for n in batch if (n.target_type, n.target_id) not in seen
+             and not seen.add((n.target_type, n.target_id))]  # fmt: skip
+    # Only ones every safeguard, contact limits included, allows today.
+    failures = current_failures_many(db, batch)
+    batch = [n for n in batch if not failures[n.id]][:40]
     for nba in batch:
         approve_and_send(env, sender(db, nba), nba)
     sent_ids = {n.id for n in batch}

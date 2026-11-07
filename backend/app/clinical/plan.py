@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.auth.errors import AuthError
+from app.clinical import measure_catalogue, units
 from app.core import clock, jurisdiction
 from app.models import (
     CarePlan,
@@ -39,83 +40,12 @@ from app.models import (
 )
 from app.models.tables import utcnow
 
-# The measurements a plan can track. Add an entry here to support a new measurement; the
-# API, the forms and the charts read this catalogue and need no change. `min` / `max` bound
-# what can be recorded (plausibility, not a clinical target).
-MEASURES: dict[str, dict] = {
-    "blood_pressure": {
-        "label": "Blood pressure",
-        "components": [
-            {
-                "key": "systolic",
-                "label": "Systolic",
-                "unit": "mmHg",
-                "min": 50,
-                "max": 260,
-                "step": 1,
-            },
-            {
-                "key": "diastolic",
-                "label": "Diastolic",
-                "unit": "mmHg",
-                "min": 30,
-                "max": 160,
-                "step": 1,
-            },
-        ],
-    },
-    "blood_glucose": {
-        "label": "Blood glucose",
-        "components": [
-            {
-                "key": "glucose",
-                "label": "Glucose",
-                "unit": "mg/dL",
-                "min": 20,
-                "max": 600,
-                "step": 1,
-            }
-        ],
-    },
-    "peak_flow": {
-        "label": "Peak flow",
-        "components": [
-            {
-                "key": "peak_flow",
-                "label": "Peak flow",
-                "unit": "L/min",
-                "min": 50,
-                "max": 900,
-                "step": 5,
-            }
-        ],
-    },
-    "oxygen_saturation": {
-        "label": "Oxygen saturation",
-        "components": [
-            {"key": "spo2", "label": "SpO2", "unit": "%", "min": 70, "max": 100, "step": 1}
-        ],
-    },
-    "weight": {
-        "label": "Weight",
-        "components": [
-            {"key": "weight", "label": "Weight", "unit": "kg", "min": 20, "max": 350, "step": 0.1}
-        ],
-    },
-    "heart_rate": {
-        "label": "Heart rate",
-        "components": [
-            {
-                "key": "heart_rate",
-                "label": "Heart rate",
-                "unit": "bpm",
-                "min": 30,
-                "max": 220,
-                "step": 1,
-            }
-        ],
-    },
-}
+# The measurements a plan can track live in the administrator-managed catalogue
+# (`clinical.measure_catalogue`, F3); the API, forms and charts read it.
+MEASURES = measure_catalogue.BUILTIN
+MAX_MEASURES = 20
+
+
 MEDICATION = "medication"
 MEDICATION_LABEL = "Took my medicines today"
 BADGES = (7, 30, 100, 365)
@@ -161,8 +91,9 @@ ALIAS_SECOND = (
 )
 
 
-def catalogue() -> list[dict]:
-    return [{"key": k, **v} for k, v in MEASURES.items()]
+def catalogue(db: Session) -> list[dict]:
+    """Active measurement types a plan may add (F3)."""
+    return measure_catalogue.catalogue(db)
 
 
 def _bad(code: str, message: str, status: int = 422) -> AuthError:
@@ -195,13 +126,14 @@ def plan_out(db: Session, patient_id: str) -> dict | None:
         .order_by(CarePlanMeasure.id)
     ).all()
     editor = db.get(User, plan.updated_by_user_id) if plan.updated_by_user_id else None
+    types = measure_catalogue.types(db)
     return {
         "checkin_quota": plan.checkin_quota,
         "medication_check": plan.medication_check,
         "measures": [
-            {"key": m.measure, **MEASURES[m.measure], "targets": m.targets or {}}
+            {**measure_catalogue.public(m.measure, types[m.measure]), "targets": m.targets or {}}
             for m in rows
-            if m.measure in MEASURES
+            if m.measure in types
         ],
         "items": plan_items(db, plan),
         "updated_at": plan.updated_at,
@@ -209,18 +141,16 @@ def plan_out(db: Session, patient_id: str) -> dict | None:
     }
 
 
-def _clean_targets(measure: str, raw: dict | None) -> dict | None:
+def _clean_targets(entry: dict, raw: dict | None) -> dict | None:
     """Targets per component: {"systolic": {"low": 90, "high": 130}}; either bound may be
     missing; nothing outside the recordable range; low below high."""
     if not raw:
         return None
-    components = {c["key"]: c for c in MEASURES[measure]["components"]}
+    components = {c["key"]: c for c in entry["components"]}
     out: dict = {}
     for key, bounds in raw.items():
         if key not in components or not isinstance(bounds, dict):
-            raise _bad(
-                "invalid_target", f"Unknown part of {MEASURES[measure]['label'].lower()}: {key}."
-            )
+            raise _bad("invalid_target", f"Unknown part of {entry['label'].lower()}: {key}.")
         c = components[key]
         low, high = bounds.get("low"), bounds.get("high")
         for v in (low, high):
@@ -243,7 +173,14 @@ def set_plan(db: Session, cm: User, patient: Patient, body: dict) -> dict:
     items, so it can always be met by doing what the plan asks and never by repetition."""
     measures = body.get("measures") or []
     keys = [m.get("key") for m in measures]
-    if any(k not in MEASURES for k in keys):
+    types = measure_catalogue.types(db)
+    current = (
+        set(plan_items(db, db.get(CarePlan, patient.patient_id)))
+        if db.get(CarePlan, patient.patient_id)
+        else set()
+    )
+    # A deactivated type stays on plans that already track it; it is never added anew.
+    if any(k not in types or (not types[k]["active"] and k not in current) for k in keys):
         raise _bad("unknown_measure", "Choose measurements from the list.")
     if len(set(keys)) != len(keys):
         raise _bad("duplicate_measure", "Each measurement can be tracked once.")
@@ -254,7 +191,7 @@ def set_plan(db: Session, cm: User, patient: Patient, body: dict) -> dict:
     quota = body.get("checkin_quota")
     if not isinstance(quota, int) or not 1 <= quota <= items:
         raise _bad("invalid_quota", f"The daily check-in quota must be between 1 and {items}.")
-    targets = {m["key"]: _clean_targets(m["key"], m.get("targets")) for m in measures}
+    targets = {m["key"]: _clean_targets(types[m["key"]], m.get("targets")) for m in measures}
 
     plan = db.get(CarePlan, patient.patient_id)
     created = plan is None
@@ -304,27 +241,60 @@ def _require_plan(db: Session, patient_id: str) -> CarePlan:
 
 
 def record_reading(
-    db: Session, user: User, patient_id: str, measure: str, values: dict, taken_at: datetime | None
+    db: Session,
+    user: User,
+    patient_id: str,
+    measure: str,
+    values: dict,
+    taken_at: datetime | None,
+    unit: str | None = None,
 ) -> dict:
+    """Records a reading in the unit the patient chose (F3). The entered values and unit are
+    kept as entered; the canonical values are computed once from them with the type's
+    validated rule, and the recordable range is checked in the canonical unit."""
     plan = _require_plan(db, patient_id)
     if measure not in plan_items(db, plan) or measure == MEDICATION:
         raise _bad("not_in_plan", "This measurement is not part of your plan.")
-    clean = {}
-    for c in MEASURES[measure]["components"]:
+    entry = measure_catalogue.types(db)[measure]
+    canonical = entry["canonical_unit"]
+    unit = unit or entry["default_unit"]
+    if unit not in entry["units"]:
+        raise _bad(
+            "invalid_unit",
+            f"Choose a unit for {entry['label'].lower()}: {', '.join(entry['units'])}.",
+        )
+    rule = None if unit == canonical else units.rule_for(unit, canonical)
+    if unit != canonical and rule is None:
+        raise _bad("invalid_unit", f"There is no validated conversion from {unit}.")
+    precision = entry.get("precision", 1)
+    clean, original = {}, {}
+    for c in entry["components"]:
         v = values.get(c["key"])
-        if not isinstance(v, (int, float)) or not c["min"] <= v <= c["max"]:
+        lo, hi = c["min"], c["max"]
+        if rule:
+            lo, hi = sorted(
+                (units.from_canonical(rule, c["min"]), units.from_canonical(rule, c["max"]))
+            )
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            raise _bad("invalid_reading", f"{c['label']} must be a number.")
+        as_canonical = units.to_canonical(rule, float(v)) if rule else float(v)
+        if not c["min"] <= round(as_canonical, 6) <= c["max"]:
             raise _bad(
                 "invalid_reading",
-                f"{c['label']} must be between {c['min']} and {c['max']} {c['unit']}.",
+                f"{c['label']} must be between {round(lo, 1)} and {round(hi, 1)} {unit}.",
             )
-        clean[c["key"]] = round(float(v), 1)
+        original[c["key"]] = round(float(v), max(precision, 1))
+        clean[c["key"]] = round(as_canonical, max(precision, 1))
     now = utcnow()
     when = taken_at or now
     if when > now + timedelta(minutes=5):
         raise _bad("future_reading", "A reading cannot be in the future.")
     if when < now - timedelta(days=READING_DAYS):
         raise _bad("old_reading", f"Readings older than {READING_DAYS} days cannot be added.")
-    reading = HealthReading(patient_id=patient_id, measure=measure, values=clean, taken_at=when)
+    reading = HealthReading(
+        patient_id=patient_id, measure=measure, values=clean, taken_at=when, unit=unit,
+        original_values=original, conversion=rule,
+    )  # fmt: skip
     db.add(reading)
     db.flush()
     audit.record(
@@ -334,11 +304,18 @@ def record_reading(
         patient_id,
         actor=user.username,
         actor_role=user.role,
-        detail={"measure": measure},
+        detail={"measure": measure, "unit": unit},
     )
     # A check-in is completing the plan item today (whenever the reading was taken).
     _checkin(db, user, patient_id, plan, measure, reading.id)
-    return {"id": reading.id, "measure": measure, "values": clean, "taken_at": when}
+    from app.clinical import reminders
+
+    # Checking in again stops any pending reminder about a missed check-in (F3).
+    reminders.cancel_pending(db, patient_id, "checked_in")
+    return {
+        "id": reading.id, "measure": measure, "values": clean, "taken_at": when,
+        "unit": unit, "original_values": original, "canonical_unit": canonical, "conversion": rule,
+    }  # fmt: skip
 
 
 def confirm_medication(db: Session, user: User, patient_id: str) -> None:
@@ -346,6 +323,9 @@ def confirm_medication(db: Session, user: User, patient_id: str) -> None:
     if not plan.medication_check:
         raise _bad("not_in_plan", "The medicines check is not part of your plan.")
     _checkin(db, user, patient_id, plan, MEDICATION, None)
+    from app.clinical import reminders
+
+    reminders.cancel_pending(db, patient_id, "checked_in")
 
 
 def _checkin(
@@ -487,12 +467,20 @@ def readings_series(
                 "label": m["label"],
                 "components": m["components"],
                 "targets": m["targets"],
-                "readings": [
-                    {"id": r.id, "taken_at": r.taken_at, "values": r.values} for r in rows
-                ],
+                "readings": [reading_out(r, m["canonical_unit"]) for r in rows],
             }
         )
     return out
+
+
+def reading_out(r: HealthReading, canonical_unit: str) -> dict:
+    """A reading as recorded and in the canonical unit. Readings from before units existed
+    were entered in the canonical unit."""
+    return {
+        "id": r.id, "taken_at": r.taken_at, "values": r.values,
+        "unit": r.unit or canonical_unit, "original_values": r.original_values or r.values,
+        "canonical_unit": canonical_unit, "conversion": r.conversion,
+    }  # fmt: skip
 
 
 def coins(db: Session, patient_id: str) -> dict:

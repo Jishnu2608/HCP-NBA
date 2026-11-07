@@ -19,7 +19,7 @@ import {
 import { useEffect, useState, useRef } from "react";
 import type { ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, patch, post } from "../api";
+import { api, patch, post, put } from "../api";
 import type { Json } from "../api";
 import { useAuth } from "../auth";
 import { P } from "../permissions";
@@ -342,6 +342,7 @@ export function ClaimEvidence({ c, claim }: { c: Json; claim: Json }) {
 /* ------------------------------------------------------------------ proposal form */
 
 type Form = {
+  audience: "HCP" | "PATIENT";
   classification: "promotional" | "educational";
   product_id: string;
   title: string;
@@ -361,13 +362,15 @@ type Form = {
   jurisdictions: string[];
 };
 
-function toForm(c?: Json): Form {
+function toForm(c?: Json, audience: "HCP" | "PATIENT" = "HCP"): Form {
+  const patient = (c?.audience ?? audience) === "PATIENT";
   return {
+    audience: patient ? "PATIENT" : "HCP",
     classification: c?.classification ?? "educational",
     product_id: c?.product_id ?? "",
     title: c?.title ?? "",
     body: c?.body ?? "",
-    action_type: c?.action_type ?? "hcp_education",
+    action_type: c?.action_type ?? (patient ? "education" : "hcp_education"),
     channels: c?.channels ?? ["email", "portal"],
     measure: c?.measure ?? "",
     specialty: c?.specialty ?? "",
@@ -383,14 +386,16 @@ function toForm(c?: Json): Form {
   };
 }
 
-function ContentForm({ initial, library, onSave, saving, onCancel }: {
+function ContentForm({ initial, library, audience, onSave, saving, onCancel }: {
   initial?: Json;
   library?: boolean;
+  audience?: "HCP" | "PATIENT";
   onSave: (body: Json) => void;
   saving: boolean;
   onCancel: () => void;
 }) {
-  const [f, setF] = useState<Form>(() => toForm(initial));
+  const [f, setF] = useState<Form>(() => toForm(initial, audience));
+  const patient = f.audience === "PATIENT";
   const options = useQuery({ queryKey: ["content-options"], queryFn: () => api("/content/options") });
   // The product catalogue (BIZ-02): promotional material names one of these.
   const catalogue = useQuery({ queryKey: ["products"], queryFn: () => api<Json[]>("/products") });
@@ -398,6 +403,8 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
   const toggle = (k: "channels" | "jurisdictions", v: string) =>
     set(k, f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v]);
   const o = options.data;
+  const actionTypes: Json[] = (patient ? o?.patient_action_types : o?.action_types) ?? [];
+  const channelOptions: Json[] = (patient ? o?.patient_channels : o?.channels) ?? [];
   return (
     <form
       className="space-y-5"
@@ -425,17 +432,25 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
       <TextField label="Title" required value={f.title} onChange={(e) => set("title", e.target.value)} maxLength={200} />
       <fieldset className="space-y-3 rounded-xl border border-line p-4">
         <legend className="px-1 text-sm font-semibold text-ink">For MLR review (internal)</legend>
-        <p className="text-[13px] text-ink-subtle">Only you and the MLR reviewers see this. It is never shown to HCPs or to other representatives.</p>
+        <p className="text-[13px] text-ink-subtle">
+          {patient ? "Only you and the MLR reviewers see this. It is never shown to patients." : "Only you and the MLR reviewers see this. It is never shown to HCPs or to other representatives."}
+        </p>
         <TextArea label="Purpose" hint="Why this material is being created." rows={2} maxLength={2000} value={f.purpose} onChange={(e) => set("purpose", e.target.value)} />
-        <TextField label="Intended audience" hint="Which HCPs it is for." maxLength={500} value={f.intended_audience} onChange={(e) => set("intended_audience", e.target.value)} />
-        <TextField label="Estimated reach" hint="About how many HCPs it would reach." type="number" min={1} value={f.estimated_reach} onChange={(e) => set("estimated_reach", e.target.value)} />
+        <TextField label="Intended audience" hint={patient ? "Which patients it is for." : "Which HCPs it is for."} maxLength={500} value={f.intended_audience} onChange={(e) => set("intended_audience", e.target.value)} />
+        <TextField label="Estimated reach" hint={patient ? "About how many patients it would reach." : "About how many HCPs it would reach."} type="number" min={1} value={f.estimated_reach} onChange={(e) => set("estimated_reach", e.target.value)} />
         {library && (
           <label className="inline-flex items-center gap-2 text-sm">
             <input type="checkbox" checked={f.target_all_specialties} onChange={(e) => set("target_all_specialties", e.target.checked)} /> Targets all specialties
           </label>
         )}
       </fieldset>
-      <fieldset>
+      {patient && (
+        <p className="text-[13px] text-ink-subtle" data-patient-material>
+          Patient material is education or care support. It names no product and is never promotional. After MLR sign-off,
+          the hospital clears it for each place before it is used.
+        </p>
+      )}
+      {!patient && <fieldset>
         <legend className="text-sm font-medium text-ink">Classification</legend>
         <div className="mt-2 flex flex-wrap gap-4 text-sm">
           {(["educational", "promotional"] as const).map((k) => (
@@ -454,8 +469,8 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
             </label>
           ))}
         </div>
-      </fieldset>
-      {f.classification === "promotional" && (
+      </fieldset>}
+      {!patient && f.classification === "promotional" && (
         <label className="block text-sm font-medium text-ink">
           Product
           <select
@@ -477,8 +492,8 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
         </label>
       )}
       <TextArea
-        label="HCP-facing wording"
-        hint="Exactly what the HCP will read. After approval nobody can change it; a change is a new version reviewed again. No links or placeholders."
+        label={patient ? "Patient-facing wording" : "HCP-facing wording"}
+        hint={`Exactly what the ${patient ? "patient" : "HCP"} will read. After approval nobody can change it; a change is a new version reviewed again. No links or placeholders.`}
         required
         rows={5}
         value={f.body}
@@ -490,7 +505,7 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
           <label className="text-sm font-medium text-ink">
             Kind of material
             <select className="mt-1.5 h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm" value={f.action_type} onChange={(e) => set("action_type", e.target.value)}>
-              {o.action_types
+              {actionTypes
                 .filter((a: Json) => !(f.classification === "promotional" && a.code === "hcp_education"))
                 .map((a: Json) => (
                 <option key={a.code} value={a.code}>{a.label}</option>
@@ -506,7 +521,7 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
               ))}
             </select>
           </label>
-          <label className="text-sm font-medium text-ink">
+          {!patient && <label className="text-sm font-medium text-ink">
             Specialty
             <select
               className="mt-1.5 h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm"
@@ -521,14 +536,14 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
                 <option key={s.code} value={s.code}>{s.label}</option>
               ))}
             </select>
-          </label>
+          </label>}
         </div>
       )}
       {!library && o && (
         <fieldset>
           <legend className="text-sm font-medium text-ink">Channels</legend>
           <div className="mt-2 flex flex-wrap gap-4">
-            {o.channels.map((c: Json) => (
+            {channelOptions.map((c: Json) => (
               <label key={c.code} className="inline-flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={f.channels.includes(c.code)} onChange={() => toggle("channels", c.code)} /> {c.label}
               </label>
@@ -609,6 +624,9 @@ function ContentForm({ initial, library, onSave, saving, onCancel }: {
 
 export function NewContent() {
   const navigate = useNavigate();
+  const { can } = useAuth();
+  // A care manager proposes patient education and care support (F6); a representative HCP material.
+  const audience: "HCP" | "PATIENT" = !can(P.CONTENT_PROPOSE) && can(P.CONTENT_PROPOSE_PATIENT) ? "PATIENT" : "HCP";
   const toast = useToast();
   const client = useQueryClient();
   const create = useMutation({
@@ -621,12 +639,42 @@ export function NewContent() {
   });
   return (
     <>
-      <PageHeader back title="New content proposal" subtitle="Draft HCP material with its claims, evidence, indication and safety information. MLR reviews it once you submit." />
+      <PageHeader
+        back
+        title="New content proposal"
+        subtitle={
+          audience === "PATIENT"
+            ? "Draft patient education or care-support material with its claims and evidence. MLR reviews it once you submit."
+            : "Draft HCP material with its claims, evidence, indication and safety information. MLR reviews it once you submit."
+        }
+      />
       <Card>
         <ErrorNote error={create.error} className="mb-4" />
-        <ContentForm onSave={(b) => create.mutate(b)} saving={create.isPending} onCancel={() => navigate("/content")} />
+        <ContentForm audience={audience} onSave={(b) => create.mutate(b)} saving={create.isPending} onCancel={() => navigate("/content")} />
       </Card>
     </>
+  );
+}
+
+/** How long an approval lasts (F6): this setting, else the product's, else the global default. */
+export function ValidityEditor({ value, onSave, busy, error, label }: {
+  value: number | null | undefined;
+  onSave: (days: number | null) => void;
+  busy: boolean;
+  error: unknown;
+  label: string;
+}) {
+  const [days, setDays] = useState(value ? String(value) : "");
+  const n = Number(days);
+  const valid = days === "" || (Number.isInteger(n) && n >= 30 && n <= 1095);
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <TextField label={label} hint="30 to 1095 days; empty uses the default." type="number" min={30} max={1095} value={days} onChange={(e) => setDays(e.target.value)} />
+      <Button size="sm" variant="secondary" disabled={!valid} busy={busy} onClick={() => onSave(days === "" ? null : n)}>
+        Save validity
+      </Button>
+      <ErrorNote error={error} />
+    </div>
   );
 }
 
@@ -657,6 +705,10 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
     mutationFn: (take_over: boolean) => post(`/content/${c.content_id}/claim-review`, { take_over }),
     onSuccess: onDone,
   });
+  const validity = useMutation({
+    mutationFn: (days: number | null) => put(`/content/${c.content_id}/approval-validity`, { days }),
+    onSuccess: (data: Json) => onDone(data),
+  });
   const { user } = useAuth();
   const allowed: string[] = c.actions.decide;
   if (!allowed.length) return null;
@@ -669,6 +721,22 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
   const signedCount = Object.keys(signedBy).length;
   return (
     <Card title={pending ? "Your review" : "Approved material"} description={pending ? "Medical, legal and regulatory each need a sign-off by a different qualified reviewer; the third sign-off approves this version. A concern is sent back with Request changes or Reject. The author reads the feedback, not the internal note." : "Withdraw it if it must stop, or ask the author for a new version while it stays in use."}>
+      {pending && (
+        <div className="mb-4" data-approval-validity>
+          <ValidityEditor
+            label="Approval validity for this version (days)"
+            value={c.approval_valid_days}
+            busy={validity.isPending}
+            error={validity.error}
+            onSave={(d) => validity.mutate(d)}
+          />
+        </div>
+      )}
+      {!pending && c.approval_policy && (
+        <p className="mb-4 text-[13px] text-ink-subtle" data-approval-policy>
+          Approved for {c.approval_policy.days} days ({c.approval_policy.source === "content" ? "set on this version" : c.approval_policy.source === "product" ? "the product's validity" : "the default validity"}).
+        </p>
+      )}
       {pending && !owner && (
         <Alert tone="info" className="mb-4" title="Not yet started">
           <Button size="sm" variant="secondary" busy={claim.isPending} onClick={() => claim.mutate(false)}>

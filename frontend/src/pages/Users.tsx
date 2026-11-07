@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Plus, ShieldCheck, UserCheck, UserCog, UserX, Users as UsersIcon, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { api, patch, put, query } from "../api";
+import { api, patch, post, put, query } from "../api";
 import type { Json } from "../api";
 import { ROLE_LABEL, useAuth } from "../auth";
 import type { Role } from "../auth";
@@ -34,6 +34,7 @@ import {
   fmtDateTime,
   num,
   titleCase,
+  TextField,
 } from "../ui";
 import type { Column, Tone } from "../ui";
 
@@ -255,6 +256,80 @@ function AssignmentEditor({ account }: { account: Json }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** A registration waiting for its email code (F8): send a fresh code, or cancel it. The code
+ * itself is never shown here; cancelling removes the unverified account after confirmation. */
+function PendingVerification({ account }: { account: Json }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const [confirming, setConfirming] = useState(false);
+  const [typed, setTyped] = useState("");
+  const done = () => void client.invalidateQueries({ queryKey: ["users"] });
+  const resend = useMutation({
+    mutationFn: () => post(`/admin/users/${account.id}/verification/resend`, {}),
+    onSuccess: () => {
+      toast("A new code was sent. The earlier one no longer works.");
+      done();
+    },
+  });
+  const cancel = useMutation({
+    mutationFn: () => post(`/admin/users/${account.id}/verification/cancel`, { confirm: typed }),
+    onSuccess: () => {
+      toast("Pending registration cancelled.");
+      done();
+    },
+  });
+  return (
+    <div className="w-full space-y-2" data-pending-verification>
+      <p className="text-sm text-ink-subtle">Pending registration: waiting for the email code.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" busy={resend.isPending} onClick={() => resend.mutate()}>
+          Resend verification
+        </Button>
+        <Button size="sm" variant="quiet-danger" onClick={() => setConfirming(true)}>
+          Cancel pending verification
+        </Button>
+      </div>
+      <ErrorNote error={resend.error ?? cancel.error} />
+      {confirming && (
+        <Alert tone="warn" title="Cancel this registration?">
+          <p className="mb-2 text-sm">The unverified account is removed; the address can register again. Type {account.deletion_reference ?? "the account reference"} to confirm.</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <TextField label="Confirmation" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            <Button size="sm" variant="danger" disabled={!typed} busy={cancel.isPending} onClick={() => cancel.mutate()}>
+              Cancel registration
+            </Button>
+          </div>
+        </Alert>
+      )}
+    </div>
+  );
+}
+
+/** An HCP's practice location as routing reads it; an administrator marks it checked (F1). */
+function PracticeVerify({ account }: { account: Json }) {
+  const client = useQueryClient();
+  const verify = useMutation({
+    mutationFn: () => post(`/admin/users/${account.id}/hcp-location/verify`, {}),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["users"] }),
+  });
+  const p = account.practice;
+  return (
+    <section className="border-t border-line pt-5">
+      <h3 className="mb-1 text-sm font-semibold text-ink">Practice location</h3>
+      <p className="text-[13px] text-ink-subtle">
+        {[p.organization, p.city, p.region, p.country].filter(Boolean).join(", ") || "Not recorded"} · {p.location_status}
+        {p.remote_care ? ` · remote care: ${(p.remote_countries ?? []).join(", ")}` : ""}
+      </p>
+      <ErrorNote error={verify.error} className="mt-2" />
+      {p.country && p.location_status !== "verified" && (
+        <Button className="mt-2" size="sm" variant="secondary" busy={verify.isPending} onClick={() => verify.mutate()}>
+          Mark location verified
+        </Button>
+      )}
+    </section>
   );
 }
 
@@ -485,6 +560,7 @@ export function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => v
       </section>
 
       {a.hcp && <SpecialtyEditor account={a} />}
+      {a.practice && <PracticeVerify account={a} />}
       {a.mlr_disciplines !== undefined && can(P.MLR_QUALIFICATION_MANAGE) && <MlrQualificationEditor account={a} />}
 
       <section className="border-t border-line pt-5">
@@ -505,7 +581,7 @@ export function AccountPanel({ id, onDeleted }: { id: number; onDeleted: () => v
           </Button>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            {a.status === "pending" && <span className="text-sm text-ink-subtle">Waiting for email verification.</span>}
+            {a.account_state === "pending_registration" && <PendingVerification account={a} />}
             {!confirmDisable && (
               <Button variant="quiet-danger" onClick={() => setConfirmDisable(true)}>
                 <UserX className="h-4 w-4" aria-hidden /> Disable account

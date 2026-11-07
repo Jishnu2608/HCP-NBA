@@ -30,6 +30,7 @@ TODO.md
 
 # Local reports (audits, journey breakpoints, evaluations); the whole folder stays local
 docs/Reports/
+docs/Plans/
 
 # Locally installed agent skills (per developer, not part of the application)
 .agents/

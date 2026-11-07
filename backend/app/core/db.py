@@ -143,6 +143,14 @@ def startup_lock(db: Session) -> bool:
 def get_db() -> Iterator[Session]:
     db = SessionLocal()
     try:
+        # The specialty catalogue is administrator-managed data (F5); refreshed at most every
+        # 30 s per process, one small query.
+        from app.clinical import vocabulary
+
+        try:
+            vocabulary.load_specialties(db)
+        except Exception:  # noqa: BLE001 - a missing table or a busy database never stops a request
+            db.rollback()
         yield db
     finally:
         db.close()

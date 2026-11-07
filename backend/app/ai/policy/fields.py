@@ -228,6 +228,7 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "rx_volume_annual": D.PENDING_REVIEW,  # commercial field
         "segment": D.PENDING_REVIEW,  # commercial targeting
         "value_score": D.PENDING_REVIEW,  # commercial field
+        "value_basis": D.PENDING_REVIEW,  # how the commercial score was derived (F4)
         "channel_affinity": D.MODEL,
         "as_of_date": D.MODEL,
         "features": D.DETERMINISTIC_ONLY,
@@ -314,6 +315,7 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "has_withheld": D.MODEL,
         "block_reason": D.DETERMINISTIC_ONLY,
         "as_of_date": D.MODEL,
+        "therapy_id": D.DETERMINISTIC_ONLY,
         "gate_now": "@gate_now",
         "response_reviewed_ts": D.MODEL,
         "rationale": D.DETERMINISTIC_ONLY,

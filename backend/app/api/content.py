@@ -43,10 +43,15 @@ APPROVAL_VALID_DAYS = gov.APPROVAL_VALID_DAYS
 # for the audience its permission names.
 APPROVED_AUDIENCE = content_service.APPROVED_AUDIENCE
 readers = require_permission(
-    Permission.CONTENT_READ_ALL, Permission.CONTENT_PROPOSE, *APPROVED_AUDIENCE
+    Permission.CONTENT_READ_ALL,
+    Permission.CONTENT_PROPOSE,
+    Permission.CONTENT_PROPOSE_PATIENT,
+    *APPROVED_AUDIENCE,
 )
 reviewers = require_permission(Permission.CONTENT_APPROVE)
-proposers = require_permission(Permission.CONTENT_PROPOSE, Permission.CONTENT_APPROVE)
+proposers = require_permission(
+    Permission.CONTENT_PROPOSE, Permission.CONTENT_PROPOSE_PATIENT, Permission.CONTENT_APPROVE
+)
 
 
 class Claim(StrictBody):
@@ -58,10 +63,12 @@ class Claim(StrictBody):
 
 
 class ProposalBody(StrictBody):
+    # HCP material (representatives) or patient education and care support (care managers).
+    audience: Literal["HCP", "PATIENT"] = "HCP"
     title: str = Field(max_length=200)
     body: str = Field(max_length=2000)
     action_type: str
-    channels: list[str] = Field(max_length=3)
+    channels: list[str] = Field(max_length=4)
     measure: str | None = None
     specialty: str | None = None
     claims: list[Claim] = Field(default_factory=list, max_length=10)
@@ -251,6 +258,22 @@ def options(user: User = Depends(readers)) -> dict:
             {"code": "email", "label": "Email"},
             {"code": "portal", "label": "Portal message"},
             {"code": "rep_visit", "label": "In-person visit"},
+        ],
+        # Patient education and care support a care manager may propose (F6).
+        "patient_action_types": [
+            {"code": a, "label": label}
+            for a, label in (
+                ("education", "Patient education"),
+                ("check_in", "Check-in script"),
+                ("refill_nudge", "Refill reminder"),
+                ("cost_support", "Cost-support information"),
+            )
+        ],
+        "patient_channels": [
+            {"code": "email", "label": "Email"},
+            {"code": "sms", "label": "Text message"},
+            {"code": "portal", "label": "Portal message"},
+            {"code": "phone", "label": "Phone call"},
         ],
         "measures": [
             {"code": "diabetes", "label": "Type 2 diabetes"},
@@ -490,6 +513,9 @@ def content_detail(
         if c.audience == TargetType.PATIENT
         else None,
         "jurisdiction_labels": [jurisdiction.jurisdiction_label(j) for j in c.jurisdictions or []],
+        # F6: the validity MLR set on this version, and what the approval applied.
+        "approval_valid_days": c.approval_valid_days,
+        "approval_policy": c.approval_policy,
     }
     if reviewer:
         result["recommendations_waiting"] = _waiting_on(db).get(c.content_id, 0)
@@ -515,11 +541,32 @@ def _done(db: Session, user: User, c: Content) -> dict:
 @router.post("", status_code=201)
 def propose(
     body: ProposalBody,
-    user: User = Depends(require_permission(Permission.CONTENT_PROPOSE)),
+    user: User = Depends(
+        require_permission(Permission.CONTENT_PROPOSE, Permission.CONTENT_PROPOSE_PATIENT)
+    ),
     db: Session = Depends(get_db),
 ) -> dict:
     ratelimit.consume(db, "content_create", str(user.id))
     return _done(db, user, gov.create_draft(db, user, body.model_dump()))
+
+
+class ValidityBody(StrictBody):
+    days: int | None = None
+
+
+@router.put("/{content_id}/approval-validity")
+def set_validity(
+    content_id: str,
+    body: ValidityBody,
+    user: User = Depends(reviewers),
+    db: Session = Depends(get_db),
+) -> dict:
+    """MLR sets how long this version's approval lasts, before deciding (F6)."""
+    c = db.get(Content, content_id)
+    if c is None:
+        raise not_found("Content not found")
+    gov.set_approval_validity(db, user, c, body.days)
+    return _done(db, user, c)
 
 
 @router.patch("/{content_id}")

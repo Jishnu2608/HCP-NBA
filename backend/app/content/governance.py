@@ -83,6 +83,20 @@ HCP_ACTIONS = {
     ActionType.REP_VISIT: "adherence",
 }
 HCP_CHANNELS = (Channel.EMAIL, Channel.PORTAL, Channel.REP_VISIT)
+# Patient material a care manager may propose: education and care support only, never
+# promotional (F6). The hospital still clears it per place before it is used.
+PATIENT_ACTIONS = {
+    ActionType.EDUCATION: "adherence",
+    ActionType.CHECK_IN: "adherence",
+    ActionType.REFILL_NUDGE: "adherence",
+    ActionType.COST_SUPPORT: "program",
+}
+PATIENT_CHANNELS = (Channel.EMAIL, Channel.SMS, Channel.PORTAL, Channel.PHONE)
+AUDIENCE_PERMISSION = {
+    TargetType.HCP: Permission.CONTENT_PROPOSE,
+    TargetType.PATIENT: Permission.CONTENT_PROPOSE_PATIENT,
+}
+PROPOSE_ANY = tuple(AUDIENCE_PERMISSION.values())
 PERSPECTIVES = ("medical", "legal", "regulatory")
 # A version still being written or waiting for MLR: the lineage holds at most one.
 OPEN = (MlrStatus.DRAFT, MlrStatus.PENDING)
@@ -175,7 +189,7 @@ def is_author(user: User, c: Content) -> bool:
     """The representative who proposed it; library material is maintained by MLR."""
     if c.origin == "library":
         return can(user, Permission.CONTENT_APPROVE)
-    return c.author_user_id == user.id and can(user, Permission.CONTENT_PROPOSE)
+    return c.author_user_id == user.id and can(user, AUDIENCE_PERMISSION[c.audience])
 
 
 def _edited_by(c: Content, user: User) -> None:
@@ -311,23 +325,42 @@ def _governed_text(value: str | None, field: str) -> None:
         raise error("invalid_field", f"{field} cannot contain placeholders.", 422)
 
 
-def clean_fields(body: dict) -> dict:
-    """Validated proposal fields. Only HCP material can be proposed."""
+def clean_fields(body: dict, audience: str = TargetType.HCP) -> dict:
+    """Validated proposal fields: HCP material, or patient education and care support (F6)."""
+    patient = audience == TargetType.PATIENT
+    actions = PATIENT_ACTIONS if patient else HCP_ACTIONS
     title = _text(body, "title", 200, required=True)
     text = _text(body, "body", 2000, required=True)
     _governed_text(title, "Title")
-    _governed_text(text, "The HCP-facing wording")
+    _governed_text(text, "The patient-facing wording" if patient else "The HCP-facing wording")
     action = body.get("action_type")
-    if action not in HCP_ACTIONS:
+    if action not in actions:
         raise error("invalid_field", "Choose what kind of material this is.", 422)
     channels = list(dict.fromkeys(body.get("channels") or []))
-    if not channels or any(ch not in HCP_CHANNELS for ch in channels):
+    if patient and (not channels or any(ch not in PATIENT_CHANNELS for ch in channels)):
+        raise error(
+            "invalid_field", "Choose at least one channel: email, text, portal or phone.", 422
+        )
+    if not patient and (not channels or any(ch not in HCP_CHANNELS for ch in channels)):
         raise error("invalid_field", "Choose at least one channel: email, portal or visit.", 422)
+    if patient and (
+        (body.get("classification") or "educational") != "educational"
+        or body.get("product_id")
+        or (body.get("product") or "").strip()
+        or body.get("specialty")
+        or body.get("target_all_specialties")
+    ):
+        raise error(
+            "patient_material_not_promotional",
+            "Patient material is education or care support: it names no product and no "
+            "specialty, and is never promotional.",
+            422,
+        )
     measure = body.get("measure") or None
     if measure is not None and measure not in set(Measure):
         raise error("invalid_field", "Unknown therapy area.", 422)
     specialty = body.get("specialty") or None
-    if specialty is not None and specialty not in vocabulary.SPECIALTIES:
+    if specialty is not None and specialty not in vocabulary.active_specialties():
         raise error("invalid_field", "Unknown specialty.", 422)
     claims = []
     for item in body.get("claims") or []:
@@ -370,7 +403,7 @@ def clean_fields(body: dict) -> dict:
     # A country ("US") or a region of one ("IN-MH"), BIZ-11.
     if jurisdictions and any(jurisdiction.parse_jurisdiction(j) is None for j in jurisdictions):
         raise error("invalid_field", "Unknown country in where the material may be used.", 422)
-    family = HCP_ACTIONS[action]
+    family = actions[action]
     topic = (
         f"{measure}_{family}"
         if measure
@@ -379,7 +412,7 @@ def clean_fields(body: dict) -> dict:
     return {
         "title": title,
         "body": text,
-        "audience": TargetType.HCP,
+        "audience": TargetType.PATIENT if patient else TargetType.HCP,
         "action_type": action,
         "topic": topic,
         "measure": measure,
@@ -450,7 +483,8 @@ def missing_context(c: Content) -> list[str]:
         missing.append("the purpose")
     if not c.intended_audience:
         missing.append("the intended audience")
-    if not c.specialty and not c.target_all_specialties:
+    # Patient material names no specialty (F6).
+    if c.audience == TargetType.HCP and not c.specialty and not c.target_all_specialties:
         missing.append("the target specialty (or all specialties)")
     if not c.estimated_reach:
         missing.append("the estimated reach")
@@ -515,8 +549,47 @@ OPEN_DRAFT_LIMIT = 25
 # --- Author transitions --------------------------------------------------------------
 
 
+def approval_validity(db: Session, c: Content) -> tuple[int, str]:
+    """How long an approval of `c` lasts and why (F6): the content's own setting, else its
+    product's, else the global default. Recorded on the approval; never recomputed."""
+    from app.core.engine_config import get_config
+    from app.models import Product
+
+    if c.approval_valid_days:
+        return c.approval_valid_days, "content"
+    product = db.get(Product, c.product_id) if c.product_id else None
+    if product is not None and product.approval_valid_days:
+        return product.approval_valid_days, "product"
+    return int(get_config(db, "mlr_approval_valid_days")), "default"
+
+
+def set_approval_validity(db: Session, reviewer: User, c: Content, days: int | None) -> Content:
+    """MLR sets this version's approval validity before deciding (F6)."""
+    from app.core.engine_config import VALIDITY_MAX, VALIDITY_MIN
+
+    if c.mlr_status not in OPEN:
+        raise error("not_editable", "The validity is set before the decision.")
+    if days is not None and not VALIDITY_MIN <= days <= VALIDITY_MAX:
+        raise error("invalid_field", f"Validity is {VALIDITY_MIN} to {VALIDITY_MAX} days.", 422)
+    previous = c.approval_valid_days
+    c.approval_valid_days = days
+    _audit(db, reviewer, "content_validity_set", c, c.mlr_status, days=days, was=previous)
+    return c
+
+
 def create_draft(db: Session, user: User, body: dict) -> Content:
-    fields = _with_catalogue_product(db, clean_fields(body))
+    audience = body.get("audience") or TargetType.HCP
+    if audience not in AUDIENCE_PERMISSION:
+        raise error("invalid_field", "Choose who the material is for.", 422)
+    if not can(user, AUDIENCE_PERMISSION[audience]):
+        raise error(
+            "forbidden",
+            "Your account cannot propose patient material."
+            if audience == TargetType.PATIENT
+            else "Your account cannot propose HCP material.",
+            403,
+        )
+    fields = _with_catalogue_product(db, clean_fields(body, audience))
     in_progress = db.scalar(
         select(func.count())
         .select_from(Content)
@@ -555,7 +628,7 @@ def update_draft(db: Session, user: User, c: Content, body: dict) -> Content:
             f"{label(c)} is {NOT_EDITABLE.get(c.mlr_status, 'decided')}, so it no longer "
             "changes. Open a new version to change it.",
         )
-    fields = _with_catalogue_product(db, clean_fields(body))
+    fields = _with_catalogue_product(db, clean_fields(body, c.audience))
     if c.origin == "library":
         # Library material keeps its audience and routing; MLR edits its wording and facts.
         fields = {
@@ -986,9 +1059,14 @@ def decide(
         c.effective_date = today
         # A light confirmation carries no new full review, so it keeps the end date of the
         # approval it corrects.
-        c.expiry_date = (
-            basis.expiry_date if basis is not None else today + timedelta(days=APPROVAL_VALID_DAYS)
-        )
+        if basis is not None:
+            c.expiry_date = basis.expiry_date
+            c.approval_policy = basis.approval_policy
+        else:
+            days, source = approval_validity(db, c)
+            c.expiry_date = today + timedelta(days=days)
+            c.approval_policy = {"days": days, "source": source}
+        extra["approval_policy"] = c.approval_policy
         c.approved_by_user_id = reviewer.id
         superseded = [
             v
@@ -1070,6 +1148,9 @@ def visible_messages(db: Session, user: User) -> Select:
     if can(user, Permission.CONTENT_APPROVE):
         return query
     rules = []
+    if can(user, Permission.CONTENT_PROPOSE_PATIENT):
+        authored = select(Content.lineage_id).where(Content.author_user_id == user.id)
+        rules.append(and_(ContentMessage.hcp_id.is_(None), ContentMessage.lineage_id.in_(authored)))
     if can(user, Permission.CONTENT_PROPOSE):
         authored = select(Content.lineage_id).where(Content.author_user_id == user.id)
         rules.append(and_(ContentMessage.hcp_id.is_(None), ContentMessage.lineage_id.in_(authored)))

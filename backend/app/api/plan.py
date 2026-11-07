@@ -21,7 +21,7 @@ from app.api.care import _patient
 from app.api.deps import require_permission
 from app.api.me import own_patient_id
 from app.api.schemas import StrictBody
-from app.clinical import care, plan, records
+from app.clinical import care, plan, records, reminders
 from app.core.db import get_db
 from app.core.permissions import Permission
 from app.models import Patient, User
@@ -43,7 +43,7 @@ class PlanMeasure(StrictBody):
 
 
 class PlanBody(StrictBody):
-    measures: list[PlanMeasure] = Field(default_factory=list, max_length=len(plan.MEASURES))
+    measures: list[PlanMeasure] = Field(default_factory=list, max_length=plan.MAX_MEASURES)
     medication_check: bool = False
     checkin_quota: int
 
@@ -52,6 +52,8 @@ class ReadingBody(StrictBody):
     measure: str = Field(max_length=32)
     values: dict[str, float]
     taken_at: datetime | None = None
+    # The unit the values are in (F3); omitted: the type's default unit.
+    unit: str | None = Field(default=None, max_length=16)
 
 
 class BoardBody(StrictBody):
@@ -64,6 +66,8 @@ def _detail(db: Session, patient_id: str) -> dict:
         "progress": plan.today_progress(db, patient_id),
         "readings": plan.readings_series(db, patient_id, utcnow()),
         "calendar": plan.checkin_calendar(db, patient_id, plan.patient_today(db, patient_id)),
+        # Missed check-in reminders, with their real status (F3).
+        "reminders": reminders.for_patient(db, patient_id),
     }
 
 
@@ -72,7 +76,7 @@ def get_plan(
     patient_id: str, user: User = Depends(managers), db: Session = Depends(get_db)
 ) -> dict:
     _patient(db, user, patient_id)
-    return {"catalogue": plan.catalogue(), **_detail(db, patient_id)}
+    return {"catalogue": plan.catalogue(db), **_detail(db, patient_id)}
 
 
 @router.put("/care/patients/{patient_id}/plan")
@@ -95,7 +99,7 @@ def put_plan(
         },
     )
     db.commit()
-    return {"catalogue": plan.catalogue(), **_detail(db, patient_id)}
+    return {"catalogue": plan.catalogue(db), **_detail(db, patient_id)}
 
 
 @router.get("/me/plan")
@@ -116,7 +120,7 @@ def add_reading(
 ) -> dict:
     pid = own_patient_id(user)
     taken = body.taken_at.replace(tzinfo=None) if body.taken_at else None
-    reading = plan.record_reading(db, user, pid, body.measure, body.values, taken)
+    reading = plan.record_reading(db, user, pid, body.measure, body.values, taken, body.unit)
     db.commit()
     return {
         "reading": reading,

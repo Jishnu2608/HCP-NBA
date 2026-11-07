@@ -27,6 +27,7 @@ LABELS = {
     "frequency_cap": "contact frequency cap reached",
     "min_gap": "too soon after the previous contact",
     "therapy_inactive": "medication no longer active",
+    "processing_restricted": "processing of this patient's data is restricted",
     "product_missing": "promotional content names no product",
     "jurisdiction_missing": "content cleared for no country",
     "care_clearance_missing": "no hospital clearance for this place",

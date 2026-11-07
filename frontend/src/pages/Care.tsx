@@ -1219,16 +1219,20 @@ function HcpPicker({
       )}
       {!conditions.length && <Alert tone="info" title="No condition recorded">Primary care is offered. Record a condition to see specialists.</Alert>}
       {options.data && !options.data.local_match && (options.data.items ?? []).length > 0 && (
-        <Alert tone="warn" title={`No suitable HCP is registered in ${options.data.patient_location ?? "the patient's country"}`}>
-          The options below practise elsewhere; their location is shown on each. Check that the patient can see them
-          before routing.
+        <Alert tone="info" title={`No suitable HCP practises in ${options.data.patient_location ?? "the patient's country"}`}>
+          The options below offer remote care to patients in this country.
         </Alert>
       )}
-      {options.data && !(options.data.items ?? []).length && (
-        <Alert tone="info" title="No suitable HCP available">
-          No available healthcare professional holds a specialty that suits this condition. Choose primary care, or ask
-          an administrator to configure HCP specialties.
+      {options.data && options.data.no_match && (
+        <Alert tone="warn" title="No eligible HCP: review by hand">
+          No available healthcare professional with a suitable specialty practises in the patient's country or serves it
+          remotely. Choose primary care, or ask an administrator.
         </Alert>
+      )}
+      {options.data && (options.data.excluded ?? []).length > 0 && (
+        <p className="text-[13px] text-ink-subtle" data-routing-excluded>
+          Not offered: {(options.data.excluded as Json[]).map((e) => `${e.count} ${e.label.toLowerCase()}`).join("; ")}.
+        </p>
       )}
       <ErrorNote error={error} />
       {options.isLoading ? (
@@ -1247,7 +1251,7 @@ function HcpPicker({
                 <div className="mt-1 text-[13px] text-ink-muted">All specialties: {specialtyText(h.specialties)}</div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {h.in_app ? <Badge tone="ok">Answers in the app</Badge> : <Badge tone="neutral">Off-platform: you record their response</Badge>}
-                  {!h.same_country && h.country && <Badge tone="warn">Outside the patient's country</Badge>}
+                  <Badge tone={h.match === "remote" ? "info" : "neutral"}>{h.match_label}</Badge>
                   {h.declined_this_request && <Badge tone="bad">Declined this consultation</Badge>}
                 </div>
                 {h.declined_this_request && h.decline_reason && (

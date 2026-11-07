@@ -43,6 +43,10 @@ const CONFIG_HELP: Record<string, string> = {
   nba_withheld_margin: "How much better a blocked option must score to be reported as held back.",
   nba_hcp_min_score: "Minimum score for an HCP touch. Below this, nothing is recommended.",
   nba_repeat_content_days: "Content sent within this many days is down-weighted.",
+  checkin_reminders:
+    "Missed check-in reminders: delay after the day ends, at most 2 attempts (the second only retries a failed email), at least 24 hours apart, never in quiet hours (patient local time). Email only with consent.",
+  mlr_approval_valid_days:
+    "Days an MLR approval lasts when neither the content nor its product sets its own (30 to 1095). Existing approvals keep their end dates.",
   // Every setting carries help (admin audit ADM-10); tests/test_admin_breakpoints.py checks
   // that each engine setting has an entry here.
   refill_lead_days: "Days before a supply runs out that a refill reminder is scheduled.",

@@ -123,6 +123,8 @@ class Settings(BaseSettings):
     # refused in this phase: no cloud adapter exists and none is selected, so nothing is ever
     # sent to a cloud API. Selected here on the server only; no automatic fallback between
     # providers.
+    # Bulk approve-and-send: most recommendations one request may take (each re-checked).
+    bulk_max_items: int = 50
     ai_provider: str = "ollama"
     ai_ollama_base_url: str = "http://127.0.0.1:11434"
     ai_ollama_model: str = "qwen3.5:9b-q4_K_M"

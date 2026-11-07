@@ -36,10 +36,11 @@ def is_real(hcp: Hcp | None) -> bool:
 def validate_specialties(values: list[str] | None) -> list[str]:
     """A clean, ordered list from the controlled vocabulary. Unknown values are refused."""
     values = list(dict.fromkeys(v.strip() for v in (values or []) if v and v.strip()))
-    unknown = [v for v in values if v not in vocabulary.SPECIALTIES]
+    active = vocabulary.active_specialties()
+    unknown = [v for v in values if v not in active]
     if unknown:
         raise AuthError(422, "invalid_specialty", "Choose specialties from the list.")
-    return sorted(values, key=list(vocabulary.SPECIALTIES).index)
+    return sorted(values, key=active.index)
 
 
 def specialties_of(db: Session, hcp_id: str) -> list[str]:
@@ -115,6 +116,8 @@ def create_hcp(
         hcp_id=new_hcp_id(db), first_name=first[:64], last_name=last.strip()[:64],
         origin=INVITED, rx_volume_annual=0, country=country,
         state=region if country == "US" else None,
+        # The person gave the country themselves when accepting; no country, no routing.
+        location_status="confirmed" if country else "missing",
     )  # fmt: skip
     db.add(hcp)
     db.flush()
@@ -232,7 +235,34 @@ def decide(
                 "requested": request.requested},
     )  # fmt: skip
     db.flush()
+    _notify_decision(db, request)
     return request
+
+
+def _notify_decision(db: Session, request: SpecialtyChangeRequest) -> None:
+    """Emails the HCP the decision (the portal shows it too, marked new until seen). Nothing is
+    reported as delivered: a missing or failing mail server is logged, never raised."""
+    import logging
+
+    from app.mail.templates import specialty_decision_email
+    from app.mail.transport import get_mailer
+
+    user = db.scalar(select(User).where(User.hcp_id == request.hcp_id))
+    mailer = get_mailer()
+    if user is None or mailer is None:
+        return
+    labels = [vocabulary.specialty_label(s) for s in request.requested or []]
+    try:
+        mailer.deliver(
+            specialty_decision_email(
+                user.email, user.display_name, request.status == APPROVED, labels,
+                request.decision_notes,
+            )
+        )  # fmt: skip
+    except Exception as exc:  # noqa: BLE001 - the decision stands whatever the mail does
+        logging.getLogger("nba").error(
+            "Could not send specialty decision to user %s: %s", user.id, type(exc).__name__
+        )
 
 
 # --- Accounts invited before HCP records were separated ------------------------------------

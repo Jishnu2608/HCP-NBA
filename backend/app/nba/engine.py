@@ -76,10 +76,12 @@ def _needs_action(adherence: Adherence, risk: Risk, runout: date | None, today: 
     return due_soon and adherence.mean_lateness >= 2
 
 
-def patient_context(pop: Population, pid: str, settings: dict) -> PatientContext | None:
-    """The therapy most in need of action for this patient, or None if none needs any."""
+def patient_contexts(pop: Population, pid: str, settings: dict) -> list[PatientContext]:
+    """Every therapy of this patient that needs action, riskiest first. Each is evaluated on its
+    own fills and risk; a therapy is never included merely because it exists. Contact limits
+    are the patient's, shared by all of them, and checked again at approval and send."""
     state = eng.patient_state(pop, pid)
-    best: PatientContext | None = None
+    found: list[PatientContext] = []
     for therapy in pop.therapies.get(pid, []):
         fills = pop.fills.get(therapy.id, [])
         adherence = compute_adherence(
@@ -89,9 +91,14 @@ def patient_context(pop: Population, pid: str, settings: dict) -> PatientContext
         runout = coverage_intervals(fills)[-1][1] if fills else None
         if not _needs_action(adherence, risk, runout, pop.as_of, settings["nba_due_soon_days"]):
             continue
-        if best is None or risk.score > best.risk.score:
-            best = PatientContext(therapy, adherence, risk, state, runout)
-    return best
+        found.append(PatientContext(therapy, adherence, risk, state, runout))
+    return sorted(found, key=lambda c: (-c.risk.score, c.therapy.id))
+
+
+def patient_context(pop: Population, pid: str, settings: dict) -> PatientContext | None:
+    """The therapy most in need of action for this patient, or None if none needs any."""
+    contexts = patient_contexts(pop, pid, settings)
+    return contexts[0] if contexts else None
 
 
 def patient_candidates(
@@ -608,40 +615,44 @@ def run_cycle(db: Session, pop: Population | None = None) -> CycleResult:
     db.add(cycle)
     db.flush()
 
-    in_flight = {
-        (t, i)
-        for t, i in db.execute(
-            select(Nba.target_type, Nba.target_id).where(
-                or_(
-                    Nba.status.in_(IN_FLIGHT),
-                    and_(Nba.status == NbaStatus.READY_FOR_REVIEW, Nba.origin == "rep"),
-                )
+    # In flight: an approved recommendation not yet sent (per HCP, and per patient therapy, so
+    # one therapy's pending send never holds back another's), or a representative's proposal.
+    rows_in_flight = db.execute(
+        select(Nba.target_type, Nba.target_id, Nba.therapy_id).where(
+            or_(
+                Nba.status.in_(IN_FLIGHT),
+                and_(Nba.status == NbaStatus.READY_FOR_REVIEW, Nba.origin == "rep"),
             )
         )
-    }
+    ).all()
+    in_flight = {(t, i) for t, i, _ in rows_in_flight}
+    therapy_in_flight = {(i, th) for t, i, th in rows_in_flight if t == TargetType.PATIENT}
 
-    # Patients: build and score every candidate in one batch, then decide per patient.
-    contexts: dict[str, PatientContext] = {}
-    by_patient: dict[str, list[Candidate]] = {}
+    # Patients: one recommendation per therapy that needs action (each with its own lifecycle),
+    # built and scored in one batch, then decided per therapy.
+    contexts: dict[tuple[str, int], PatientContext] = {}
+    by_patient: dict[tuple[str, int], list[Candidate]] = {}
     holdout_config = settings["holdout"]
     for pid in pop.patients if care_on else ():
-        if (TargetType.PATIENT, pid) in in_flight:
-            stats["patient_in_flight"] += 1
-            continue
         if holdout.in_holdout(pop.patients[pid], holdout_config):
             # Randomised holdout (synthetic patients only): no engine outreach this cycle.
             stats["patient_holdout"] += 1
             continue
-        ctx = patient_context(pop, pid, settings)
-        if ctx is None:
+        found = patient_contexts(pop, pid, settings)
+        if not found:
             stats["patient_no_action_needed"] += 1
             continue
-        contexts[pid] = ctx
-        by_patient[pid] = patient_candidates(pop, pid, ctx, settings)
+        for ctx in found:
+            if (pid, ctx.therapy.id) in therapy_in_flight:
+                stats["patient_in_flight"] += 1
+                continue
+            contexts[(pid, ctx.therapy.id)] = ctx
+            by_patient[(pid, ctx.therapy.id)] = patient_candidates(pop, pid, ctx, settings)
+    stats["patients_with_recommendations"] = len({pid for pid, _ in by_patient})
     score_patient_candidates(db, [c for cs in by_patient.values() for c in cs], settings)
 
-    for pid, candidates in by_patient.items():
-        ctx = contexts[pid]
+    for (pid, _therapy_id), candidates in by_patient.items():
+        ctx = contexts[(pid, _therapy_id)]
         decision = decide(candidates, settings)
         stats[f"patient_{decision.outcome}"] += 1
         if decision.chosen is None:

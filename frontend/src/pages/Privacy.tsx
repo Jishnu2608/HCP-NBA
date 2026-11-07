@@ -22,6 +22,7 @@ import {
   LoadingRows,
   PageHeader,
   fmtDate,
+  TextField,
   fmtDateTime,
 } from "../ui";
 import type { Column, Tone } from "../ui";
@@ -29,8 +30,11 @@ import type { Column, Tone } from "../ui";
 export const REQUEST_STATUS: Record<string, { tone: Tone; label: string }> = {
   submitted: { tone: "info", label: "Submitted" },
   in_review: { tone: "warn", label: "In review" },
+  info_required: { tone: "warn", label: "More information needed" },
+  approved: { tone: "info", label: "Approved" },
   completed: { tone: "ok", label: "Completed" },
   rejected: { tone: "bad", label: "Rejected" },
+  closed: { tone: "neutral", label: "Closed" },
 };
 
 export function RequestStatus({ status }: { status: string }) {
@@ -124,11 +128,20 @@ function RequestForm({ types }: { types: Record<string, string> }) {
   const detailsId = useId();
   const [type, setType] = useState("access");
   const [details, setDetails] = useState("");
+  // A correction of name or date of birth (F8): only the fields filled in are asked for.
+  const [fix, setFix] = useState({ first_name: "", last_name: "", birth_date: "" });
+  const changes = Object.fromEntries(Object.entries(fix).filter(([, v]) => v.trim()));
   const submit = useMutation({
-    mutationFn: () => post("/privacy/requests", { type, details: details.trim() || null }),
+    mutationFn: () =>
+      post("/privacy/requests", {
+        type,
+        details: details.trim() || null,
+        ...(type === "rectification" && Object.keys(changes).length ? { changes } : {}),
+      }),
     onSuccess: () => {
       toast("Request submitted. A person will review it.");
       setDetails("");
+      setFix({ first_name: "", last_name: "", birth_date: "" });
       void client.invalidateQueries({ queryKey: ["privacy"] });
     },
   });
@@ -149,6 +162,15 @@ function RequestForm({ types }: { types: Record<string, string> }) {
           ))}
         </select>
       </FormField>
+      {type === "rectification" && (
+        <fieldset className="grid gap-3 sm:grid-cols-3" data-rectification>
+          <legend className="mb-1 text-sm font-medium text-ink">Correct your name or date of birth (fill only what is wrong)</legend>
+          <TextField label="First name" maxLength={64} value={fix.first_name} onChange={(e) => setFix({ ...fix, first_name: e.target.value })} />
+          <TextField label="Last name" maxLength={64} value={fix.last_name} onChange={(e) => setFix({ ...fix, last_name: e.target.value })} />
+          <TextField label="Date of birth" type="date" value={fix.birth_date} onChange={(e) => setFix({ ...fix, birth_date: e.target.value })} />
+          <p className="text-[13px] text-ink-subtle sm:col-span-3">Your identity is checked before anything changes. Your health records are never changed by this request.</p>
+        </fieldset>
+      )}
       <FormField label="Details (optional)" htmlFor={detailsId} hint="Don't include health information here.">
         <textarea
           id={detailsId}

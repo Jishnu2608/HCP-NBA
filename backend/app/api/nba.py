@@ -43,6 +43,12 @@ class ApproveBody(StrictBody):
     draft_id: int | None = None
 
 
+class BulkBody(StrictBody):
+    ids: list[int] = Field(min_length=1, max_length=200)
+    # Chosen by the page once per confirmed batch: the same key never acts twice.
+    key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class RejectBody(StrictBody):
     reason: str = Field(min_length=3, max_length=500)
 
@@ -209,6 +215,23 @@ def get_recommendation(
     """One recommendation with its reasons, options considered, safeguards now and audit
     trail (services/recommendations.py)."""
     return recommendations.recommendation_detail(db, user, nba_id)
+
+
+@router.post("/bulk")
+def bulk_approve_and_send(
+    body: BulkBody, user: User = Depends(readers), db: Session = Depends(get_db)
+) -> dict:
+    """Approve and send several recommendations from the reviewer's own queue. Each item is
+    checked again exactly as a single approval and send are, contact limits are shared across
+    a person's recommendations, and the answer lists the outcome of every item (nba/bulk.py)."""
+    from app.nba import bulk
+
+    try:
+        return bulk.run(db, user, body.ids, body.key)
+    except bulk.BulkError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": exc.code, "message": str(exc)}
+        ) from None
 
 
 @router.post("/{nba_id}/approve")

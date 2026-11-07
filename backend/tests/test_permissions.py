@@ -112,7 +112,7 @@ def test_admin_has_every_staff_permission_except_content_approval():
     }
     # Content decisions belong to Compliance and proposals to representatives (separation of
     # duties: the administrator neither writes nor approves governed material).
-    content = {P.CONTENT_APPROVE, P.CONTENT_PROPOSE}
+    content = {P.CONTENT_APPROVE, P.CONTENT_PROPOSE, P.CONTENT_PROPOSE_PATIENT}
     # Products and their approval per country are regulatory data kept by Compliance (owner
     # decision 2026-10-31, BIZ-02).
     content |= {P.PRODUCT_MANAGE}

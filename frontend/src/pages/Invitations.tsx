@@ -32,6 +32,7 @@ import {
   fmtDateTime,
   num,
   CopyButton,
+  TextArea,
 } from "../ui";
 import type { Column, Tone } from "../ui";
 import { SpecialtyPicker, specialtyText } from "./HealthForms";
@@ -112,10 +113,39 @@ function InviteForm({ roles, onSent }: { roles: RoleOption[]; onSent: (devLink?:
   const [role, setRole] = useState(roles[0]?.role ?? "");
   const [specialties, setSpecialties] = useState<string[]>([]);
   const [touched, setTouched] = useState(false);
-  const emailProblem = /^\S+@\S+\.\S+$/.test(email) ? null : "Enter a valid email address.";
+  // F9: an optional plain-text note, and several recipients at once.
+  const [note, setNote] = useState("");
+  const [many, setMany] = useState(false);
+  const [bulkText, setBulkText] = useState("");
+  const [results, setResults] = useState<Json | null>(null);
+  const recipients = [...new Set(bulkText.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+  const emailProblem = many
+    ? recipients.length === 0
+      ? "Enter at least one address."
+      : recipients.length > 50
+        ? "At most 50 addresses at a time."
+        : null
+    : /^\S+@\S+\.\S+$/.test(email)
+      ? null
+      : "Enter a valid email address.";
+  const extra = { ...(role === "hcp" ? { specialties } : {}), ...(note.trim() ? { note: note.trim() } : {}) };
+  const bulk = useMutation({
+    mutationFn: () =>
+      post("/invitations/bulk", {
+        emails: bulkText.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean),
+        role,
+        key: `inv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        ...extra,
+      }),
+    onSuccess: (data: Json) => {
+      setResults(data);
+      toast(`${data.invited} invited, ${data.failed} not sent, ${data.duplicates} duplicate${data.duplicates === 1 ? "" : "s"}`);
+      void client.invalidateQueries({ queryKey: ["invitations"] });
+    },
+  });
   const send = useMutation({
     // Specialties only for an HCP invitation; none chosen means "Specialty not configured".
-    mutationFn: () => post("/invitations", role === "hcp" ? { email, role, specialties } : { email, role }),
+    mutationFn: () => post("/invitations", { email, role, ...extra }),
     onSuccess: (data: Json) => {
       const sent = data.invitation.delivery === "email";
       toast(sent ? `Invitation emailed to ${data.invitation.email}` : "Invitation created");
@@ -131,7 +161,8 @@ function InviteForm({ roles, onSent }: { roles: RoleOption[]; onSent: (devLink?:
     event.preventDefault();
     setTouched(true);
     if (emailProblem || !role) return;
-    send.mutate();
+    if (many) bulk.mutate();
+    else send.mutate();
   }
 
   const selected = roles.find((r) => r.role === role);
@@ -168,6 +199,21 @@ function InviteForm({ roles, onSent }: { roles: RoleOption[]; onSent: (devLink?:
           hint="Choose every specialty the HCP is qualified in. Leave empty if unknown: it shows as Specialty not configured. The HCP cannot change these; they can ask you to."
         />
       )}
+      {role !== "patient" && (
+        <label className="inline-flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={many} onChange={(e) => setMany(e.target.checked)} /> Invite several people to this role
+        </label>
+      )}
+      {many ? (
+        <TextArea
+          label="Recipient emails"
+          hint="One per line, or separated by commas (pasting a CSV column works). At most 50; duplicates are listed once."
+          rows={5}
+          value={bulkText}
+          onChange={(e) => setBulkText(e.target.value)}
+          error={touched && emailProblem}
+        />
+      ) : (
       <TextField
         label="Recipient email"
         type="email"
@@ -184,9 +230,30 @@ function InviteForm({ roles, onSent }: { roles: RoleOption[]; onSent: (devLink?:
         )}
         required
       />
-      <ErrorNote error={send.error} />
-      <Button type="submit" variant="primary" busy={send.isPending} className="w-full sm:w-auto">
-        <Send className="h-4 w-4" aria-hidden /> {send.isPending ? "Sending" : "Send invitation"}
+      )}
+      <TextArea
+        label="Personal note (optional)"
+        hint="Plain text, up to 300 characters, shown below the invitation wording. No links, and no health or patient details."
+        rows={2}
+        maxLength={300}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+      />
+      <ErrorNote error={send.error ?? bulk.error} />
+      {results && (
+        <ul className="space-y-1 text-[13px]" data-bulk-results>
+          {(results.results as Json[]).map((r, i) => (
+            <li key={i} className="flex flex-wrap gap-2">
+              <span className="font-medium text-ink">{r.email}</span>
+              <span className={r.status === "invited" ? "text-ok-ink" : "text-ink-subtle"}>
+                {r.status === "invited" ? "invited" : r.status === "duplicate" ? "duplicate in this list" : r.message ?? "not sent"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button type="submit" variant="primary" busy={send.isPending || bulk.isPending} className="w-full sm:w-auto">
+        <Send className="h-4 w-4" aria-hidden /> {send.isPending || bulk.isPending ? "Sending" : many ? `Send ${recipients.length} invitation${recipients.length === 1 ? "" : "s"}` : "Send invitation"}
       </Button>
     </form>
   );

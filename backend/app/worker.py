@@ -32,7 +32,24 @@ def tick(session_factory=SessionLocal, worker_id: str | None = None) -> int:
         if recovered:
             log.warning("Marked %s abandoned job(s) interrupted", recovered)
         scheduler.enqueue_if_due(db)
+    _reminders(session_factory)
     return jobs.run_pending(session_factory, worker_id)
+
+
+def _reminders(session_factory) -> None:
+    """Missed check-in reminders (F3): one idempotent pass, committed on its own."""
+    from app.clinical import reminders
+
+    with session_factory() as db:
+        try:
+            stats = reminders.process(db)
+            db.commit()
+        except Exception:  # noqa: BLE001 - a failed pass is logged and retried next poll
+            db.rollback()
+            log.exception("Reminder pass failed")
+            return
+    if any(stats.values()):
+        log.info("Reminders: %s", stats)
 
 
 def loop(stop: threading.Event, poll_seconds: float, session_factory=SessionLocal) -> None:

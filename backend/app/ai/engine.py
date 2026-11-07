@@ -200,6 +200,13 @@ def build_context(
         raise SourceUnavailable(f"source_{source.status}")
     if source.status is SourceStatus.POLICY_BLOCKED and consumer.model_calls:
         raise PolicyBlocked("This subject may not be given to a model under the current policy.")
+    from app.legal import restriction
+
+    if str(request.subject_type) == "patient" and restriction.is_restricted(
+        db, "patient", request.subject_id
+    ):
+        # Restriction of processing (F8): the record is not given to AI.
+        raise PolicyBlocked("Processing of this patient's data is restricted.")
 
     known = set(source.category_names)
     requested = tuple(request.categories) or consumer.categories
