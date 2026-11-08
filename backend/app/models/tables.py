@@ -418,6 +418,13 @@ class Invitation(Base):
     # An optional plain-text note from the inviter (F9), shown below the system wording,
     # escaped, never replacing it. The inviter and time are the invitation's own.
     personal_note: Mapped[str | None] = mapped_column(String(300))
+    # A professional invitation to an email that already has a patient account, from an
+    # inviter who may not learn that (owner decision 2026-11-08): kept refused. The inviter
+    # sees the ordinary answer, no email is sent, and administrators are told until one
+    # acknowledges it. The patient account is never converted or duplicated.
+    account_conflict_at: Mapped[datetime | None] = mapped_column(DateTime)
+    conflict_acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime)
+    conflict_acknowledged_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     # The inviter's role when the invitation was sent (lineage survives later changes).
     inviter_role: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
@@ -474,6 +481,9 @@ class HcpConnection(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # When the patient's care manager first opened the patient after the connection was
+    # accepted (2026-11-08): until then it counts on their "My patients" menu.
+    care_manager_seen_at: Mapped[datetime | None] = mapped_column(DateTime)
     # A short code (never free text about the patient): why it was declined or ended.
     reason: Mapped[str | None] = mapped_column(String(32))
 
@@ -1605,3 +1615,44 @@ class SimulationSummary(Base):
     observed_max: Mapped[float] = mapped_column(Float)
     baseline_delta: Mapped[float | None] = mapped_column(Float)
     no_clear_difference: Mapped[bool | None] = mapped_column(Boolean)
+
+
+class MatchDecision(Base):
+    """A data steward's decision on one upstream record that the matching rules did not merge
+    (2026-11-08): accepted onto one candidate profile, or rejected. Laid over the computed
+    matches; profiles themselves are never edited, created or merged. One decision per record;
+    reopening removes it. Audited."""
+
+    __tablename__ = "match_decision"
+    __table_args__ = (
+        UniqueConstraint("domain", "source", "source_key", name="uq_match_decision_record"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    domain: Mapped[str] = mapped_column(String(8))  # hcp | patient
+    source: Mapped[str] = mapped_column(String(16))
+    source_key: Mapped[str] = mapped_column(String(32))
+    decision: Mapped[str] = mapped_column(String(16))  # accepted | rejected
+    target_id: Mapped[str | None] = mapped_column(String(16))
+    decided_by_user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    decided_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TrendPoint(Base):
+    """One stored figure per day for the long-term trend (2026-11-08): a quality measure's
+    rate, or the overall response or refill rate by audience and source. Written after each
+    successful cycle (the day's last cycle wins); aggregates only, never a patient. Kept 24
+    months (worker `_trend_retention`)."""
+
+    __tablename__ = "trend_point"
+    __table_args__ = (UniqueConstraint("kind", "key", "as_of", name="uq_trend_point_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))  # measure | learning
+    key: Mapped[str] = mapped_column(String(64))
+    as_of: Mapped[date] = mapped_column(Date, index=True)
+    cycle_id: Mapped[int | None] = mapped_column(ForeignKey("engine_cycle.id", ondelete="SET NULL"))
+    rate: Mapped[float | None] = mapped_column(Float)
+    n: Mapped[int] = mapped_column(Integer)
+    suppressed: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

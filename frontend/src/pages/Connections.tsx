@@ -56,27 +56,56 @@ function HcpLine({ hcp }: { hcp: Json }) {
   );
 }
 
-/** Sharing with one HCP: a separate decision from connecting, withdrawn at once. */
-function SharingSwitch({ hcp, granted, onDone }: { hcp: Json; granted: boolean; onDone: () => void }) {
+/** Sharing with one HCP: a separate decision from connecting, withdrawn at once. Health Plan
+ * readings are a second, separate choice that needs medication-progress sharing first;
+ * stopping progress sharing stops readings sharing too (server rule). */
+function SharingSwitch({
+  hcp,
+  granted,
+  readings,
+  onDone,
+}: {
+  hcp: Json;
+  granted: boolean;
+  readings: boolean;
+  onDone: () => void;
+}) {
   const toast = useToast();
   const change = useMutation({
-    mutationFn: (next: boolean) => put(`/connections/sharing/${hcp.hcp_id}`, { granted: next }),
-    onSuccess: (_, next) => {
+    mutationFn: ({ next, scope }: { next: boolean; scope: "progress" | "readings" }) =>
+      put(`/connections/sharing/${hcp.hcp_id}`, { granted: next, scope }),
+    onSuccess: (_, { next, scope }) => {
       onDone();
-      toast(next ? `${hcp.name} can now see your medication progress.` : `${hcp.name} can no longer see your medication progress.`);
+      const what = scope === "readings" ? "your Health Plan readings" : "your medication progress";
+      toast(next ? `${hcp.name} can now see ${what}.` : `${hcp.name} can no longer see ${what}.`);
     },
   });
   return (
-    <div className="space-y-1">
+    <div className="space-y-2">
       <div className="flex items-center gap-3">
         <Switch
           checked={granted}
           disabled={change.isPending}
-          onChange={(next) => change.mutate(next)}
+          onChange={(next) => change.mutate({ next, scope: "progress" })}
           label={`Share my medication progress and adherence with ${hcp.name}`}
         />
         <span className="text-sm text-ink-muted">
           {granted ? "Sees your medication progress (days covered, last refill)" : "Does not see your medication progress"}
+        </span>
+      </div>
+      <div className="flex items-center gap-3">
+        <Switch
+          checked={readings}
+          disabled={change.isPending || (!granted && !readings)}
+          onChange={(next) => change.mutate({ next, scope: "readings" })}
+          label={`Share my Health Plan readings with ${hcp.name}`}
+        />
+        <span className="text-sm text-ink-muted">
+          {readings
+            ? "Sees your recent readings (view only)"
+            : granted
+              ? "Does not see your Health Plan readings"
+              : "Share your medication progress first to share readings"}
         </span>
       </div>
       <ErrorNote error={change.error} />
@@ -143,7 +172,7 @@ function FindDoctor({ quota, onRequested }: { quota: Json; onRequested: () => vo
           <Search className="h-4 w-4 text-ink-subtle" aria-hidden /> Find your doctor
         </span>
       }
-      description="Search by your doctor's name or practice. Send a request only to a healthcare professional who treats you."
+      description="Search by your doctor's name or practice. Send a request only to a healthcare professional who treats you. The doctor sees your name and year of birth with the request, nothing else."
     >
       <form onSubmit={search} className="flex flex-col gap-2 sm:flex-row">
         <SearchInput label="Doctor's name or practice" placeholder="At least three letters" value={q} onChange={(e) => setQ(e.target.value)} className="flex-1" />
@@ -273,7 +302,7 @@ export function MyDoctors() {
                       Connected {fmtDate(i.decided_at)}
                     </Badge>
                   </div>
-                  <SharingSwitch hcp={i.hcp} granted={i.sharing} onDone={refresh} />
+                  <SharingSwitch hcp={i.hcp} granted={i.sharing} readings={Boolean(i.sharing_readings)} onDone={refresh} />
                   {ending === i.id ? (
                     <Alert tone="warn" title={`End your connection with ${i.hcp.name}?`}>
                       Sharing with {i.hcp.name} stops and they leave your care team, unless your care team still works with them. Your
@@ -300,7 +329,7 @@ export function MyDoctors() {
                     <HcpLine hcp={h} />
                     <Badge tone="neutral">Added by your care team</Badge>
                   </div>
-                  <SharingSwitch hcp={h} granted={h.sharing} onDone={refresh} />
+                  <SharingSwitch hcp={h} granted={h.sharing} readings={Boolean(h.sharing_readings)} onDone={refresh} />
                 </li>
               ))}
             </ul>
@@ -490,7 +519,9 @@ export function HcpConnections() {
                   <Avatar name={r.patient} size="sm" />
                   <div className="min-w-0">
                     <div className="truncate text-sm font-semibold text-ink">{r.patient}</div>
-                    <div className="text-[13px] text-ink-subtle">Asked {fmtDate(r.created_at)}</div>
+                    <div className="text-[13px] text-ink-subtle">
+                      {r.birth_year ? `Born ${r.birth_year} · ` : ""}Asked {fmtDate(r.created_at)}
+                    </div>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

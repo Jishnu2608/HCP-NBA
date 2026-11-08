@@ -224,6 +224,7 @@ export function PatientList() {
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="tabular text-xs text-ink-subtle">{p.patient_id}</span>
               <OriginBadge origin={p.origin} />
+              {p.new_connection && <Badge tone="info">New HCP connection</Badge>}
             </div>
           </div>
         </div>

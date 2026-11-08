@@ -111,13 +111,15 @@ it("the HCP invites by email only and answers requests with a reason code", asyn
   serve({
     "/connections/hcp": {
       accepts_patient_requests: true,
-      requests: [{ id: 3, patient: "Rhea Accept", created_at: "2026-11-02T00:00:00Z", expires_at: null }],
+      requests: [{ id: 3, patient: "Rhea Accept", birth_year: 1985, created_at: "2026-11-02T00:00:00Z", expires_at: null }],
       referrals: [{ id: 4, email: "pat@example.org", status: "closed", created_at: "2026-11-01T00:00:00Z", expires_at: null, can_reissue: false, can_revoke: false }],
       connections: [],
       decline_reasons: ["not_my_patient", "not_taking_patients", "other"],
     },
   });
   show(<HcpConnections />);
+  // Year of birth only, to tell same-name requesters apart (owner decision 2026-11-08).
+  expect(await screen.findByText(/Born 1985/)).toBeTruthy();
   expect(await screen.findByText("Invite a patient")).toBeTruthy();
   expect(screen.getByText("Closed")).toBeTruthy(); // declined and expired look alike
   expect(screen.getByLabelText(/Patient's email/)).toBeTruthy();

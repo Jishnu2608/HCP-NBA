@@ -182,7 +182,8 @@ describe("Case brief panel", () => {
     await userEvent.click(button);
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === POST)).toBe(true));
     // A 5xx is shown in plain words, never the server's own text.
-    await screen.findByText("We couldn't complete that request. Please try again.");
+    // A 503 (busy) reads as temporarily unavailable; server wording is never shown.
+    await screen.findByText("This service is busy or briefly unavailable. Nothing was changed. Please try again in a moment.");
   });
 
   it("offers no generate button when AI wording is switched off", async () => {

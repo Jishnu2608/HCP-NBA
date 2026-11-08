@@ -34,6 +34,8 @@ class AnswerBody(StrictBody):
 
 class SharingBody(StrictBody):
     granted: bool
+    # "progress": medication progress (the default); "readings": Health Plan readings.
+    scope: Literal["progress", "readings"] = "progress"
 
 
 class ReferralBody(StrictBody):
@@ -88,7 +90,7 @@ def end(connection_id: int, user: User = Depends(patients), db: Session = Depend
 def sharing(
     hcp_id: str, body: SharingBody, user: User = Depends(patients), db: Session = Depends(get_db)
 ) -> dict:
-    connections.set_sharing(db, user, hcp_id, body.granted)
+    connections.set_sharing(db, user, hcp_id, body.granted, body.scope)
     db.commit()
     return connections.mine(db, user)
 

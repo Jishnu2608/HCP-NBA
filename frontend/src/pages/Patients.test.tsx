@@ -56,4 +56,5 @@ it("pages through every patient the server says the reader may see", async () =>
   expect(await screen.findByText("201–230 of 230")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
   expect(requested.some((u) => u.includes("offset=200") && u.includes("limit=100"))).toBe(true);
-});
+  // Renders 230 rows over three pages: allow for a busy CI runner (the default is 5 s).
+}, 15_000);

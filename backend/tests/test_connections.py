@@ -172,8 +172,10 @@ def test_request_accept_shares_nothing_until_the_patient_grants_it(env):
     # The HCP sees the requester's name, nothing clinical, and no access yet.
     view = client.get("/api/connections/hcp", headers=hcps["a"]["h"]).json()
     req = next(x for x in view["requests"] if x["id"] == c["id"])
-    assert req["patient"] == "Rhea Accept" and set(req) == {"id", "patient", "created_at",
-                                                            "expires_at"}  # fmt: skip
+    # Name and year of birth only (owner decision 2026-11-08), nothing clinical.
+    assert req["patient"] == "Rhea Accept" and set(req) == {"id", "patient", "birth_year",
+                                                            "created_at", "expires_at"}  # fmt: skip
+    assert isinstance(req["birth_year"], int)
     assert p["pid"] not in shared_ids(client, hcps["a"])
     # The patient cannot accept their own request; another HCP cannot touch it.
     assert answer(client, p["h"], c["id"], "accept").status_code == 403

@@ -73,7 +73,8 @@ test.describe("D tables", () => {
     await page.getByLabel("Search patients").fill("PAT_");
     await expect(pager.getByText(/^1–/)).toBeVisible();
     await page.getByRole("table").first().getByRole("link").first().click();
-    await expect(page).toHaveURL(/\/patients\/PAT_\d+$/);
+    // Demo (PAT_00001) or real (PAT_R000001) records: whichever had the latest activity.
+    await expect(page).toHaveURL(/\/patients\/PAT_R?\d+$/);
   });
 
   test("a search with no match shows the empty state", async ({ as }) => {

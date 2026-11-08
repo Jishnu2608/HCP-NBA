@@ -63,3 +63,30 @@ test("an engine operation that is already running shows the busy message", async
   await page.getByRole("button", { name: /run cycle now/i }).click();
   await expect(page.getByText(/already queued or running/i)).toBeVisible();
 });
+
+// 429, 503 and 409 have their own pages: their own title and code, the server's requested wait
+// in plain words, and Try again; never "This request isn't valid" or a 500.
+for (const [status, heading, code, wait] of [
+  [429, "Too many requests", "Error 429", /about 30 seconds/],
+  [503, "Temporarily unavailable", "Error 503", /about 5 seconds/],
+  [409, "This changed in the meantime", "Error 409", null],
+] as const) {
+  test(`a ${status} answer shows its own page and Try again recovers`, async ({ as }) => {
+    const page = await as("cm");
+    let fail = true;
+    const detail = { code: status === 409 ? "conflict" : status === 429 ? "rate_limited" : "busy", message: "Server wording." };
+    await page.route("**/api/patients?*", (route) =>
+      fail
+        ? route.fulfill({ ...json(status, { detail }), headers: wait ? { "Retry-After": status === 429 ? "30" : "5" } : {} })
+        : route.continue(),
+    );
+    await page.goto("/patients");
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    await expect(page.getByText(code)).toBeVisible();
+    await expect(page.getByText("This request isn't valid")).toHaveCount(0);
+    if (wait) await expect(page.getByText(wait)).toBeVisible();
+    fail = false;
+    await page.getByRole("button", { name: /try again/i }).click();
+    await expect(page.getByRole("table").first()).toBeVisible();
+  });
+}

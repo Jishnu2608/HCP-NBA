@@ -23,7 +23,7 @@ import logging
 import re
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -34,6 +34,7 @@ from app.core import age, jurisdiction
 from app.core.config import get_settings
 from app.core.permissions import (
     INVITE_PERMISSION,
+    PROFESSIONAL_ROLES,
     ROLE_LABELS,
     Permission,
     can,
@@ -179,6 +180,7 @@ def _send(db: Session, inv: Invitation, token: str) -> str | None:
             expires_at=inv.expires_at,
             patient=inv.role == Role.PATIENT,
             note=inv.personal_note,
+            referral=inv.referring_hcp_id is not None,
         )
     )
     try:
@@ -188,6 +190,73 @@ def _send(db: Session, inv: Invitation, token: str) -> str | None:
         log.error("Could not email invitation %s: %s", inv.id, type(exc).__name__)
         inv.delivery = FAILED
     return None
+
+
+def _withhold(db: Session, inv: Invitation, token: str) -> str | None:
+    """Records a refused professional invitation exactly as `_send` would record a sent one
+    (same delivery value, same answer to the inviter) without emailing anyone, and flags it
+    for administrators (owner decision 2026-11-08). In a local run without a mail server the
+    development link is returned as usual; accepting it only tells the person to sign in."""
+    settings = get_settings()
+    inv.account_conflict_at = _now()
+    if get_mailer() is None:
+        if not settings.show_development_codes:
+            inv.delivery = FAILED
+            return None
+        inv.delivery = DEVELOPMENT
+        return _link(token)
+    inv.delivery = EMAIL_DELIVERY
+    return None
+
+
+def _patient_account_conflict(actor: User, existing: User | None, role: str) -> bool:
+    """A professional role offered to an email that already has a patient account, by an
+    inviter who must not learn that the email belongs to a patient (security audit 15)."""
+    return (
+        existing is not None
+        and existing.role == Role.PATIENT
+        and role in PROFESSIONAL_ROLES
+        and not _reveals_accounts(actor)
+    )
+
+
+def _record_conflict(db: Session, actor: User, inv: Invitation) -> None:
+    """The administrators' notification: an audit record with roles only (no email) and the
+    Invitations badge until acknowledged."""
+    audit.record(
+        db, "invitation_account_conflict", "invitation", inv.id, actor="system",
+        actor_role="system",
+        detail={"role": inv.role, "existing_role": Role.PATIENT, "inviter_role": actor.role},
+    )  # fmt: skip
+
+
+def acknowledge_conflict(db: Session, actor: User, invitation_id: int) -> Invitation:
+    """An administrator has seen an account conflict. The invitation itself is untouched (it
+    expires as usual); the inviter is never told."""
+    if not can(actor, Permission.USER_MANAGE):
+        raise _forbidden()
+    inv = db.get(Invitation, invitation_id)
+    if inv is None or inv.account_conflict_at is None:
+        raise _not_found()
+    if inv.conflict_acknowledged_at is None:
+        inv.conflict_acknowledged_at = _now()
+        inv.conflict_acknowledged_by_user_id = actor.id
+        audit.record(
+            db, "invitation_conflict_acknowledged", "invitation", inv.id,
+            actor=actor.username, actor_role=actor.role, detail={"role": inv.role},
+        )  # fmt: skip
+    return inv
+
+
+def open_conflicts(db: Session) -> int:
+    return db.scalar(
+        select(func.count())
+        .select_from(Invitation)
+        .where(
+            Invitation.account_conflict_at.is_not(None),
+            Invitation.conflict_acknowledged_at.is_(None),
+        )
+    )
 
 
 def _new(
@@ -337,7 +406,10 @@ def create(
     inv.personal_note = note
     for old in still_open:
         _revoke(db, actor, old, replaced_by=inv)
-    dev_link = _send(db, inv, token)
+    conflict = _patient_account_conflict(actor, existing, role)
+    dev_link = _withhold(db, inv, token) if conflict else _send(db, inv, token)
+    if conflict:
+        _record_conflict(db, actor, inv)
     audit.record(
         db, "invitation_created", "invitation", inv.id, actor=actor.username,
         actor_role=actor.role,
@@ -419,7 +491,10 @@ def reissue(db: Session, actor: User, invitation_id: int) -> tuple[Invitation, s
         inv.replaced_by_id = new.id
     for other in others:
         _revoke(db, actor, other, replaced_by=new)
-    dev_link = _send(db, new, token)
+    conflict = _patient_account_conflict(actor, existing, new.role)
+    dev_link = _withhold(db, new, token) if conflict else _send(db, new, token)
+    if conflict:
+        _record_conflict(db, actor, new)
     audit.record(
         db, "invitation_reissued", "invitation", new.id, actor=actor.username,
         actor_role=actor.role, detail={"replaces": inv.id, "delivery": new.delivery},
@@ -707,7 +782,15 @@ def out(db: Session, inv: Invitation, viewer: User) -> dict:
         ],
         # Display hint only; every action is checked again when it is requested.
         "can_manage": _may_manage(viewer, inv) and status != InvitationStatus.ACCEPTED,
-    }
+    } | (
+        # Account conflicts are for administrators only: the inviter must never see one.
+        {
+            "account_conflict": inv.account_conflict_at is not None,
+            "conflict_acknowledged_at": inv.conflict_acknowledged_at,
+        }
+        if can(viewer, Permission.USER_MANAGE)
+        else {}
+    )
 
 
 def listing(db: Session, actor: User, status: str | None, limit: int, offset: int) -> dict:

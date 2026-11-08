@@ -6,7 +6,7 @@ signed-in user, so there is no id to tamper with.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -354,6 +354,45 @@ def set_sharing_consent(
     return {"purpose": ConsentPurpose.PROVIDER_SHARING, "granted": False, "stopped": len(stopped)}
 
 
+STAFF_ACCOUNT = require_permission(
+    Permission.PATIENT_READ_ASSIGNED,
+    Permission.HCP_READ_ASSIGNED,
+    Permission.CONTENT_APPROVE,
+    Permission.USER_MANAGE,
+)
+
+
+@router.get("/account")
+def my_account(user: User = Depends(STAFF_ACCOUNT), db: Session = Depends(get_db)) -> dict:
+    """A staff member's own account (2026-11-08): verification status and who brought them in,
+    back to the administrator or the platform. Care managers, representatives, Compliance and
+    administrators; an HCP has their Profile page, a patient their portal. Own record only,
+    read from the session, never from the request."""
+    from app.api.users import _lineage, account_state
+    from app.auth import invitations
+    from app.core import jurisdiction
+    from app.core.permissions import ROLE_LABELS
+
+    inviter = db.get(User, user.invited_by_user_id) if user.invited_by_user_id else None
+    return {
+        "name": user.display_name,
+        "email": user.email,
+        "role": user.role,
+        "role_label": ROLE_LABELS.get(user.role, user.role),
+        "account_state": account_state(user),
+        "email_verified": user.verified,
+        "professionally_verified": user.professionally_verified,
+        "verification_source": user.verification_source,
+        "professionally_verified_at": user.professionally_verified_at,
+        "source": user.source,
+        "location": jurisdiction.label(user.country, user.region),
+        "invited_by": invitations.person(inviter),
+        "lineage": _lineage(db, user),
+        "created_at": user.created_at,
+        "last_login_at": user.last_login_at,
+    }
+
+
 @router.get("/patients")
 def my_patients(user: User = Depends(panel_readers), db: Session = Depends(get_db)) -> list[dict]:
     """Adherence summary of the patients whose care team this HCP is on (`patient_hcp`) and
@@ -378,9 +417,59 @@ def my_patients(user: User = Depends(panel_readers), db: Session = Depends(get_d
                     | {"prescribed_by_you": t.prescriber_hcp_id == user.hcp_id}
                     for t in therapies
                 ],
+                "readings_shared": rbac.readings_shared(db, user.hcp_id, pid, today),
             }
         )
     return result
+
+
+@router.get("/patients/{patient_id}/readings")
+def shared_readings(
+    patient_id: str = Path(pattern=r"^PAT_\w{1,30}$"),
+    user: User = Depends(panel_readers),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read-only Health Plan readings of a patient who shares them with this HCP (owner
+    decision 2026-11-08; `rbac.readings_shared`). Readings and their units only: no targets,
+    notes, check-ins or rewards. Not shared, not on the care team, or no such patient: the same
+    404. Every view is audited."""
+    from app.clinical import plan
+
+    today = clock.get_today(db)
+    hcp_id = own_hcp_id(user)
+    if not rbac.readings_shared(db, hcp_id, patient_id, today):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Patient not found.")
+    measures = [
+        {
+            "key": m["key"],
+            "label": m["label"],
+            "components": m["components"],
+            "readings": [
+                {
+                    "taken_at": r["taken_at"],
+                    "values": r["values"],
+                    "unit": r["canonical_unit"],
+                    "entered_values": r["original_values"],
+                    "entered_unit": r["unit"],
+                }
+                for r in m["readings"]
+            ],
+        }
+        for m in plan.readings_series(db, patient_id, utcnow())
+    ]
+    audit.record(
+        db, "hcp_readings_viewed", "patient", patient_id, actor=user.username,
+        actor_role=user.role,
+        detail={"hcp": hcp_id, "measures": len(measures),
+                "readings": sum(len(m["readings"]) for m in measures)},
+    )  # fmt: skip
+    db.commit()
+    return {
+        "patient_id": patient_id,
+        "name": out.patient_name(db.get(Patient, patient_id), PatientViewer(db, user)),
+        "days": plan.READING_DAYS,
+        "measures": measures,
+    }
 
 
 INBOX_CHANNELS = inbox_service.INBOX_CHANNELS
@@ -984,6 +1073,11 @@ def attention(user: User = Depends(get_current_user), db: Session = Depends(get_
 
         # Plus representatives from other territories newly authorised for my HCPs (BIZ-11).
         counts["hcp_work"] = workload.hcp_work_due(db, user) + terr.unseen_notices(db, user)
+    if can(user, Permission.USER_MANAGE):
+        from app.auth import invitations
+
+        # Professional invitations to an email with a patient account, not yet acknowledged.
+        counts["invitation_conflicts"] = invitations.open_conflicts(db)
     if can(user, Permission.TERRITORY_AUTHORISE):
         from app.models import CrossTerritoryRequest
 

@@ -38,8 +38,9 @@ FEW_SEEDS_WARNING = (
     "It is not a confidence or prediction interval."
 )
 NO_CLEAR_DIFFERENCE = "No clear difference"
-# Measured in phase 1 (60-patient world, SQLite): about 0.83 s per simulated day.
-ROUGH_SECONDS_PER_PATIENT_DAY = 0.014
+# Measured 2026-11-08 after the sandbox speed-ups (900-patient world, SQLite, one seed):
+# 0.0044 s per patient-day; rounded up for larger worlds, which scale slightly worse.
+ROUGH_SECONDS_PER_PATIENT_DAY = 0.005
 ROUGH_SNAPSHOT_SECONDS = 5.0
 HIGH_COST_SECONDS = 30 * 60
 DELETE_PHRASE = "DELETE PROJECTION {id}"

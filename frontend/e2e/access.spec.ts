@@ -9,19 +9,20 @@ const GUARDED = [
   "/dashboard", "/queue", "/patients", "/care", "/hcps", "/hcp-work", "/outcomes", "/handoff",
   "/content", "/audit", "/users", "/admin", "/unification", "/under-the-hood", "/ai-diagnostics",
   "/medications", "/inbox", "/representative", "/consent", "/my-patients", "/profile",
-  "/invitations", "/privacy", "/privacy-requests",
+  "/account", "/invitations", "/privacy", "/privacy-requests",
 ];
 
 const SIDEBAR: Record<Exclude<Persona, "cm2">, string[]> = {
   admin: ["Dashboard", "All recommendations", "Patients", "HCPs", "Outcomes & learning", "CRM hand-off",
-    "Data & privacy", "Content", "Audit log", "Territories", "Users & assignments", "Engine", "Data unification",
+    "My account", "Data & privacy", "Content", "Audit log", "Territories", "Health Plan measurements", "Specialties",
+    "Users & assignments", "Engine", "Data unification",
     "Under the hood", "AI context diagnostics", "Invitations", "Requests"],
   cm: ["Adherence queue", "My patients", "Care requests", "Quality measures", "CRM hand-off",
-    "Portal invitations", "Data & privacy", "Approved content"],
-  rep: ["HCP queue", "My HCPs", "My HCP work", "CRM hand-off", "Data & privacy", "Content"],
+    "My account", "Portal invitations", "Data & privacy", "Content"],
+  rep: ["HCP queue", "My HCPs", "My HCP work", "CRM hand-off", "My account", "Data & privacy", "Content"],
   hcp: ["Inbox", "Medical representative", "My patients", "Profile", "Team", "Data & privacy"],
   patient: ["My health", "Messages", "My doctors", "Consent & preferences", "Data & privacy"],
-  reviewer: ["Dashboard", "Blocked & held back", "Outcomes & learning", "Team", "Data & privacy",
+  reviewer: ["Dashboard", "Blocked & held back", "Outcomes & learning", "My account", "Team", "Data & privacy",
     "Content & MLR", "Products", "Audit log", "Under the hood"],
 };
 

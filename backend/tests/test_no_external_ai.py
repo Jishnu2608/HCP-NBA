@@ -51,6 +51,7 @@ NETWORK_ALLOWLIST = {
     "ai/evaluation/scenarios.py": "synthetic redirect probe on a loopback test server",
     "jobs.py": "socket.gethostname() for the worker identity only",
     "mail/transport.py": "SMTP delivery of sign-up, reset and invitation emails",
+    "auth/mailcheck.py": "operator command: SMTP login check and one optional test message",
     "simulation/isolation.py": "refuses non-loopback connections inside a projection; opens none",
 }
 

@@ -25,6 +25,7 @@ import { api, post } from "../api";
 import type { Json } from "../api";
 import { useAuth } from "../auth";
 import { DUR, gsap, reducedMotion, useChangeHighlight, useGSAP } from "../motion";
+import { BentoSplit } from "../layout";
 import { AiArtifactPanel } from "./AiArtifact";
 import { TaskForm } from "./HcpWork";
 
@@ -480,16 +481,23 @@ export default function NbaDetail() {
         </Button>
       )}
       {["responded", "rejected", "expired"].includes(n.status) && !responseToReview && (
-        <p className="flex items-center gap-2 text-sm text-ink-muted">
-          <StatusBadge status={n.status} /> No further action.
+        <p className="flex items-start gap-2 text-sm text-ink-muted">
+          <span className="shrink-0">
+            <StatusBadge status={n.status} />
+          </span>
+          <span className="min-w-0">No further action.</span>
         </p>
       )}
       {blocked && (
         // A block whose cause can change (consent, the hospital's clearance, the medication)
         // is checked again on request (care audit F-04); passing returns it to review only.
         <div className="space-y-2">
-          <p className="flex items-center gap-2 text-sm text-ink-muted">
-            <StatusBadge status={n.status} /> Blocked: {n.block_reason ?? "a safeguard fails"}.
+          <p className="flex items-start gap-2 text-sm text-ink-muted">
+            {/* The badge keeps its width; a long reason wraps beside it. */}
+            <span className="shrink-0">
+              <StatusBadge status={n.status} />
+            </span>
+            <span className="min-w-0">Blocked: {n.block_reason ?? "a safeguard fails"}.</span>
           </p>
           <p className="text-[13px] text-ink-subtle">
             If the cause has changed, check again: every safeguard is re-run now. If they all pass, it returns to review; nothing is sent
@@ -567,7 +575,11 @@ export default function NbaDetail() {
         </Alert>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+      {/* Bento layout (8/4): the review panel stays in view beside the long reading column
+          (BentoSplit keeps it sticky); below 1280px it sits in the reading order instead. */}
+      <BentoSplit
+        ratio="8/4"
+        main={
         <div className="min-w-0 space-y-6">
           {/* The recommendation, in reading order: action, why, channel, timing,
               compliance, expected outcome, then the primary action. */}
@@ -861,17 +873,18 @@ export default function NbaDetail() {
             )}
           </Card>
         </div>
-
-        <aside className="hidden xl:block" aria-label="Review">
-          {/* Sticky while reading the rationale; scrolls itself if taller than the window (high zoom). */}
-          <div className="scroll-quiet sticky top-24 max-h-[calc(100dvh-7rem)] space-y-6 overflow-y-auto pb-1">
-
-            {decision}
-            {stopOnly}
-            {content}
-          </div>
-        </aside>
-      </div>
+        }
+        aside={
+          <aside className="hidden xl:block" aria-label="Review">
+            {/* Scrolls itself if taller than the window (high zoom). */}
+            <div className="scroll-quiet max-h-[calc(100dvh-7rem)] space-y-6 overflow-y-auto pb-1">
+              {decision}
+              {stopOnly}
+              {content}
+            </div>
+          </aside>
+        }
+      />
     </>
   );
 }

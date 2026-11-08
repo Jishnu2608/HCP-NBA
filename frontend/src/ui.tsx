@@ -19,12 +19,15 @@ import {
   Clock3,
   CloudOff,
   Compass,
+  GitCompareArrows,
+  Hourglass,
   FileWarning,
   Home,
   LayoutDashboard,
   LogIn,
   RotateCw,
   ServerCrash,
+  ServerOff,
   ShieldX,
   Eye,
   EyeOff,
@@ -894,7 +897,16 @@ export function Alert({
 
 /* ------------------------------------------------------------------- errors */
 
-export type ErrorKind = "not_found" | "bad_request" | "unauthenticated" | "forbidden" | "server" | "data";
+export type ErrorKind =
+  | "not_found"
+  | "bad_request"
+  | "unauthenticated"
+  | "forbidden"
+  | "conflict"
+  | "rate_limited"
+  | "server"
+  | "unavailable"
+  | "data";
 
 /** One set of words and icons per kind of failure, shared by every error screen. */
 export const ERROR_COPY: Record<
@@ -930,6 +942,28 @@ export const ERROR_COPY: Record<
     icon: ShieldX,
     tone: "bad",
   },
+  conflict: {
+    code: "409",
+    title: "This changed in the meantime",
+    message:
+      "The information was changed elsewhere, or is no longer in the state this page expected. Try again to load the latest version.",
+    icon: GitCompareArrows,
+    tone: "warn",
+  },
+  rate_limited: {
+    code: "429",
+    title: "Too many requests",
+    message: "You've made several requests in a short time. Please wait a moment and try again.",
+    icon: Hourglass,
+    tone: "warn",
+  },
+  unavailable: {
+    code: "503",
+    title: "Temporarily unavailable",
+    message: "This service is busy or briefly unavailable. Nothing was changed. Please try again in a moment.",
+    icon: ServerOff,
+    tone: "warn",
+  },
   server: {
     code: "500",
     title: "Something went wrong",
@@ -953,6 +987,9 @@ export function errorKind(error: unknown): ErrorKind {
     if (error.status === 401) return "unauthenticated";
     if (error.status === 403) return "forbidden";
     if (error.status === 404) return "not_found";
+    if (error.status === 409) return "conflict";
+    if (error.status === 429) return "rate_limited";
+    if (error.status === 503) return "unavailable";
     if (error.status >= 500) return "server";
     return "bad_request";
   }
@@ -968,16 +1005,25 @@ export function errorKind(error: unknown): ErrorKind {
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 0) return "We couldn't reach the server. Check your connection and try again.";
+    if (error.status === 503) return waitText(ERROR_COPY.unavailable.message, error.retryAfter);
     if (error.status >= 500) return ERROR_COPY.server.message;
+    if (error.status === 429 && !error.message) return waitText(ERROR_COPY.rate_limited.message, error.retryAfter);
     if (error.status === 422 && !error.code) return "Some of the information is missing or not in the expected form.";
     // The limit itself is enforced by the server; this is only its wording on screen.
-    if (error.code === "rate_limited") return "Too many attempts. Please wait a few minutes and try again.";
+    if (error.code === "rate_limited") return waitText("Too many attempts. Please wait a few minutes and try again.", error.retryAfter);
     return error.message || ERROR_COPY[errorKind(error)].message;
   }
   // Errors raised deliberately by this app's own code carry readable messages; anything
   // else (TypeError and similar) is a bug and gets the generic text.
   if (error instanceof Error && error.constructor === Error && error.message) return error.message;
   return ERROR_COPY.server.message;
+}
+
+/** Adds the server's requested wait (Retry-After) to a message, in plain words. */
+function waitText(message: string, seconds: number | null): string {
+  if (seconds === null || seconds <= 0) return message;
+  const wait = seconds < 90 ? `${seconds} second${seconds === 1 ? "" : "s"}` : `${Math.ceil(seconds / 60)} minutes`;
+  return `${message} You can try again in about ${wait}.`;
 }
 
 /** Inline error for a form or an action. Renders nothing when there is no error. */
@@ -1015,7 +1061,8 @@ export function ErrorPanel({
   const Icon = copy.icon;
   const page = variant === "page";
   const size = page ? "lg" : "md";
-  const recoverable = kind === "server" || kind === "data";
+  // Kinds where trying the same thing again can work: the Try again button is offered.
+  const recoverable = ["server", "data", "unavailable", "rate_limited", "conflict"].includes(kind);
   const canGoBack = window.history.length > 1;
   const iconTone = {
     neutral: "bg-subtle text-ink-muted",
@@ -1109,12 +1156,16 @@ export function ErrorState({
   const kind = errorKind(error);
   const ownTitle = kind === "data" || kind === "server";
   const record = kind === "not_found";
+  // Busy, rate-limited and conflict answers carry readable server wording (and a wait time).
+  const explained = kind === "unavailable" || kind === "rate_limited" || kind === "conflict";
   return (
     <ErrorPanel
       kind={kind}
       variant={variant}
       title={ownTitle ? title : record ? "Not found" : undefined}
-      message={record ? "This record doesn't exist, or it isn't available to your account." : undefined}
+      message={
+        record ? "This record doesn't exist, or it isn't available to your account." : explained ? errorMessage(error) : undefined
+      }
       onRetry={retry}
     />
   );

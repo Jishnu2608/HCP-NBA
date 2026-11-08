@@ -161,6 +161,10 @@ class RiskSegment(StrEnum):
 class ConsentPurpose(StrEnum):
     OUTREACH = "outreach"
     PROVIDER_SHARING = "provider_sharing"
+    # Health Plan readings for one HCP (owner decision 2026-11-08): a separate, explicit choice
+    # per HCP on top of `provider_sharing`, which covers medication progress only. Granting it
+    # needs `provider_sharing` with that HCP; withdrawing `provider_sharing` withdraws it too.
+    PROVIDER_SHARING_READINGS = "provider_sharing_readings"
     # Use of the patient's information, de-identified and only in groups large enough that no
     # one can be singled out, in statistics that shape how healthcare professionals are
     # engaged (for example "share of this HCP's patients on statins at PDC 80%"). Separate

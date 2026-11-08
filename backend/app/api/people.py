@@ -1,13 +1,16 @@
 """HCP 360 and Patient 360 for staff roles. Portal users have their own endpoints in me.py."""
 
 from datetime import timedelta
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit, unify
 from app.api.deps import require_permission
+from app.api.schemas import StrictBody
 from app.clinical import activity, records
 from app.clinical import hcps as hcp_records
 from app.core import rbac, search
@@ -83,6 +86,9 @@ def list_patients(
         .limit(limit)
         .offset(offset)
     ).all()
+    from app.clinical import connections
+
+    new_connections = connections.unseen_by_care_manager(db, user)
     return {
         "total": total,
         "by_risk": by_risk,
@@ -103,6 +109,9 @@ def list_patients(
                 if records.is_real(p) and can(user, Permission.USER_MANAGE)
                 else None,
                 **out.patient_brief(p),
+                # Care managers only: an HCP joined this patient's care team by a connection
+                # they have not seen yet (cleared when they open the patient).
+                "new_connection": p.patient_id in new_connections,
             }
             for p in rows
         ],
@@ -145,7 +154,11 @@ def patient_360(
     patient_id: str, user: User = Depends(patient_staff), db: Session = Depends(get_db)
 ) -> PatientProfile:
     """Patient 360 (services/patients.py). Reading a full profile is audited."""
+    from app.clinical import connections
+
     profile = patients.patient_profile(db, user, patient_id)
+    if connections.mark_seen_by_care_manager(db, user, patient_id):
+        db.commit()
     _viewed(db, user, TargetType.PATIENT, patient_id)
     return profile
 
@@ -216,10 +229,79 @@ def hcp_360(
     return profile
 
 
+# Who may steward each domain: whoever may read every record of it (administrators).
+STEWARD = {"hcp": Permission.HCP_READ_ALL, "patient": Permission.PATIENT_READ_ALL}
+
+
+def _steward(user: User, domain: str) -> None:
+    if not can(user, STEWARD[domain]):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not permitted.")
+
+
+def _matches(db: Session, domain: str) -> list:
+    from app import unify_patients
+
+    return unify.resolve(db)[1] if domain == "hcp" else unify_patients.resolve(db)[1]
+
+
 @router.get("/unification")
 def unification(
-    _: User = Depends(require_permission(Permission.HCP_READ_ALL)), db: Session = Depends(get_db)
+    domain: Literal["hcp", "patient"] = "hcp",
+    user: User = Depends(require_permission(Permission.HCP_READ_ALL, Permission.PATIENT_READ_ALL)),
+    db: Session = Depends(get_db),
 ) -> dict:
-    """How the synthetic upstream records resolved to HCP profiles: counts per source and
-    status, and every record that was not merged (held for review, ambiguous, unmatched)."""
-    return unify.summary(db)
+    """How the synthetic upstream records resolved to HCP profiles (or, `domain=patient`, to
+    patient records): counts per source and status, and every record that was not merged by
+    the rules (held for review, ambiguous, unmatched, or decided by a data steward)."""
+    from app import unify_patients
+
+    _steward(user, domain)
+    return unify.summary(db) if domain == "hcp" else unify_patients.summary(db)
+
+
+class MatchDecisionBody(StrictBody):
+    domain: Literal["hcp", "patient"]
+    source: str = Field(max_length=16)
+    source_key: str = Field(max_length=32)
+    decision: Literal["accepted", "rejected"]
+    target_id: str | None = Field(default=None, max_length=16)
+
+
+class MatchRecordBody(StrictBody):
+    domain: Literal["hcp", "patient"]
+    source: str = Field(max_length=16)
+    source_key: str = Field(max_length=32)
+
+
+@router.post("/unification/decisions")
+def decide_match(
+    body: MatchDecisionBody,
+    user: User = Depends(require_permission(Permission.HCP_READ_ALL, Permission.PATIENT_READ_ALL)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """A data steward accepts a held, ambiguous or unmatched record onto one of its candidate
+    profiles, or rejects it (2026-11-08). Audited; profiles are never edited."""
+    from app import unify_patients
+
+    _steward(user, body.domain)
+    unify.decide(
+        db, user, body.domain, _matches(db, body.domain), body.source, body.source_key,
+        body.decision, body.target_id,
+    )  # fmt: skip
+    db.commit()
+    return unify.summary(db) if body.domain == "hcp" else unify_patients.summary(db)
+
+
+@router.post("/unification/decisions/reopen")
+def reopen_match(
+    body: MatchRecordBody,
+    user: User = Depends(require_permission(Permission.HCP_READ_ALL, Permission.PATIENT_READ_ALL)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Removes a steward's decision: the rules' result applies again. Audited."""
+    from app import unify_patients
+
+    _steward(user, body.domain)
+    unify.reopen(db, user, body.domain, body.source, body.source_key)
+    db.commit()
+    return unify.summary(db) if body.domain == "hcp" else unify_patients.summary(db)

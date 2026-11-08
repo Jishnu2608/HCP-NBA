@@ -143,3 +143,36 @@ def shared_patient_ids(db: Session, hcp_id: str, day: date) -> list[str]:
             .order_by(*activity.patient_order())
         )
     )
+
+
+def _sharing_in_effect(purpose: str, hcp_id: str, day: date):
+    return select(Consent.patient_id).where(
+        Consent.purpose == purpose,
+        Consent.hcp_id == hcp_id,
+        Consent.granted,
+        Consent.effective_from <= day,
+        or_(Consent.effective_to.is_(None), Consent.effective_to > day),
+    )
+
+
+def readings_shared(db: Session, hcp_id: str, patient_id: str, day: date) -> bool:
+    """Whether this HCP may read this patient's Health Plan readings today (owner decision
+    2026-11-08): the HCP is on the patient's care team and the patient currently grants this
+    HCP both medication-progress sharing and readings sharing. A connection, a care-team link
+    or progress sharing alone grants nothing; a withdrawal ends access the same day. Read on
+    every request, never cached."""
+    return (
+        db.scalar(
+            select(PatientHcp.patient_id).where(
+                PatientHcp.hcp_id == hcp_id,
+                PatientHcp.patient_id == patient_id,
+                PatientHcp.patient_id.in_(
+                    _sharing_in_effect(ConsentPurpose.PROVIDER_SHARING, hcp_id, day)
+                ),
+                PatientHcp.patient_id.in_(
+                    _sharing_in_effect(ConsentPurpose.PROVIDER_SHARING_READINGS, hcp_id, day)
+                ),
+            )
+        )
+        is not None
+    )

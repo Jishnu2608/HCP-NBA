@@ -13,9 +13,14 @@ records that belong to nobody in the system. Each record is matched by fixed rul
   any rule with more than one profile             -> ambiguous, never merged
   no rule                                         -> unmatched
 
-Nothing is written: profiles are never changed, created or merged by this module, so the
-demonstration cannot corrupt or duplicate an identity. Invited (real) HCPs registered
-directly and have no upstream records. Everything here is synthetic.
+Profiles are never changed, created or merged by this module, so the demonstration cannot
+corrupt or duplicate an identity. Invited (real) HCPs registered directly and have no upstream
+records. Everything here is synthetic.
+
+Data steward (2026-11-08): a record the rules held, found ambiguous or could not match can be
+decided by an administrator: accepted onto one of its candidate profiles, or rejected. The
+decision (`match_decision`, audited) is laid over the computed match; it never edits a profile.
+A decision whose candidate no longer fits the record is shown as stale and not applied.
 """
 
 import re
@@ -25,7 +30,10 @@ from random import Random
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Hcp
+from app import audit
+from app.auth.errors import AuthError
+from app.models import Hcp, MatchDecision, User
+from app.models.tables import utcnow
 
 SOURCES = {
     "crm": "CRM account list",
@@ -41,7 +49,11 @@ STATUS_LABEL = {
     "review": "Held for review",
     "ambiguous": "Ambiguous: more than one profile fits",
     "unmatched": "No matching profile",
+    "steward_merged": "Merged by a data steward",
+    "steward_rejected": "Rejected by a data steward",
 }
+# What a steward may decide, by the rules' result.
+DECIDABLE = {"review", "ambiguous", "unmatched"}
 UNKNOWN_SURNAMES = ("Okafor", "Lindqvist", "Marchetti", "Haddad", "Nakamura")
 
 
@@ -65,6 +77,11 @@ class Match:
     rule: str | None = None
     confidence: float | None = None
     candidates: list[str] = field(default_factory=list)
+    # Set when a data steward decided the record (see apply_decisions).
+    rule_status: str | None = None
+    decided_by: str | None = None
+    decided_at: object = None
+    stale_decision: bool = False
 
 
 def _norm(text: str) -> str:
@@ -167,6 +184,111 @@ def resolve(db: Session) -> tuple[list[Hcp], list[Match]]:
     return hcps, match_all(source_records(hcps), hcps)
 
 
+# --- Data steward decisions (shared with the patient-side demonstration) ------------------
+
+
+def apply_decisions(db: Session, domain: str, matches: list) -> list:
+    """Lays stored steward decisions over computed matches (in place) and returns them. An
+    accepted decision applies only while its target is still one of the record's candidates;
+    otherwise the rules' result stands and the decision is flagged stale."""
+    decisions = {
+        (d.source, d.source_key): d
+        for d in db.scalars(select(MatchDecision).where(MatchDecision.domain == domain))
+    }
+    names = {
+        u.id: u.display_name
+        for u in db.scalars(
+            select(User).where(User.id.in_({d.decided_by_user_id for d in decisions.values()}))
+        )
+    } if decisions else {}  # fmt: skip
+    for m in matches:
+        d = decisions.get((m.record.source, m.record.key))
+        if d is None or m.status not in DECIDABLE:
+            if d is not None:
+                m.stale_decision = True
+            continue
+        if d.decision == "accepted" and d.target_id not in m.candidates:
+            m.stale_decision = True
+            continue
+        m.rule_status = m.status
+        m.decided_by, m.decided_at = names.get(d.decided_by_user_id), d.decided_at
+        if d.decision == "accepted":
+            m.status, m.hcp_id = "steward_merged", d.target_id
+        else:
+            m.status, m.hcp_id = "steward_rejected", None
+    return matches
+
+
+def decide(
+    db: Session, actor: User, domain: str, matches: list, source: str, source_key: str,
+    decision: str, target_id: str | None,
+) -> MatchDecision:  # fmt: skip
+    """Records (or replaces) a steward's decision on one record. Accepting needs one of the
+    record's candidates; a record the rules merged is never decided here."""
+    match = next(
+        (m for m in matches if (m.record.source, m.record.key) == (source, source_key)), None
+    )
+    if match is None:
+        raise AuthError(404, "record_not_found", "No such upstream record.")
+    if match.status not in DECIDABLE:
+        raise AuthError(
+            409, "not_decidable", "Only held, ambiguous or unmatched records are decided."
+        )
+    if decision == "accepted":
+        if target_id not in match.candidates:
+            raise AuthError(
+                422, "not_a_candidate", "Choose one of the record's candidate profiles."
+            )
+    else:
+        target_id = None
+    row = db.scalar(
+        select(MatchDecision).where(
+            MatchDecision.domain == domain, MatchDecision.source == source,
+            MatchDecision.source_key == source_key,
+        )
+    )  # fmt: skip
+    if row is None:
+        row = MatchDecision(domain=domain, source=source, source_key=source_key)
+        db.add(row)
+    row.decision, row.target_id = decision, target_id
+    row.decided_by_user_id, row.decided_at = actor.id, utcnow()
+    db.flush()
+    audit.record(
+        db, "match_decided", "match_record", f"{domain}:{source}:{source_key}"[:64],
+        actor=actor.username, actor_role=actor.role,
+        detail={"domain": domain, "decision": decision, "rule_status": match.status,
+                "target": target_id},
+    )  # fmt: skip
+    return row
+
+
+def reopen(db: Session, actor: User, domain: str, source: str, source_key: str) -> None:
+    row = db.scalar(
+        select(MatchDecision).where(
+            MatchDecision.domain == domain, MatchDecision.source == source,
+            MatchDecision.source_key == source_key,
+        )
+    )  # fmt: skip
+    if row is None:
+        raise AuthError(404, "no_decision", "This record has no decision to reopen.")
+    db.delete(row)
+    audit.record(
+        db, "match_reopened", "match_record", f"{domain}:{source}:{source_key}"[:64],
+        actor=actor.username, actor_role=actor.role,
+        detail={"domain": domain, "was": row.decision},
+    )  # fmt: skip
+
+
+def steward_fields(m) -> dict:
+    return {
+        "rule_status": m.rule_status,
+        "decided_by": m.decided_by,
+        "decided_at": m.decided_at,
+        "stale_decision": m.stale_decision,
+        "decidable": m.status in DECIDABLE or m.status.startswith("steward_"),
+    }
+
+
 def match_out(m: Match) -> dict:
     return {
         "source": m.record.source,
@@ -183,17 +305,29 @@ def match_out(m: Match) -> dict:
         "confidence": m.confidence,
         "hcp_id": m.hcp_id,
         "candidates": m.candidates,
+        **steward_fields(m),
     }
+
+
+STEWARD_KEYS = ("rule_status", "decided_by", "decided_at", "stale_decision", "decidable")
+
+
+def public_out(m: Match) -> dict:
+    """A record as shown on HCP 360: who decided it is the steward's business, not the reader's."""
+    return {k: v for k, v in match_out(m).items() if k not in STEWARD_KEYS}
 
 
 def summary(db: Session) -> dict:
     hcps, matches = resolve(db)
+    apply_decisions(db, "hcp", matches)
     counts: dict[str, dict[str, int]] = {s: dict.fromkeys(STATUS_LABEL, 0) for s in SOURCES}
     for m in matches:
         counts[m.record.source][m.status] += 1
-    merged = {m.hcp_id for m in matches if m.status == "merged"}
+    merged = {m.hcp_id for m in matches if m.status in ("merged", "steward_merged")}
     synthetic = [h for h in hcps if h.origin == "synthetic"]
     return {
+        "domain": "hcp",
+        "decidable_statuses": sorted(DECIDABLE),
         "sources": [
             {"source": s, "label": label, "counts": counts[s]} for s, label in SOURCES.items()
         ],
@@ -214,15 +348,18 @@ def for_hcp(db: Session, hcp: Hcp) -> dict:
     if hcp.origin != "synthetic":
         return {"registered_directly": True, "merged": [], "review": []}
     _, matches = resolve(db)
+    apply_decisions(db, "hcp", matches)
     return {
         "registered_directly": False,
         "merged": [
-            match_out(m) for m in matches if m.status == "merged" and m.hcp_id == hcp.hcp_id
+            public_out(m)
+            for m in matches
+            if m.status in ("merged", "steward_merged") and m.hcp_id == hcp.hcp_id
         ],
         # Other profiles a record could belong to are counted, not named: the reader may not
         # be allowed to see them.
         "review": [
-            {**match_out(m), "candidates": [], "other_candidates": len(m.candidates) - 1}
+            {**public_out(m), "candidates": [], "other_candidates": len(m.candidates) - 1}
             for m in matches
             if m.status in ("review", "ambiguous") and hcp.hcp_id in m.candidates
         ],

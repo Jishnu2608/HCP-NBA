@@ -18,7 +18,22 @@ from app.services import analytics as analytics_service
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
 analysts = require_permission(Permission.ANALYTICS_READ)
+
+
 # The quality-measure view also serves care managers, for their own panel only.
+@router.get("/trends")
+def long_term_trend(
+    kind: str = Query("measure", pattern="^(measure|learning)$"),
+    user: User = Depends(require_permission(Permission.ANALYTICS_READ)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The stored long-term trend (2026-11-08): up to 24 months of daily figures, all
+    patients, aggregates only. Analytics readers only (it is not scoped to a panel)."""
+    from app.analytics import trends
+
+    return trends.series(db, kind, clock.get_today(db))
+
+
 measure_readers = require_permission(
     Permission.ANALYTICS_READ, Permission.PATIENT_READ_ALL, Permission.PATIENT_READ_ASSIGNED
 )

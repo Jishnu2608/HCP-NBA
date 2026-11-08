@@ -125,9 +125,22 @@ def publish(db: Session, cycle_id: int) -> int:
                 )
                 add("learning", f"{audience}|{segment_by}|{source}", payload)
     add("like_for_like", "all", queries.like_for_like(db, rows=rows_by_audience["PATIENT"]))
-    add("measures", "all", measures.measures(db, today, settings, None))
+    all_measures = measures.measures(db, today, settings, None)
+    add("measures", "all", all_measures)
     db.add_all(rows)
     db.flush()
+    # The long-term trend (2026-11-08): one figure per measure and per audience and source.
+    from app.analytics import trends
+
+    learning = {
+        (str(audience), source): next(
+            r.payload for r in rows
+            if r.kind == "learning" and r.scope_key == f"{audience}|{dims[0]}|{source}"
+        )
+        for audience, dims in LEARNING_DIMENSIONS.items()
+        for source in ("engine", "baseline")
+    }  # fmt: skip
+    trends.record(db, cycle_id, today, _json(all_measures), learning)
     return len(rows)
 
 

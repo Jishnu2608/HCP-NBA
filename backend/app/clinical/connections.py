@@ -155,13 +155,17 @@ def _hcp_out(db: Session, h: Hcp) -> dict:
 # --- Sharing (per HCP) --------------------------------------------------------------------
 
 
-def sharing_granted(db: Session, patient_id: str, hcp_id: str) -> bool:
+PROGRESS, READINGS = ConsentPurpose.PROVIDER_SHARING, ConsentPurpose.PROVIDER_SHARING_READINGS
+SHARING_SCOPES = {"progress": PROGRESS, "readings": READINGS}
+
+
+def sharing_granted(db: Session, patient_id: str, hcp_id: str, purpose: str = PROGRESS) -> bool:
     today = clock.get_today(db)
     return (
         db.scalar(
             select(Consent.id).where(
                 Consent.patient_id == patient_id,
-                Consent.purpose == ConsentPurpose.PROVIDER_SHARING,
+                Consent.purpose == purpose,
                 Consent.hcp_id == hcp_id,
                 Consent.granted,
                 Consent.effective_from <= today,
@@ -172,13 +176,15 @@ def sharing_granted(db: Session, patient_id: str, hcp_id: str) -> bool:
     )
 
 
-def _current_sharing(db: Session, patient_id: str, hcp_id: str) -> Consent | None:
+def _current_sharing(
+    db: Session, patient_id: str, hcp_id: str, purpose: str = PROGRESS
+) -> Consent | None:
     today = clock.get_today(db)
     return db.scalar(
         select(Consent)
         .where(
             Consent.patient_id == patient_id,
-            Consent.purpose == ConsentPurpose.PROVIDER_SHARING,
+            Consent.purpose == purpose,
             Consent.hcp_id == hcp_id,
             Consent.effective_from <= today,
             or_(Consent.effective_to.is_(None), Consent.effective_to > today),
@@ -188,19 +194,24 @@ def _current_sharing(db: Session, patient_id: str, hcp_id: str) -> Consent | Non
 
 
 def record_sharing(
-    db: Session, actor: User | None, patient_id: str, hcp_id: str, granted: bool, source: str
-) -> bool:
+    db: Session, actor: User | None, patient_id: str, hcp_id: str, granted: bool, source: str,
+    purpose: str = PROGRESS,
+) -> bool:  # fmt: skip
     """Opens a new consent record from today (history kept, as for every consent). Returns
-    whether anything changed."""
+    whether anything changed. Withdrawing medication-progress sharing also withdraws readings
+    sharing with that HCP: readings are never shared without it."""
     today = clock.get_today(db)
-    existing = _current_sharing(db, patient_id, hcp_id)
+    changed = False
+    if purpose == PROGRESS and not granted:
+        changed = record_sharing(db, actor, patient_id, hcp_id, False, source, READINGS)
+    existing = _current_sharing(db, patient_id, hcp_id, purpose)
     if (existing.granted if existing else False) == granted:
-        return False
+        return changed
     if existing:
         existing.effective_to = today
     db.add(
         Consent(
-            patient_id=patient_id, purpose=ConsentPurpose.PROVIDER_SHARING, channel=None,
+            patient_id=patient_id, purpose=purpose, channel=None,
             hcp_id=hcp_id, granted=granted, effective_from=today, source=source,
         )
     )  # fmt: skip
@@ -209,21 +220,31 @@ def record_sharing(
         db, "consent_granted" if granted else "consent_withdrawn", "patient", patient_id,
         actor=actor.username if actor else "system", actor_role=actor.role if actor else "system",
         consent_ok=granted,
-        detail={"purpose": ConsentPurpose.PROVIDER_SHARING, "hcp": hcp_id, "source": source},
+        detail={"purpose": purpose, "hcp": hcp_id, "source": source},
     )  # fmt: skip
     return True
 
 
-def set_sharing(db: Session, user: User, hcp_id: str, granted: bool) -> None:
+def set_sharing(
+    db: Session, user: User, hcp_id: str, granted: bool, scope: str = "progress"
+) -> None:
     """The patient's decision for one HCP. Granting needs the HCP on the care team (connected,
-    or added by the care team); withdrawing is always possible and takes effect at once."""
+    or added by the care team); withdrawing is always possible and takes effect at once.
+    Scope "readings" is Health Plan readings, which need medication-progress sharing with the
+    same HCP first."""
+    purpose = SHARING_SCOPES[scope]
     pid = _patient_of(user)
     on_team = db.get(PatientHcp, (pid, hcp_id)) is not None
     if granted and not on_team:
         raise _error(409, "not_on_care_team", "Connect with this HCP before sharing with them.")
-    if not granted and not on_team and _current_sharing(db, pid, hcp_id) is None:
+    if granted and purpose == READINGS and not sharing_granted(db, pid, hcp_id):
+        raise _error(
+            409, "share_progress_first",
+            "Share your medication progress with this HCP before sharing readings.",
+        )  # fmt: skip
+    if not granted and not on_team and _current_sharing(db, pid, hcp_id, purpose) is None:
         raise _not_found()
-    record_sharing(db, user, pid, hcp_id, granted, "patient_portal")
+    record_sharing(db, user, pid, hcp_id, granted, "patient_portal", purpose)
 
 
 # --- Patient side -------------------------------------------------------------------------
@@ -577,6 +598,9 @@ def mine(db: Session, user: User) -> dict:
                 "ended_at": c.ended_at,
                 "hcp": _hcp_out(db, h),
                 "sharing": sharing_granted(db, pid, c.hcp_id) if state == ACCEPTED else False,
+                "sharing_readings": (
+                    sharing_granted(db, pid, c.hcp_id, READINGS) if state == ACCEPTED else False
+                ),
                 "can_accept": state == PENDING and c.source == REFERRAL,
                 "can_cancel": state == PENDING and c.source == REQUEST,
                 "can_end": state == ACCEPTED,
@@ -592,7 +616,13 @@ def mine(db: Session, user: User) -> dict:
         if link.hcp_id in connected:
             continue
         h = db.get(Hcp, link.hcp_id)
-        team.append(_hcp_out(db, h) | {"sharing": sharing_granted(db, pid, link.hcp_id)})
+        team.append(
+            _hcp_out(db, h)
+            | {
+                "sharing": sharing_granted(db, pid, link.hcp_id),
+                "sharing_readings": sharing_granted(db, pid, link.hcp_id, READINGS),
+            }
+        )
     return {
         "items": items,
         "care_team": team,
@@ -648,10 +678,15 @@ def for_hcp(db: Session, user: User) -> dict:
                 }
             )
         elif state == PENDING:
+            p = db.get(Patient, c.patient_id)
             requests.append(
                 {
                     "id": c.id,
-                    "patient": _patient_label(viewer, db.get(Patient, c.patient_id)),
+                    "patient": _patient_label(viewer, p),
+                    # Year of birth only (owner decision 2026-11-08, rule 88), so two
+                    # requesters with the same name can be told apart; the patient is told
+                    # on the request form. Never the full date.
+                    "birth_year": p.birth_date.year if p and p.birth_date else None,
                     "created_at": c.created_at,
                     "expires_at": c.expires_at,
                 }
@@ -664,6 +699,7 @@ def for_hcp(db: Session, user: User) -> dict:
                     "patient": _patient_label(viewer, db.get(Patient, c.patient_id)),
                     "since": c.decided_at,
                     "sharing": sharing_granted(db, c.patient_id, hcp_id),
+                    "sharing_readings": sharing_granted(db, c.patient_id, hcp_id, READINGS),
                 }
             )
     hcp = db.get(Hcp, hcp_id)
@@ -860,6 +896,42 @@ def end_for_hcp(db: Session, actor: User, hcp_id: str) -> int:
     return count
 
 
+def unseen_by_care_manager(db: Session, user: User) -> set[str]:
+    """Patients on this care manager's panel with an accepted HCP connection they have not
+    opened the patient since (2026-11-08). Care managers only; nothing for other roles."""
+    from app.models import CareManagerPatient
+
+    if not can(user, Permission.PATIENT_CARE_MANAGE):
+        return set()
+    return set(
+        db.scalars(
+            select(HcpConnection.patient_id)
+            .join(CareManagerPatient, CareManagerPatient.patient_id == HcpConnection.patient_id)
+            .where(
+                CareManagerPatient.care_manager_user_id == user.id,
+                HcpConnection.status == ACCEPTED,
+                HcpConnection.care_manager_seen_at.is_(None),
+            )
+        )
+    )
+
+
+def mark_seen_by_care_manager(db: Session, user: User, patient_id: str) -> int:
+    """The care manager opened the patient: their new connections are seen."""
+    if patient_id not in unseen_by_care_manager(db, user):
+        return 0
+    rows = db.scalars(
+        select(HcpConnection).where(
+            HcpConnection.patient_id == patient_id,
+            HcpConnection.status == ACCEPTED,
+            HcpConnection.care_manager_seen_at.is_(None),
+        )
+    ).all()
+    for c in rows:
+        c.care_manager_seen_at = _now()
+    return len(rows)
+
+
 def counts(db: Session, user: User) -> dict:
     """Attention counts: referrals waiting for a patient; requests waiting for an HCP."""
     if can(user, Permission.SELF_HCP_CONNECT) and user.patient_id:
@@ -875,6 +947,8 @@ def counts(db: Session, user: User) -> dict:
             if status_of(c) == PENDING
         )
         return {"connection_invites": n}
+    if can(user, Permission.PATIENT_CARE_MANAGE):
+        return {"new_connections": len(unseen_by_care_manager(db, user))}
     if can(user, Permission.SELF_PATIENT_CONNECTIONS) and user.hcp_id:
         n = sum(
             1

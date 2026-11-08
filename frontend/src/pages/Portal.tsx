@@ -66,6 +66,7 @@ import {
   PageHeader,
   PersonName,
   Segmented,
+  Select,
   Switch,
   TextArea,
   TextField,
@@ -1479,8 +1480,98 @@ export function MyPatients() {
           />
         )}
       </Card>
+      <SharedReadings patients={patients.data!.filter((p) => p.readings_shared)} />
       {can(P.SELF_PATIENT_CONNECTIONS) && <HcpConnections />}
     </>
+  );
+}
+
+/** Health Plan readings of patients who chose to share them with this HCP: view only. The
+ * server checks the patient's current consent on every request, so a withdrawal hides them
+ * at once (owner decision 2026-11-08). */
+function SharedReadings({ patients }: { patients: Json[] }) {
+  const [chosen, setChosen] = useState<string | null>(null);
+  const pid = patients.some((p) => p.patient_id === chosen) ? chosen : (patients[0]?.patient_id ?? null);
+  const readings = useQuery({
+    queryKey: ["shared-readings", pid],
+    queryFn: () => api<Json>(`/me/patients/${pid}/readings`),
+    enabled: Boolean(pid),
+  });
+  return (
+    <section className="mt-8" aria-labelledby="shared-readings-title">
+      <h2 id="shared-readings-title" className="mb-3 text-[17px] font-semibold text-ink">
+        Health Plan readings shared with you
+      </h2>
+      <Card>
+        {!patients.length ? (
+          <EmptyState title="No patient shares readings with you" icon={<HeartPulse className="h-5 w-5" />}>
+            Readings are a separate choice: a patient shares them with you on their own, after sharing their medication
+            progress.
+          </EmptyState>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-ink-muted">View only. Readings from the last {readings.data?.days ?? 14} days.</p>
+              {patients.length > 1 && (
+                <Select
+                  label="Patient"
+                  className="w-full sm:w-64"
+                  value={pid ?? ""}
+                  onChange={(e) => setChosen(e.target.value)}
+                >
+                  {patients.map((p) => (
+                    <option key={p.patient_id} value={p.patient_id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </div>
+            {readings.isLoading ? (
+              <Loading label="Loading readings" rows={3} />
+            ) : readings.error ? (
+              <ErrorState error={readings.error} retry={() => void readings.refetch()} title="Readings could not be loaded" />
+            ) : (
+              <ReadingTables data={readings.data!} />
+            )}
+          </div>
+        )}
+      </Card>
+    </section>
+  );
+}
+
+function readingText(r: Json, components: Json[]) {
+  const parts = components.map((c: Json) => r.values?.[c.key]).filter((v: unknown) => v !== undefined && v !== null);
+  return `${parts.join(" / ")} ${r.unit ?? ""}`.trim();
+}
+
+function ReadingTables({ data }: { data: Json }) {
+  const measures: Json[] = data.measures ?? [];
+  if (!measures.some((m) => m.readings.length)) {
+    return <p className="text-sm text-ink-muted">{data.name} has recorded no readings in this period.</p>;
+  }
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      {measures.map((m) => (
+        <div key={m.key} className="min-w-0">
+          <h3 className="mb-2 text-sm font-semibold text-ink">{m.label}</h3>
+          {m.readings.length ? (
+            <DataTable
+              caption={`${m.label} readings for ${data.name}`}
+              columns={[
+                { key: "when", header: "Taken", primary: true, cell: (r: Json) => <span className="tabular">{fmtDateTime(r.taken_at)}</span> },
+                { key: "value", header: "Reading", align: "right", cell: (r: Json) => <span className="tabular font-semibold text-ink">{readingText(r, m.components)}</span> },
+              ]}
+              rows={[...m.readings].reverse()}
+              rowKey={(r: Json) => `${m.key}-${r.taken_at}`}
+            />
+          ) : (
+            <p className="text-sm text-ink-subtle">No readings in this period.</p>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 

@@ -350,6 +350,7 @@ class AssignmentService:
                     "invited_by": emails.get(inv.invited_by_user_id),
                     "revoked_by": emails.get(inv.revoked_by_user_id),
                     "claimed": emails.get(inv.claimed_user_id),
+                    "conflict_acknowledged_by": emails.get(inv.conflict_acknowledged_by_user_id),
                 }
             )
         audit_rows = [
@@ -433,6 +434,7 @@ class AssignmentService:
                 invited_by_user_id=ids[item["invited_by"]],
                 revoked_by_user_id=ids.get(item["revoked_by"]),
                 claimed_user_id=ids.get(item["claimed"]),
+                conflict_acknowledged_by_user_id=ids.get(item.get("conflict_acknowledged_by")),
                 replaced_by_id=None,
             )
             inv = Invitation(**row)

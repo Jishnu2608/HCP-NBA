@@ -12,7 +12,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import audit, panel_adherence, pipeline
-from app.core import clock, institution, jurisdiction
+from app.core import clock, institution, jurisdiction, simtime
 from app.features import engagement as eng
 from app.features.adherence import Adherence, compute_adherence, coverage_intervals
 from app.features.population import Population, load_population
@@ -475,7 +475,13 @@ def decide(candidates: list[Candidate], settings: dict, min_score: float = 0.0) 
 
 def model_drivers(db: Session, c: "Candidate") -> dict | None:
     """What moved the model's estimates for the chosen option (recommendation page). The
-    estimates rank eligible options only; they never decide eligibility."""
+    estimates rank eligible options only; they never decide eligibility.
+
+    Not computed inside a forward simulation (F10): the explanation is shown only to a
+    reviewer, never feeds a decision or a projection metric, and was 37% of a simulated day.
+    """
+    if simtime.current() is not None:
+        return None
     specs = (
         (("refill", pipeline.PATIENT_FILL), ("response", pipeline.PATIENT_ENGAGE))
         if c.target_type == TargetType.PATIENT

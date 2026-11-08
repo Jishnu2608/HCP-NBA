@@ -234,6 +234,43 @@ export interface LegalDocumentData {
   unconfirmed: string[];
   summary: string;
   sections: Array<{ id: string; heading: string; blocks: Block[] }>;
+  /** Every published version, newest first (absent in older answers). */
+  versions?: Array<{ version: string; effective_date: string; last_updated: string; requires_reacceptance: boolean; is_current: boolean }>;
+}
+
+/** Every published version of the document, newest first, each opening as it was published. */
+function VersionHistory({ doc }: { doc: LegalDocumentData }) {
+  const versions = doc.versions ?? [];
+  if (!versions.length) return null;
+  return (
+    <section id="version-history" aria-labelledby="version-history-title" className="scroll-mt-6 space-y-3 border-t border-line pt-6">
+      <h2 id="version-history-title" className="text-[20px] font-semibold leading-snug text-ink">
+        Version history
+      </h2>
+      {versions.length === 1 ? (
+        <p className="text-sm text-ink-muted">This is the first published version. Earlier versions will be listed here when the document changes.</p>
+      ) : (
+        <ol className="space-y-2 text-sm">
+          {versions.map((v) => (
+            <li key={v.version} className="flex flex-wrap items-baseline gap-x-2">
+              {v.version === doc.version ? (
+                <span className="font-semibold text-ink" aria-current="page">
+                  Version {v.version}
+                </span>
+              ) : (
+                <Link to={`${legalPath(doc.kind)}?version=${encodeURIComponent(v.version)}`} className="font-semibold text-primary-ink underline">
+                  Version {v.version}
+                </Link>
+              )}
+              <span className="text-ink-subtle">effective {fmtDate(v.effective_date)}</span>
+              {v.is_current && <span className="text-ink-subtle">· current</span>}
+              {v.requires_reacceptance && <span className="text-ink-subtle">· asked everyone to accept again</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
 }
 
 function Text({ children }: { children: string }) {
@@ -391,6 +428,7 @@ export function LegalDocumentView({ doc }: { doc: LegalDocumentData }) {
             ))}
           </section>
         ))}
+        <VersionHistory doc={doc} />
       </div>
     </article>
   );

@@ -22,6 +22,7 @@ import {
   Stethoscope,
   UserCog,
   UserRound,
+  BadgeCheck,
   ScanSearch,
   Users,
   HeartPulse,
@@ -67,6 +68,7 @@ const MyMedications = page(() => import("./pages/Portal").then((m) => ({ default
 const MyPatients = page(() => import("./pages/Portal").then((m) => ({ default: m.MyPatients })));
 const MyDoctors = page(() => import("./pages/Connections").then((m) => ({ default: m.MyDoctors })));
 const MyProfile = page(() => import("./pages/Portal").then((m) => ({ default: m.MyProfile })));
+const MyAccount = page(() => import("./pages/MyAccount"));
 const RepresentativeInbox = page(() => import("./pages/Portal").then((m) => ({ default: m.RepresentativeInbox })));
 const Queue = page(() => import("./pages/Queue"));
 const UnderTheHood = page(() => import("./pages/UnderTheHood"));
@@ -155,6 +157,8 @@ export const ROUTES: AppRoute[] = [
     element: <PatientList />,
     label: (can) => (can(P.PATIENT_READ_ALL) ? "Patients" : "My patients"),
     icon: icon(Users),
+    // Care managers: patients an HCP newly connected with (cleared when the patient is opened).
+    badge: "new_connections",
     group: "work",
   },
   {
@@ -370,6 +374,15 @@ export const ROUTES: AppRoute[] = [
     badge: "specialty_decisions",
   },
   {
+    // Staff without a Profile page: own verification and who brought them in (2026-11-08).
+    path: "/account",
+    anyOf: [P.PATIENT_READ_ASSIGNED, P.HCP_READ_ASSIGNED, P.CONTENT_APPROVE, P.USER_MANAGE],
+    element: <MyAccount />,
+    label: () => "My account",
+    icon: icon(BadgeCheck),
+    group: "self",
+  },
+  {
     // Admin: every invitation, under Administration. HCP: the ones they sent, as "Team".
     // Care manager: the patient portal invitations they sent from patients' records.
     path: "/invitations",
@@ -378,6 +391,8 @@ export const ROUTES: AppRoute[] = [
     label: (can) =>
       can(P.INVITATION_READ_ALL) ? "Invitations" : can(P.INVITE_PATIENT) ? "Portal invitations" : "Team",
     icon: icon(MailPlus),
+    // Administrators only: professional invitations withheld for an account conflict.
+    badge: "invitation_conflicts",
     group: (can) => (can(P.INVITATION_READ_ALL) ? "admin" : "self"),
   },
   {

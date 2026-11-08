@@ -52,7 +52,7 @@ const SOURCE_LABEL: Record<string, string> = {
 const AGE_LABEL: Record<string, string> = { minor: "Minor", adult: "Adult", unknown: "Not recorded" };
 
 /** Who brought an account in, from the administrator (or the platform) down to it. */
-function Lineage({ chain, source }: { chain: Json[]; source: string }) {
+export function Lineage({ chain, source }: { chain: Json[]; source: string }) {
   if (source === "seed" || source === "system") {
     return <p className="text-sm text-ink-muted">Provisioned by the platform, not through an invitation.</p>;
   }

@@ -92,7 +92,7 @@ export function OutcomesPage() {
           <Segmented label="View" options={tabs} value={tab} onChange={setTab} />
         </div>
       )}
-      {tab === "measures" && <Measures />}
+      {tab === "measures" && <Measures analyst={analyst} />}
       {tab === "learning" && analyst && <Learning />}
       {tab === "models" && analyst && <Models />}
       {tab === "holdout" && analyst && <Holdout />}
@@ -103,7 +103,7 @@ export function OutcomesPage() {
 
 /* ------------------------------------------------------------------ measures */
 
-function Measures() {
+function Measures({ analyst }: { analyst: boolean }) {
   const q = useQuery({ queryKey: ["measures"], queryFn: () => api("/analytics/measures") });
   if (q.isLoading) return <LoadingRows rows={6} />;
   if (q.error) return <ErrorState error={q.error} retry={() => void q.refetch()} title="Measures could not be loaded" />;
@@ -120,6 +120,7 @@ function Measures() {
         {d.measures.map((m: Json) => (
           <MeasureCard key={m.measure} m={m} d={d} />
         ))}
+        {analyst && <LongTermTrend labels={Object.fromEntries(d.measures.map((m: Json) => [m.measure, m.label]))} />}
         <BentoCard span="full" icon={<ListChecks />} title="Definitions">
           <dl className="grid gap-x-8 gap-y-4 text-sm md:grid-cols-2">
             <div>
@@ -163,6 +164,68 @@ function Measures() {
         </BentoCard>
       </BentoGrid>
     </>
+  );
+}
+
+const LEARNING_LABEL: Record<string, string> = {
+  "PATIENT|engine|response": "Patients: response to engine outreach",
+  "PATIENT|baseline|response": "Patients: response to earlier outreach",
+  "PATIENT|engine|fill": "Patients: refill after engine outreach",
+  "PATIENT|baseline|fill": "Patients: refill after earlier outreach",
+  "HCP|engine|response": "HCPs: response to engine outreach",
+  "HCP|baseline|response": "HCPs: response to earlier outreach",
+};
+
+/** The stored long-term trend (2026-11-08): one figure per day a cycle published, up to 24
+ *  months, all patients. Shown to analytics readers only (it is not scoped to a panel). */
+function LongTermTrend({ labels }: { labels: Record<string, string> }) {
+  const measures = useQuery({ queryKey: ["trends", "measure"], queryFn: () => api<Json>("/analytics/trends?kind=measure") });
+  const learning = useQuery({ queryKey: ["trends", "learning"], queryFn: () => api<Json>("/analytics/trends?kind=learning") });
+  const rows: Array<{ key: string; label: string; points: Json[] }> = [
+    ...Object.entries((measures.data?.series ?? {}) as Record<string, Json[]>).map(([key, points]) => ({ key, label: labels[key] ?? key, points })),
+    ...Object.entries((learning.data?.series ?? {}) as Record<string, Json[]>)
+      .filter(([key]) => LEARNING_LABEL[key])
+      .map(([key, points]) => ({ key, label: LEARNING_LABEL[key], points })),
+  ];
+  return (
+    <BentoCard
+      span="full"
+      icon={<TrendingUp />}
+      title="Long-term trend"
+      description="One figure for each day an engine cycle ran, kept for 24 months. All patients; small groups are suppressed and left out of the line."
+    >
+      {measures.isLoading || learning.isLoading ? (
+        <LoadingRows rows={3} />
+      ) : measures.error || learning.error ? (
+        <ErrorState error={measures.error ?? learning.error} retry={() => void (measures.refetch(), learning.refetch())} title="The trend could not be loaded" />
+      ) : !rows.length ? (
+        <p className="text-sm text-ink-muted">No figures stored yet. They are recorded after each engine cycle.</p>
+      ) : (
+        <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {rows.map((r) => {
+            const shown = r.points.filter((p) => p.rate !== null);
+            const first = shown[0];
+            const last = shown[shown.length - 1];
+            return (
+              <li key={r.key} className="min-w-0 rounded-lg border border-line p-3">
+                <div className="text-sm font-semibold text-ink">{r.label}</div>
+                <div className="mt-0.5 text-[13px] text-ink-subtle">
+                  {last ? `${pct(last.rate)} on ${fmtDate(last.as_of)}` : "Suppressed (group too small)"}
+                  {first && first !== last ? ` · ${pct(first.rate)} on ${fmtDate(first.as_of)}` : ""}
+                </div>
+                {shown.length > 1 && (
+                  <Sparkline
+                    label={`${r.label}, one point per cycle day`}
+                    domain={[0, 1]}
+                    points={shown.map((p) => ({ key: String(p.as_of), value: p.rate, tip: { title: fmtDate(p.as_of), lines: [`${pct(p.rate)} of ${num(p.n)}`] } }))}
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </BentoCard>
   );
 }
 

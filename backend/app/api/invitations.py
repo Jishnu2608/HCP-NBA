@@ -19,7 +19,13 @@ from app.auth import invitations, service
 from app.auth.errors import AuthError
 from app.core import ratelimit
 from app.core.db import get_db
-from app.core.permissions import INVITE_PERMISSION, ROLE_DESCRIPTIONS, ROLE_LABELS, invitable_roles
+from app.core.permissions import (
+    INVITE_PERMISSION,
+    ROLE_DESCRIPTIONS,
+    ROLE_LABELS,
+    Permission,
+    invitable_roles,
+)
 from app.core.responses import UtcJSONResponse as JSONResponse
 from app.core.security import token_hash
 from app.models import User
@@ -144,6 +150,19 @@ def revoke(
     invitation_id: int, user: User = Depends(inviter), db: Session = Depends(get_db)
 ) -> dict:
     inv = invitations.revoke(db, user, invitation_id)
+    db.commit()
+    return {"invitation": invitations.out(db, inv, user)}
+
+
+@router.post("/{invitation_id}/conflict/acknowledge")
+def acknowledge_conflict(
+    invitation_id: int,
+    user: User = Depends(require_permission(Permission.USER_MANAGE)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """An administrator has seen that a professional invitation went to an email that already
+    has a patient account (owner decision 2026-11-08). Audited; the inviter is never told."""
+    inv = invitations.acknowledge_conflict(db, user, invitation_id)
     db.commit()
     return {"invitation": invitations.out(db, inv, user)}
 

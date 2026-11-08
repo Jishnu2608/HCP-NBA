@@ -20,10 +20,13 @@ export class ApiError extends Error {
   /** Stable machine-readable code from the API, when it sent one. */
   code: string | null;
   detail: Json;
-  constructor(status: number, detail: unknown) {
+  /** Seconds the server asked us to wait (Retry-After on 429 and 503), when it said. */
+  retryAfter: number | null;
+  constructor(status: number, detail: unknown, retryAfter: number | null = null) {
     super(describe(detail));
     this.status = status;
     this.detail = detail;
+    this.retryAfter = retryAfter;
     this.code = typeof detail === "object" && detail !== null && "code" in detail ? String((detail as Json).code) : null;
   }
 }
@@ -82,7 +85,12 @@ export async function api<T = Json>(
     ? await response.json()
     : null;
   if (!response.ok) {
-    const error = new ApiError(response.status, payload?.detail ?? response.statusText);
+    const wait = Number.parseInt(response.headers.get("Retry-After") ?? "", 10);
+    const error = new ApiError(
+      response.status,
+      payload?.detail ?? response.statusText,
+      Number.isFinite(wait) && wait >= 0 ? wait : null,
+    );
     if (response.status === 401 && error.code === "not_authenticated") onSessionLost();
     if (response.status === 403 && error.code === "acceptance_required") onAcceptanceRequired();
     throw error;

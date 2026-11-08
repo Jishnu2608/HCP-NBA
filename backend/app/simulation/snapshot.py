@@ -31,7 +31,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
-from sqlalchemy import and_, create_engine, delete, or_, select, update
+from sqlalchemy import and_, create_engine, delete, event, or_, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -73,7 +73,9 @@ EXCLUDED = {
     "user", "user_session", "otp_challenge", "password_reset", "idempotency_record",
     "consent_record", "mlr_qualification", "invitation", "rate_limit_hit",
     # History, telemetry, operations.
-    "audit_log", "history_archive", "ai_generation", "job", "summary_snapshot",
+    "audit_log", "history_archive", "ai_generation", "job", "summary_snapshot", "trend_point",
+    # Data steward decisions on upstream records (identity resolution, not engine input).
+    "match_decision",
     # Personal requests, messages, notes, tasks and free text.
     "privacy_request", "care_request", "care_note", "content_message", "content_message_read",
     "hcp_task", "hcp_connection", "cross_territory_request", "specialty_change_request",
@@ -126,6 +128,15 @@ def _filter(table, tables):
     raise ValueError(f"table {name} is not copied into a sandbox")
 
 
+def _fetch_synchronize(state) -> None:
+    """ORM DELETEs in the sandbox find the affected objects with RETURNING ("fetch") instead
+    of testing every object the session holds ("evaluate", the default). Same session state,
+    but a simulated day holds thousands of objects, and the evaluation was about 10% of the
+    day. An explicit choice in the statement is kept."""
+    if state.is_delete and "synchronize_session" not in state.execution_options:
+        state.update_execution_options(synchronize_session="fetch")
+
+
 def _sandbox_engine() -> Engine:
     # Its own in-memory database: nothing here is ever the application database.
     return create_engine(
@@ -145,7 +156,9 @@ class Snapshot:
     patient_accounts: int = 0
 
     def session(self) -> Session:
-        return sessionmaker(bind=self.engine, autoflush=False, expire_on_commit=False)()
+        sdb = sessionmaker(bind=self.engine, autoflush=False, expire_on_commit=False)()
+        event.listen(sdb, "do_orm_execute", _fetch_synchronize)
+        return sdb
 
     def clone(self) -> "Snapshot":
         """An identical, independent copy (one per seed)."""

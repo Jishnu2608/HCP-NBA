@@ -214,10 +214,15 @@ def _day(sdb: Session, first_day, seed: int, overrides: dict, sandbox) -> dict[s
 def play_seed(
     template: snapshot.Snapshot, seed: int, start, horizon: int, on_day=None,
     overrides: dict | None = None, effects: Counter | None = None,
+    routing_cache: dict | None = None,
 ) -> list:  # fmt: skip
     """One seed of one scenario on a fresh copy of the snapshot: `horizon` simulated days after
     `start`. `on_day(n)` runs after each day, outside the sandbox (progress, commits).
-    `effects` collects what the behaviour multipliers did."""
+    `effects` collects what the behaviour multipliers did.
+
+    Routing coverage is measured on day 1, before anything is simulated, so it depends only on
+    the snapshot and the scenario's settings, never on the seed. Pass one `routing_cache` dict
+    per scenario and the first seed's measurement is reused by the others."""
     overrides = overrides or BASELINE_OVERRIDES
     behaviour = overrides.get("behaviour") or {}
     sandbox = template.clone()
@@ -231,7 +236,12 @@ def play_seed(
                 if n == 1:
                     # The scenario's settings, on this sandbox copy only, before day 1.
                     routing.apply_overrides(sdb, overrides)
-                    routed = routing.coverage(sdb)
+                    if routing_cache is not None and routing_cache:
+                        routed = dict(routing_cache)
+                    else:
+                        routed = routing.coverage(sdb)
+                        if routing_cache is not None:
+                            routing_cache.update(routed)
                 days.append({**_day(sdb, first_day, seed, overrides, sandbox), **routed})
                 sdb.commit()
             if effects is not None:
@@ -393,6 +403,7 @@ def _execute(app_db: Session, run_row: SimulationRun, say) -> dict:
             values: dict[str, list[float]] = defaultdict(list)
             overrides = scenario.overrides or BASELINE_OVERRIDES
             effects: Counter = Counter()
+            routed: dict = {}
             for index, seed in enumerate(seeds, 1):
 
                 def on_day(n, index=index, name=scenario.name):
@@ -409,7 +420,7 @@ def _execute(app_db: Session, run_row: SimulationRun, say) -> dict:
                         )
 
                 t = time.perf_counter()
-                days = play_seed(template, seed, start, horizon, on_day, overrides, effects)
+                days = play_seed(template, seed, start, horizon, on_day, overrides, effects, routed)
                 seed_seconds = time.perf_counter() - t
                 t = time.perf_counter()
                 _store_seed(app_db, scenario.id, seed, days)

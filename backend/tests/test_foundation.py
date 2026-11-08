@@ -17,6 +17,7 @@ EXPECTED_TABLES = {
     "content", "content_review", "content_signoff", "mlr_qualification", "specialty",
     "measure_type", "checkin_reminder", "processing_restriction",
     "simulation_run", "simulation_scenario", "simulation_metric", "simulation_summary",
+    "match_decision", "trend_point",
     "content_message", "content_message_read", "hcp_task", "care_plan", "care_plan_measure",
     "health_reading", "checkin", "coin_ledger",
     "leaderboard_profile", "engine_cycle", "nba", "nba_candidate",

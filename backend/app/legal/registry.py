@@ -87,6 +87,25 @@ def minimum_accepted_version(kind: str) -> str:
     return minimum
 
 
+def history(kind: str) -> list[dict]:
+    """Every published version of a document, newest first (2026-11-08): version, dates and
+    whether it asked everyone to accept again. Published files never change, so this is the
+    complete record."""
+    out = []
+    for version in reversed(VERSIONS[kind]):
+        meta = json.loads(_raw(kind, version))
+        out.append(
+            {
+                "version": version,
+                "effective_date": meta.get("effective_date"),
+                "last_updated": meta.get("last_updated"),
+                "requires_reacceptance": bool(meta.get("requires_reacceptance")),
+                "is_current": version == current_version(kind),
+            }
+        )
+    return out
+
+
 def load(kind: str, version: str | None = None, *, fill: bool = True) -> dict:
     if kind not in VERSIONS:
         raise AuthError(404, "document_not_found", "Document not found.")
@@ -114,6 +133,7 @@ def load(kind: str, version: str | None = None, *, fill: bool = True) -> dict:
         is_current=version == current_version(kind),
         draft=bool(missing) or document.get("draft", True),
         unconfirmed=sorted(set(missing)),
+        versions=history(kind),
     )
     return document
 

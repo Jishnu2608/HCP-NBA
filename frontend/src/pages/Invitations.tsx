@@ -275,9 +275,17 @@ export default function Invitations() {
     placeholderData: (previous) => previous,
   });
   const act = useMutation({
-    mutationFn: (v: { id: number; action: "reissue" | "revoke" }) => post(`/invitations/${v.id}/${v.action}`),
+    mutationFn: (v: { id: number; action: "reissue" | "revoke" | "conflict/acknowledge" }) =>
+      post(`/invitations/${v.id}/${v.action}`),
     onSuccess: (data: Json, v) => {
-      toast(v.action === "revoke" ? "Invitation revoked. Its link no longer works." : "New invitation sent. The earlier link no longer works.");
+      toast(
+        v.action === "revoke"
+          ? "Invitation revoked. Its link no longer works."
+          : v.action === "conflict/acknowledge"
+            ? "Account conflict acknowledged."
+            : "New invitation sent. The earlier link no longer works.",
+      );
+      void client.invalidateQueries({ queryKey: ["attention"] });
       if (data.dev_link) setDevLink(data.dev_link);
       void client.invalidateQueries({ queryKey: ["invitations"] });
     },
@@ -341,7 +349,23 @@ export default function Invitations() {
         ]
       : []),
     { key: "status", header: "Status", hideOnMobile: true, cell: (i) => <InvitationStatus status={i.status} /> },
-    { key: "delivery", header: "Email", cell: (i) => <Delivery value={i.delivery} /> },
+    {
+      key: "delivery",
+      header: "Email",
+      cell: (i) => (
+        <div className="flex flex-col items-start gap-1">
+          {/* Administrators only (the server sends this field to them alone): the email already
+              has a patient account, so nothing was sent and the inviter saw the usual answer. */}
+          {i.account_conflict ? (
+            <Badge tone={i.conflict_acknowledged_at ? "neutral" : "warn"}>
+              {i.conflict_acknowledged_at ? "Account conflict seen" : "Account conflict: not sent"}
+            </Badge>
+          ) : (
+            <Delivery value={i.delivery} />
+          )}
+        </div>
+      ),
+    },
     {
       key: "dates",
       header: "Sent / expires",
@@ -357,7 +381,19 @@ export default function Invitations() {
       key: "actions",
       header: <span className="sr-only">Actions</span>,
       cell: (i) =>
-        i.can_manage ? (
+        i.account_conflict && !i.conflict_acknowledged_at ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            busy={act.isPending && act.variables?.id === i.id && act.variables.action === "conflict/acknowledge"}
+            onClick={(e) => {
+              e.stopPropagation();
+              act.mutate({ id: i.id, action: "conflict/acknowledge" });
+            }}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Acknowledge
+          </Button>
+        ) : i.can_manage ? (
           <div className="flex flex-wrap gap-1.5">
             <Button
               size="sm"

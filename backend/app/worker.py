@@ -34,6 +34,7 @@ def tick(session_factory=SessionLocal, worker_id: str | None = None) -> int:
         scheduler.enqueue_if_due(db)
     _reminders(session_factory)
     _projection_retention(session_factory)
+    _trend_retention(session_factory)
     return jobs.run_pending(session_factory, worker_id)
 
 
@@ -68,6 +69,23 @@ def _projection_retention(session_factory) -> None:
             return
     if issued:
         log.info("Projection retention reminders: %s", issued)
+
+
+def _trend_retention(session_factory) -> None:
+    """Long-term trend figures older than 24 months are removed (owner decision 2026-11-08)."""
+    from app.analytics import trends
+    from app.core import clock
+
+    with session_factory() as db:
+        try:
+            removed = trends.prune(db, clock.get_today(db))
+            db.commit()
+        except Exception:  # noqa: BLE001 - a failed pass is logged and retried next poll
+            db.rollback()
+            log.exception("Trend retention pass failed")
+            return
+    if removed:
+        log.info("Trend retention: %s figure(s) older than 24 months removed", removed)
 
 
 def loop(stop: threading.Event, poll_seconds: float, session_factory=SessionLocal) -> None:

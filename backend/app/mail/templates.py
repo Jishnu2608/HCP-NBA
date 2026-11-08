@@ -132,6 +132,9 @@ class InvitationEmail:
     # The inviter's optional plain-text note (F9), already validated; shown escaped, quoted
     # and labelled as theirs, after the system wording, which stays authoritative.
     note: str | None = None
+    # An HCP's referral of a patient they treat (rule 88): connection wording, not "your
+    # care manager set up your account".
+    referral: bool = False
 
 
 def _note_block(data: InvitationEmail) -> str:
@@ -149,7 +152,14 @@ def invitation_email(data: InvitationEmail) -> EmailMessage:
     product = _product()
     expires = _when(data.expires_at)
     who = f"{data.inviter_name} ({data.inviter_role})"
-    if data.patient:
+    if data.referral:
+        joins = f"to connect with them in the {product} patient portal"
+        why = (
+            "You are receiving this email because a healthcare professional who treats you "
+            "invited this address. Connecting is your choice, and nothing about your health is "
+            "shared with them unless you decide to share it."
+        )
+    elif data.patient:
         joins = f"to set up your account in the {product} patient portal"
         why = (
             "You are receiving this email because your care manager set up your account "
@@ -204,7 +214,9 @@ this email.</td></tr></table>""",
     )
     return _message(
         data.to,
-        f"{data.inviter_name} invited you to the {product} patient portal"
+        f"{data.inviter_name} invited you to connect on {product}"
+        if data.referral
+        else f"{data.inviter_name} invited you to the {product} patient portal"
         if data.patient
         else f"{data.inviter_name} invited you to join {product} as a {data.role_label}",
         text, html,
