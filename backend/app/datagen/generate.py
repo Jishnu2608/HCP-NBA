@@ -442,6 +442,10 @@ def _hero_patient(cfg: GenConfig, i: int, hero: dict) -> PatientBundle:
         sex=hero["sex"],
         city=city,
         state=state,
+        # Residence for routing and time zone (country_match needs it): every generated
+        # patient lives in a US state.
+        country="US",
+        region=state,
         zip=f"{zip3}{rng.randrange(100):02d}",
         plan_type=hero["plan_type"],
         preferred_channel=hero["traits"]["favourite_channel"],
@@ -513,6 +517,8 @@ def _random_patient(cfg: GenConfig, i: int, hcps_by_state: dict) -> PatientBundl
         sex=sex,
         city=city,
         state=state,
+        country="US",
+        region=state,
         zip=f"{zip3}{rng.randrange(100):02d}",
         plan_type=plan,
         preferred_channel=stated_pref,

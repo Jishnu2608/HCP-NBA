@@ -39,6 +39,21 @@ class SmtpTransport:
             server.send_message(message)
 
 
+class SandboxMailer:
+    """Inside a forward simulation: counts what would have been sent, sends nothing."""
+
+    sent = 0
+
+    def deliver(self, message: EmailMessage) -> None:
+        SandboxMailer.sent += 1
+
+
 def get_mailer(settings: Settings | None = None) -> Mailer | None:
+    from app.core import simtime
+
     settings = settings or get_settings()
+    if simtime.current() is not None:
+        # A projection never reaches a mail server (F10). It mirrors whether one is configured,
+        # so a projection reports email the way the application would, and sends none.
+        return SandboxMailer() if settings.smtp_host else None
     return SmtpTransport(settings) if settings.smtp_host else None

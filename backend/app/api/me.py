@@ -1005,6 +1005,11 @@ def attention(user: User = Depends(get_current_user), db: Session = Depends(get_
             .where(SpecialtyChangeRequest.status == "pending")
         )
         counts["patients_without_care_manager"] = len(records.unassigned_real_patients(db))
+    if can(user, Permission.ENGINE_OPERATE):
+        # Forward simulation (F10 D2): projections whose retention reminder nobody answered.
+        from app.simulation import retention
+
+        counts["projection_retention"] = retention.open_reminders(db)
     return counts
 
 

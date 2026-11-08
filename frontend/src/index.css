@@ -95,6 +95,13 @@
   --series-2: #c4862d;
   --series-3: #4b8f86;
   --series-baseline: #a8b1bd;
+  /* Projection scenarios (F10): five fixed categorical hues, validated with the dataviz
+     palette checks against this surface (light: three below 3:1, so legend and table view). */
+  --scenario-1: #2a78d6;
+  --scenario-2: #eb6834;
+  --scenario-3: #1baf7a;
+  --scenario-4: #eda100;
+  --scenario-5: #e87ba4;
   --chart-grid: #e3e9f0;
   --chart-text: #526174;
   --chart-cursor: rgb(37 99 166 / 0.06);
@@ -175,6 +182,11 @@
   --series-2: #d5a34d;
   --series-3: #5fb3a5;
   --series-baseline: #5f6c7b;
+  --scenario-1: #3987e5;
+  --scenario-2: #d95926;
+  --scenario-3: #199e70;
+  --scenario-4: #c98500;
+  --scenario-5: #d55181;
   --chart-grid: #233446;
   --chart-text: #9aa8b8;
   --chart-cursor: rgb(76 140 203 / 0.1);

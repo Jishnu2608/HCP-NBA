@@ -10,7 +10,8 @@ so an event's timestamp, its ordering and every date-based rule (refill dates, g
 frequency caps, consent periods) refer to the same moment. The browser shows instants in
 the viewer's local time.
 
-Tests may pin the date with `override`; application code never does.
+Tests may pin the date with `override`; application code never does. A forward simulation
+(F10) sets its own thread-local date through `app/core/simtime.py`, never `override`.
 """
 
 from collections.abc import Iterator
@@ -20,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from app.core import simtime
 from app.models import EngineConfig
 from app.models.tables import utcnow
 
@@ -29,7 +31,7 @@ _override: date | None = None
 
 
 def today() -> date:
-    return _override or utcnow().date()
+    return simtime.today() or _override or utcnow().date()
 
 
 def get_today(_db: Session | None = None) -> date:
@@ -40,8 +42,9 @@ def get_today(_db: Session | None = None) -> date:
 def local_today(zone: str) -> date:
     """Today where a person lives: the one exception to the UTC day, for a patient's own
     health-plan check-ins, coins and calendar (owner decision 2026-10-30)."""
-    if _override:
-        return _override
+    simulated = simtime.today() or _override
+    if simulated:
+        return simulated
     return utcnow().replace(tzinfo=UTC).astimezone(ZoneInfo(zone)).date()
 
 

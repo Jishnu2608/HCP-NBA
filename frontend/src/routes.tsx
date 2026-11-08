@@ -275,6 +275,7 @@ export const ROUTES: AppRoute[] = [
     label: () => "Engine",
     icon: icon(Settings2),
     group: "admin",
+    badge: "projection_retention",
   },
   {
     path: "/unification",

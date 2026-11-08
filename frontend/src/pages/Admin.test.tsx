@@ -13,6 +13,8 @@ type Reply = { status: number; body: unknown };
 
 function mockServer(replies: Record<string, Reply>) {
   const calls: Array<{ method: string; path: string; body: unknown }> = [];
+  // The Engine page now has Operations and Projections tabs; the tab control measures itself.
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

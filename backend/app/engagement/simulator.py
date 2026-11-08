@@ -26,7 +26,36 @@ ACTOR, ACTOR_ROLE = "simulator", "system"
 
 
 def _rng(*parts) -> Random:
-    return Random(":".join(str(p) for p in (get_settings().datagen_seed, "sim", *parts)))
+    """Seeded per event, so the same event draws the same numbers. A forward simulation
+    supplies its own seed (app/core/simtime.py); otherwise the configured one."""
+    from app.core import simtime
+
+    seed = simtime.seed()
+    base = get_settings().datagen_seed if seed is None else seed
+    return Random(":".join(str(p) for p in (base, "sim", *parts)))
+
+
+def _adjusted(kind: str, p: float, multiplier: str, *, inverse: bool = False) -> float:
+    """Inside a forward simulation, a probability scaled by the scenario's population-level
+    multiplier (F10 D6), clamped to [0, 1]; the hidden traits themselves are never edited.
+    Elsewhere unchanged."""
+    from app.core import simtime
+
+    sim = simtime.current()
+    return sim.adjust(kind, p, multiplier, inverse=inverse) if sim else p
+
+
+def _event_rng(i: Interaction) -> Random:
+    """The random draws for a response. Inside a forward simulation they are keyed by the
+    event itself (who, which day, which therapy, channel and action), not by a database id,
+    so comparable scenarios draw the same numbers for the same touch (common random
+    numbers). Elsewhere by the interaction, as always."""
+    from app.core import simtime
+
+    if simtime.current() is not None:
+        return _rng("resp", i.target_type, i.target_id, i.int_ts.date().isoformat(),
+                    i.therapy_id, i.channel, i.type)  # fmt: skip
+    return _rng("resp", i.id)
 
 
 def _recent_touches(db: Session, i: Interaction, window: int) -> int:
@@ -51,7 +80,11 @@ def schedule_next_fill(latent: SimLatent, therapy_id: int, fill_day: date, fill_
     rng = _rng("next", therapy_id, fill_day)
     runout = fill_day + timedelta(days=state["days_supply"])
     k = max(0, fill_count - 1)
-    if rng.random() < behavior.discontinue_hazard(traits, k, state["copay"]):
+    hazard = _adjusted(
+        "discontinue", behavior.discontinue_hazard(traits, k, state["copay"]), "refill_multiplier",
+        inverse=True,
+    )  # fmt: skip
+    if rng.random() < hazard:
         state["next_fill"] = None
     else:
         delay = behavior.natural_refill_delay(rng, traits, k, state["copay"])
@@ -81,8 +114,13 @@ def apply_fill(
 def _resolve_patient(db: Session, i: Interaction, today: date, stats: Counter) -> None:
     latent = db.get(SimLatent, (TargetType.PATIENT, i.target_id))
     traits = latent.traits
-    rng = _rng("resp", i.id)
-    if rng.random() >= behavior.patient_engage_prob(traits, i.channel, _recent_touches(db, i, 14)):
+    rng = _event_rng(i)
+    engage = _adjusted(
+        "patient_response",
+        behavior.patient_engage_prob(traits, i.channel, _recent_touches(db, i, 14)),
+        "response_multiplier",
+    )
+    if rng.random() >= engage:
         capture_response(db, i, Outcome.NO_RESPONSE, i.int_ts, actor=ACTOR, actor_role=ACTOR_ROLE)
         stats["patient_no_response"] += 1
         return
@@ -98,7 +136,10 @@ def _resolve_patient(db: Session, i: Interaction, today: date, stats: Counter) -
     if (
         therapy
         and not already_filled
-        and rng.random() < behavior.patient_fill_prob(traits, i.type, discontinued)
+        and rng.random()
+        < _adjusted(
+            "refill", behavior.patient_fill_prob(traits, i.type, discontinued), "refill_multiplier"
+        )
     ):
         fill_day = i.int_ts.date() + timedelta(days=rng.randint(1, 4))
     if fill_day and fill_day <= today:
@@ -129,8 +170,12 @@ def _resolve_patient(db: Session, i: Interaction, today: date, stats: Counter) -
 def _resolve_hcp(db: Session, i: Interaction, stats: Counter) -> None:
     traits = db.get(SimLatent, (TargetType.HCP, i.target_id)).traits
     content = db.get(Content, i.content_id)
-    rng = _rng("resp", i.id)
-    p = behavior.hcp_engage_prob(traits, i.channel, content.topic, _recent_touches(db, i, 30))
+    rng = _event_rng(i)
+    p = _adjusted(
+        "hcp_response",
+        behavior.hcp_engage_prob(traits, i.channel, content.topic, _recent_touches(db, i, 30)),
+        "response_multiplier",
+    )
     if rng.random() < p:
         outcome = (
             Outcome.COMPLETED
@@ -183,6 +228,21 @@ def play_out(db: Session, *, retrain: bool = True) -> dict:
     catches up their own refills to today, and reruns the engine. The date is never moved:
     a persuaded refill that falls after today happens when that day really comes."""
     today = clock.today()
+    stats = resolve_pending(db, today)
+    caught = catch_up(db)
+    stats["natural_fills"] += caught.get("natural_fills", 0)
+    result = cycle.run(db, retrain=retrain)
+    return {
+        "as_of_date": today,
+        "responses": dict(sorted(stats.items())),
+        "cycle_id": result.cycle.id,
+        "cycle": result.stats,
+    }
+
+
+def resolve_pending(db: Session, today: date) -> Counter:
+    """Resolves every pending touch to a simulated person, as they would respond. Real people
+    answer for themselves. Shared by `play_out` and the forward simulation (F10)."""
     stats: Counter = Counter()
     # Outreach lands first, exactly as in the seeded history: if it persuades the patient,
     # that fill replaces the refill they would otherwise have made on their own later.
@@ -198,12 +258,4 @@ def play_out(db: Session, *, retrain: bool = True) -> dict:
             _resolve_patient(db, i, today, stats)
         else:
             _resolve_hcp(db, i, stats)
-    caught = catch_up(db)
-    stats["natural_fills"] += caught.get("natural_fills", 0)
-    result = cycle.run(db, retrain=retrain)
-    return {
-        "as_of_date": today,
-        "responses": dict(sorted(stats.items())),
-        "cycle_id": result.cycle.id,
-        "cycle": result.stats,
-    }
+    return stats

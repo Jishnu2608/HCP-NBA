@@ -193,6 +193,10 @@ def recover_stale(db: Session, now=None) -> int:
         job.status, job.lock_key, job.finished_at = INTERRUPTED, None, utcnow()
         job.error = "The worker stopped before the job finished. Nothing was retried."
         audit.record(db, "job_interrupted", "job", job.id, detail={"kind": job.kind})
+        if job.kind == "forward_simulation":
+            from app.simulation import runner
+
+            runner.mark_interrupted(db, job.id)
     db.commit()
     return len(stale)
 
@@ -399,7 +403,15 @@ def _bulk_send(db: Session, job: Job, progress: Callable[[str], None]) -> dict:
     return {"considered": len(rows), "sent": sent, "blocked_at_send": blocked}
 
 
+def _forward_simulation(db: Session, job: Job, progress: Callable[[str], None]) -> dict:
+    """A projection on an isolated synthetic sandbox (F10, app/simulation/runner.py)."""
+    from app.simulation import runner
+
+    return runner.run(db, job, progress)
+
+
 HANDLERS: dict[str, Callable] = {
+    "forward_simulation": _forward_simulation,
     "cycle": _cycle,
     "play_out": _play_out,
     "ai_generation": _ai_generation,

@@ -112,6 +112,14 @@ def run(db: Session, user: User, ids: list[int], key: str) -> dict:
     return result
 
 
+def approve_and_send(db: Session, user: User, nba: Nba, today) -> dict:
+    """One item exactly as bulk approve-and-send treats it: every safeguard re-checked, the
+    contact-limit deferral, approval, then the real send path with its own last check. Used by
+    the forward simulation's sandbox review policies (F10); the caller has checked review
+    right and status."""
+    return _one(db, user, nba, today)
+
+
 def _one(db: Session, user: User, nba: Nba, today) -> dict:
     savepoint = db.begin_nested()
     try:

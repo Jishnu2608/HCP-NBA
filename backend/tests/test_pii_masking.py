@@ -107,7 +107,7 @@ def _paths(world) -> list[str]:
     fill = {
         "user_id": str(world["g_user"]), "nba_id": str(nba or 1), "hcp_id": world["h1"],
         "content_id": content, "job_id": "1", "operation": "case_brief", "kind": "terms",
-        "task_id": "1", "attachment_id": "1", "product_id": "PRD_001",
+        "task_id": "1", "attachment_id": "1", "product_id": "PRD_001", "run_id": "1",
     }  # fmt: skip
     out = []
     for path, ops in app.openapi()["paths"].items():

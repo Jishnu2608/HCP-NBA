@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { History, MessageSquareReply, Play, RotateCcw, Send, Settings2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { ReactNode } from "react";
 import { api, post, put } from "../api";
 import type { Json } from "../api";
@@ -16,6 +17,7 @@ import {
   ErrorState,
   LoadingRows,
   PageHeader,
+  Segmented,
   cx,
   fmtDate,
   fmtDateTime,
@@ -26,6 +28,7 @@ import {
 import type { Column } from "../ui";
 import { P } from "../permissions";
 import { InstitutionSettings } from "./InstitutionSettings";
+import { Projections } from "./Projections";
 import { SimulationCharts } from "./SimulationCharts";
 
 const CONFIG_HELP: Record<string, string> = {
@@ -207,7 +210,7 @@ async function runJob(path: string, body?: Json): Promise<Json> {
   }
 }
 
-export default function Admin() {
+function EngineOperations() {
   const client = useQueryClient();
   const toast = useToast();
   const { adopt, can } = useAuth();
@@ -272,10 +275,6 @@ export default function Admin() {
 
   return (
     <>
-      <PageHeader
-        title="Engine"
-        subtitle="Run a recommendation cycle, let the simulated population respond to what was sent, or restore the seeded starting point. Everything runs on today's date."
-      />
       {/* While an operation runs (a background job for cycles and play-outs): an indeterminate
           bar, only until it finishes. Transform only; removed when it ends. */}
       {busy && (
@@ -496,6 +495,37 @@ export default function Admin() {
           </div>
         )}
       </Card>
+    </>
+  );
+}
+
+/** The Engine area: today's operations, and forward projections on a synthetic sandbox (F10).
+ * The tab is kept in the address (?tab=projections) so it can be linked and reloaded. */
+export default function Admin() {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "projections" ? "projections" : "operations";
+  return (
+    <>
+      <PageHeader
+        title="Engine"
+        subtitle={
+          tab === "projections"
+            ? "Project the engine 30, 60 or 90 simulated days ahead on an isolated copy of the synthetic population, and compare scenarios before changing anything real."
+            : "Run a recommendation cycle, let the simulated population respond to what was sent, or restore the seeded starting point. Everything runs on today's date."
+        }
+      />
+      <div className="mb-5">
+        <Segmented
+          label="Engine area"
+          value={tab}
+          onChange={(v) => setParams(v === "projections" ? { tab: "projections" } : {}, { replace: true })}
+          options={[
+            { value: "operations", label: "Operations" },
+            { value: "projections", label: "Projections" },
+          ]}
+        />
+      </div>
+      {tab === "projections" ? <Projections /> : <EngineOperations />}
     </>
   );
 }

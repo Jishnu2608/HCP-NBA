@@ -33,6 +33,7 @@ def tick(session_factory=SessionLocal, worker_id: str | None = None) -> int:
             log.warning("Marked %s abandoned job(s) interrupted", recovered)
         scheduler.enqueue_if_due(db)
     _reminders(session_factory)
+    _projection_retention(session_factory)
     return jobs.run_pending(session_factory, worker_id)
 
 
@@ -50,6 +51,23 @@ def _reminders(session_factory) -> None:
             return
     if any(stats.values()):
         log.info("Reminders: %s", stats)
+
+
+def _projection_retention(session_factory) -> None:
+    """Forward simulation retention reminders (F10 D2): one idempotent pass. It never starts,
+    changes or deletes a projection."""
+    from app.simulation import retention
+
+    with session_factory() as db:
+        try:
+            issued = retention.process(db)
+            db.commit()
+        except Exception:  # noqa: BLE001 - a failed pass is logged and retried next poll
+            db.rollback()
+            log.exception("Projection retention pass failed")
+            return
+    if issued:
+        log.info("Projection retention reminders: %s", issued)
 
 
 def loop(stop: threading.Event, poll_seconds: float, session_factory=SessionLocal) -> None:
