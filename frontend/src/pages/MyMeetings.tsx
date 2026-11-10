@@ -79,7 +79,7 @@ function Meeting({ m }: { m: Json }) {
         <Badge tone={state.tone}>{state.label}</Badge>
       </div>
       <div className="mt-1 text-[13px] text-ink-muted">
-        {m.mode_label} with {m.representative ?? "your medical representative"}
+        {m.mode_label}{m.duration_minutes ? `, ${m.duration_minutes} minutes,` : ""} with {m.representative ?? "your medical representative"}
         {m.content && <> · about “{m.content.title}”</>}
         {m.requested_by_hcp && <> · you asked for this meeting</>}
       </div>

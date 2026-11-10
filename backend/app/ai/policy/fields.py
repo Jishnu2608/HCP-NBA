@@ -267,6 +267,9 @@ FIELD_POLICY: dict[str, dict[str, str]] = {
         "scheduled_at": D.MODEL,
         "timezone": D.DETERMINISTIC_ONLY,
         "mode": D.MODEL,
+        # BIZ-01: a meeting length is a scheduling fact; BIZ-09: an internal task link.
+        "duration_minutes": D.MODEL,
+        "answers_task_id": D.DETERMINISTIC_ONLY,
         "mode_label": D.DETERMINISTIC_ONLY,
         "requested_by_hcp": D.MODEL,
         # The approved material planned for a meeting (BIZ-02): ids and title, not for the model.

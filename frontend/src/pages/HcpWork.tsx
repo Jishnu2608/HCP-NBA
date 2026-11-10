@@ -98,6 +98,8 @@ export function TaskForm({
   // (F-06); chosen from canonical IANA zones.
   const [tz, setTz] = useState("");
   const [mode, setMode] = useState("in_person");
+  // A meeting's length (BIZ-01); the calendar file uses it.
+  const [duration, setDuration] = useState(30);
   const [note, setNote] = useState("");
   // An approved pitch to present (BIZ-02): only material that passes every safeguard for this
   // HCP in this meeting mode is offered; the rest is listed with the reason (F-05).
@@ -127,6 +129,7 @@ export function TaskForm({
         scheduled_at: kind === "meeting" ? at : null,
         timezone: kind === "meeting" ? zone : null,
         mode: kind === "meeting" ? mode : null,
+        duration_minutes: kind === "meeting" ? duration : null,
         source_task_id: source?.id ?? null,
         pitch_content_id: kind === "meeting" && pitch ? pitch : null,
       }),
@@ -160,7 +163,7 @@ export function TaskForm({
       {kind === "follow_up" ? (
         <TextField label="Due date" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <TextField label="Date and time" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
           <label className="block text-sm font-medium text-ink">
             Time zone
@@ -180,6 +183,16 @@ export function TaskForm({
               {Object.entries(MODE).map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm font-medium text-ink">
+            Length
+            <select className={cx(select, "mt-1.5")} value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
+              {[15, 30, 45, 60, 90, 120].map((m) => (
+                <option key={m} value={m}>
+                  {m < 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`}
                 </option>
               ))}
             </select>
@@ -384,6 +397,7 @@ export function TaskRow({ t, showHcp = true }: { t: Json; showHcp?: boolean }) {
       <p className="mt-1 text-[13px] text-ink-subtle">
         {when(t)}
         {t.mode ? ` · ${MODE[t.mode]}` : ""}
+        {t.duration_minutes ? ` · ${t.duration_minutes} min` : ""}
         {t.pitch ? ` · presenting ${t.pitch.title} (v${t.pitch.version})` : ""}
         {t.content ? ` · ${t.content.product ? `${t.content.product}: ` : ""}${t.content.title} (v${t.content.version})` : ""}
         {t.owner ? ` · owner ${t.owner}` : " · no representative assigned"}

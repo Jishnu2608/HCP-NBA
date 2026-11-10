@@ -51,16 +51,16 @@ beforeEach(() => {
 describe("page titles (ADM-06)", () => {
   const can = (...anyOf: string[]) => anyOf.some((p) => ADMIN.has(p));
   it("names each page after its menu label or detail kind", () => {
-    expect(pageTitle("/users", can)).toBe("Users & assignments · Next Best Action");
-    expect(pageTitle("/admin", () => true)).toBe("Engine · Next Best Action");
-    expect(pageTitle("/patients/PAT_00001", can)).toBe("Patient 360 · Next Best Action");
-    expect(pageTitle("/hcps/HCP_0001", can)).toBe("HCP 360 · Next Best Action");
-    expect(pageTitle("/nba/12", can)).toBe("Recommendation · Next Best Action");
-    expect(pageTitle("/login", can)).toBe("Sign in · Next Best Action");
+    expect(pageTitle("/users", can)).toBe("Users & assignments · MedevraView");
+    expect(pageTitle("/admin", () => true)).toBe("Engine · MedevraView");
+    expect(pageTitle("/patients/PAT_00001", can)).toBe("Patient 360 · MedevraView");
+    expect(pageTitle("/hcps/HCP_0001", can)).toBe("HCP 360 · MedevraView");
+    expect(pageTitle("/nba/12", can)).toBe("Recommendation · MedevraView");
+    expect(pageTitle("/login", can)).toBe("Sign in · MedevraView");
   });
   it("follows the label the account sees, and leaves legal pages and unknown addresses alone", () => {
-    expect(pageTitle("/hcps", () => true)).toBe("HCPs · Next Best Action");
-    expect(pageTitle("/hcps", () => false)).toBe("My HCPs · Next Best Action");
+    expect(pageTitle("/hcps", () => true)).toBe("HCPs · MedevraView");
+    expect(pageTitle("/hcps", () => false)).toBe("My HCPs · MedevraView");
     expect(pageTitle("/legal/terms", can)).toBeNull();
     expect(pageTitle("/no-such-page", can)).toBe(DEFAULT_TITLE);
   });

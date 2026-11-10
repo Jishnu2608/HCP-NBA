@@ -47,7 +47,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="NBA_", env_file=ENV_FILE, extra="ignore")
 
-    app_name: str = "Healthcare NBA"
+    app_name: str = "MedevraView"
     environment: str = "local"
 
     # Which database: "traditional" (default, data/nba_demo.db) or "ai" (data/nba_demodb_ai.db,

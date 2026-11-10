@@ -15,6 +15,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.analytics import domain_scope
 from app.api.deps import require_permission
 from app.api.me import own_hcp_id, own_patient_id
 from app.core import clock
@@ -112,7 +113,7 @@ def operations_insights(
 ) -> dict:
     today = clock.get_today(db)
     return {
-        "workload": ops.role_workload(db),
+        "workload": domain_scope.workload(ops.role_workload(db), domain_scope.off(db)),
         "failures": ops.failures(db, today),
         "active_users": ops.active_users(db, today),
         "audit_heatmap": ops.audit_heatmap(db, today),
@@ -141,5 +142,6 @@ def simulation_insights(
     _: User = Depends(require_permission(Permission.ENGINE_OPERATE)),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Engine cycles, play-outs and engine-message outcomes of the simulated world (Engine page)."""
-    return simulation.overview(db)
+    """Engine cycles, play-outs and engine-message outcomes of the simulated world (Engine page).
+    A switched-off domain's figures are left out (BIZ-03)."""
+    return domain_scope.simulation(simulation.overview(db), domain_scope.off(db))

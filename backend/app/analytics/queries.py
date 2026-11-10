@@ -28,21 +28,32 @@ def _rate(part: int, whole: int) -> float | None:
     return round(part / whole, 4) if whole else None
 
 
-def recommendation_summary(db: Session) -> dict:
+def recommendation_summary(db: Session, hidden: tuple[str, ...] = ()) -> dict:
+    """`hidden`: audiences (target types) of a switched-off domain, left out (BIZ-03)."""
     latest = db.scalar(select(func.max(EngineCycle.id)))
     by_status = Counter()
     by_mix = Counter()
-    for nba in db.scalars(select(Nba).where(Nba.cycle_id == latest)):
+    for nba in db.scalars(
+        select(Nba).where(Nba.cycle_id == latest, Nba.target_type.not_in(hidden))
+    ):
         by_status[(nba.target_type, nba.status)] += 1
         if nba.status != NbaStatus.BLOCKED:
             by_mix[(nba.target_type, nba.action, nba.channel)] += 1
-    lifetime = dict(db.execute(select(Nba.status, func.count()).group_by(Nba.status)).all())
+    lifetime = dict(
+        db.execute(
+            select(Nba.status, func.count())
+            .where(Nba.target_type.not_in(hidden))
+            .group_by(Nba.status)
+        ).all()
+    )
 
     # Why options were held back, counted over every candidate the engine considered.
     reasons = Counter()
     for failures in db.scalars(
         select(NbaCandidate.gate_failures).where(
-            NbaCandidate.cycle_id == latest, NbaCandidate.eligible.is_(False)
+            NbaCandidate.cycle_id == latest,
+            NbaCandidate.eligible.is_(False),
+            NbaCandidate.target_type.not_in(hidden),
         )
     ):
         for code in failures:
@@ -204,10 +215,10 @@ def cycles(db: Session) -> list[dict]:
     return [{"id": c.id, "as_of_date": c.as_of_date, "stats": c.stats} for c in rows]
 
 
-def overview(db: Session) -> dict:
+def overview(db: Session, hidden: tuple[str, ...] = ()) -> dict:
     return {
         "as_of_date": clock.get_today(db),
-        "recommendations": recommendation_summary(db),
+        "recommendations": recommendation_summary(db, hidden),
         "engagement": engagement_summary(db),
         "adherence": adherence_summary(db),
         "hcps": hcp_summary(db),

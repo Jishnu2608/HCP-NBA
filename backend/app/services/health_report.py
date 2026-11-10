@@ -621,7 +621,7 @@ def render(data: dict) -> bytes:
     doc = SimpleDocTemplate(
         buffer, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
         topMargin=15 * mm, bottomMargin=16 * mm,
-        title="Health report", author="Next Best Action patient portal",
+        title="Health report", author="MedevraView patient portal",
         subject=f"Health report generated {data['generated_on']}",
     )  # fmt: skip
     doc.build(story, onFirstPage=footer, onLaterPages=footer)

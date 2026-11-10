@@ -49,6 +49,8 @@ class TaskBody(StrictBody):
     scheduled_at: str | None = None
     timezone: str | None = Field(default=None, max_length=64)
     mode: Literal["in_person", "phone", "video"] | None = None
+    # A meeting's length in minutes (BIZ-01); default 30.
+    duration_minutes: int | None = Field(default=None, ge=15, le=120)
     # The HCP request (or earlier follow-up) this answers.
     source_task_id: int | None = None
     # A meeting's approved pitch: approved content the representative will present (BIZ-02).

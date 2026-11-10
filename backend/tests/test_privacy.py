@@ -109,9 +109,11 @@ def test_signup_records_each_agreement_with_its_version(env):
     assert session["user"]["pending_consents"] == []
     user = db.scalar(select(User).where(User.email == "recorded@example.org"))
     rows = db.scalars(select(ConsentRecord).where(ConsentRecord.user_id == user.id)).all()
+    # The current version of each document (1.1 since the rename to MedevraView).
+    terms, privacy = registry.current_version("terms"), registry.current_version("privacy")
     assert {(r.kind, r.version, r.action, r.jurisdiction, r.source) for r in rows} == {
-        ("terms", "1.0", "accepted", "US-CA", "signup"),
-        ("privacy_ack", "1.0", "accepted", "US-CA", "signup"),
+        ("terms", terms, "accepted", "US-CA", "signup"),
+        ("privacy_ack", privacy, "accepted", "US-CA", "signup"),
         ("health_data", "1.0", "accepted", "US-CA", "signup"),
     }
     assert (user.country, user.region) == ("US", "CA")
@@ -124,11 +126,13 @@ def test_new_required_version_blocks_until_accepted(env, monkeypatch):
     client, db = env
     session = patient_session(client, "reaccept@example.org")
     original = registry._raw
-    monkeypatch.setitem(registry.VERSIONS, "terms", ["1.0", "1.1"])
+    # A simulated next version that requires everyone to accept again (1.0's text, which is
+    # marked as requiring acceptance).
+    monkeypatch.setitem(registry.VERSIONS, "terms", [*registry.VERSIONS["terms"], "9.9"])
     monkeypatch.setattr(
         registry,
         "_raw",
-        lambda kind, version: original(kind, "1.0" if version == "1.1" else version),
+        lambda kind, version: original(kind, "1.0" if version == "9.9" else version),
     )
     me = client.get("/api/auth/me", headers=as_(session)).json()
     assert me["pending_consents"] == ["terms"]
@@ -136,15 +140,16 @@ def test_new_required_version_blocks_until_accepted(env, monkeypatch):
     assert blocked.status_code == 403 and code_of(blocked) == "acceptance_required"
     # Reading the documents, the privacy page and signing out still work.
     assert client.get("/api/privacy/status", headers=as_(session)).status_code == 200
-    assert client.get("/api/legal/documents/terms").json()["version"] == "1.1"
+    assert client.get("/api/legal/documents/terms").json()["version"] == "9.9"
     done = client.post("/api/privacy/accept", json={"kinds": ["terms"]}, headers=as_(session))
     assert done.status_code == 200 and done.json()["pending"] == []
     assert client.get("/api/me/profile", headers=as_(session)).status_code == 200
     history = client.get("/api/privacy/history", headers=as_(session)).json()
-    assert history[0]["kind"] == "terms" and history[0]["version"] == "1.1"
+    assert history[0]["kind"] == "terms" and history[0]["version"] == "9.9"
     assert history[0]["action"] == "accepted" and history[0]["source"] == "reacceptance"
-    # The 1.0 acceptance is still there: history is never rewritten.
-    assert any(h["kind"] == "terms" and h["version"] == "1.0" for h in history)
+    # The sign-up acceptance is still there: history is never rewritten.
+    signed = registry.VERSIONS["terms"][-2]  # the version current at sign-up
+    assert any(h["kind"] == "terms" and h["version"] == signed for h in history)
 
 
 def test_seeded_accounts_must_accept_at_first_sign_in(env):
@@ -284,7 +289,8 @@ def test_documents_are_public_versioned_and_marked_draft(env):
     listing = client.get("/api/legal/documents").json()
     assert {d["kind"] for d in listing} == {"privacy", "terms", "cookies"}
     privacy = client.get("/api/legal/documents/privacy").json()
-    assert privacy["draft"] and privacy["version"] == "1.0" and privacy["effective_date"]
+    assert privacy["draft"] and privacy["effective_date"]
+    assert privacy["version"] == registry.current_version("privacy")
     assert registry.TO_BE_CONFIRMED in json.dumps(privacy)
     assert "controller_name" in privacy["unconfirmed"]
     assert client.get("/api/legal/documents/privacy", params={"version": "0.1"}).status_code == 404

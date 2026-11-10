@@ -21,8 +21,8 @@ DOCUMENTS_DIR = Path(__file__).parent / "documents"
 
 # Oldest first. Add a version here and a file in documents/ to publish a change.
 VERSIONS: dict[str, list[str]] = {
-    "privacy": ["1.0"],
-    "terms": ["1.0"],
+    "privacy": ["1.0", "1.1"],
+    "terms": ["1.0", "1.1"],
     "cookies": ["1.0"],
 }
 

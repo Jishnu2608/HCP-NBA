@@ -1131,6 +1131,12 @@ class HcpTask(Base):
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime)
     timezone: Mapped[str | None] = mapped_column(String(64))
     mode: Mapped[str | None] = mapped_column(String(16))
+    # A meeting's length in minutes (BIZ-01, 2026-11-08); null on meetings booked before it
+    # (read as the default, 30).
+    duration_minutes: Mapped[int | None] = mapped_column(Integer)
+    # The HCP request this meeting or follow-up answered (BIZ-09, 2026-11-08): the measures read
+    # this link instead of matching by recommendation.
+    answers_task_id: Mapped[int | None] = mapped_column(ForeignKey("hcp_task.id"))
     requested_by_hcp: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # A meeting: the HCP's answer ("accepted", "declined"; None while waiting), reset when the
     # representative moves it, and the HCP's optional note (BIZ-01).

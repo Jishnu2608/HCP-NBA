@@ -1,4 +1,6 @@
-# Healthcare Next Best Action (NBA) — Proof of Concept
+# MedevraView — Healthcare Next Best Action (NBA) Proof of Concept
+
+Product name: **MedevraView**. AI features are shown as **Medevra Insights**.
 
 *The right message, to the right person, on the right channel, at the right moment.*
 
@@ -238,13 +240,24 @@ Run the API and the frontend dev server side by side for instant reload:
 npm run dev
 ```
 
-Open http://localhost:5173 while developing; it forwards `/api` to port 8000 (allowed by `NBA_ALLOWED_ORIGINS`). The interactive API reference at `/api/docs` is available only in a local run; its "Try it out" calls need the CSRF header, so the backend tests are the easier way to exercise the API. `.\scripts\run.ps1` instead serves the last frontend build from port 8000, so run `npm run build` after frontend changes when using it.
+Open http://localhost:5173 while developing; it forwards `/api` to port 8000 (allowed by `NBA_ALLOWED_ORIGINS`). The interactive API reference at `/api/docs` is available only in a local run; its "Try it out" calls need the CSRF header, so the backend tests are the easier way to exercise the API.
+
+`.\scripts\run.ps1` instead serves the last frontend build from port 8000, so run `npm run build` after frontend changes when using it. Add `-Reload` (`.\scripts\run.ps1 -Reload`) to restart it whenever backend code changes; it watches `backend\app` only.
+
+**One-time setup per clone:** install the secret-scanning commit hook. Every `git commit` is then scanned for passwords, keys and tokens, and refused if one is found:
+
+```powershell
+pip install pre-commit
+pre-commit install
+```
+
+**Line endings:** `.gitattributes` keeps every text file in LF, in the repository and in the working copy, whatever your local `core.autocrlf` setting. PowerShell scripts are the exception and use CRLF.
 
 Before committing:
 
 | Where | Command |
 |---|---|
-| `backend` | `.venv\Scripts\python -m pytest` |
+| `backend` | `.venv\Scripts\python -m pytest` (includes a check that `frontend/src/permissions.ts` matches the backend's permission names) |
 | `backend` | `.venv\Scripts\python -m ruff check .` and `ruff format .` |
 | `backend` | `.venv\Scripts\alembic check` (after changing tables; must report no new operations) |
 | `frontend` | `npm run typecheck` and `npm run build` |
@@ -338,6 +351,7 @@ From `backend`, using the virtual environment's Python.
 | `python -m app.pipeline` | Feature refresh and model training, with holdout metrics |
 | `python -m uvicorn app.main:app --reload --port 8000` | Run the API with auto-reload |
 | `python -m app.worker` | Background worker: queued engine cycles and play-outs, the scheduled daily cycle (`--once` runs what is queued and exits) |
+| `python -m app.auth.mailcheck [--send ADDRESS]` | Check the mail server (connect, STARTTLS, log in; optionally send one test message). Prints only `ok` or the failure type, never the host, user or password |
 | `python -m app.backup create [FILE]` | Online backup of the configured database (SQLite backup API, or `pg_dump` for PostgreSQL) |
 | `python -m app.backup verify FILE [--into URL]` | Prove a backup restores: integrity check and row counts (PostgreSQL restores into a separate empty database) |
 | `python -m app.dbcopy SOURCE_URL TARGET_URL` | Copy all rows into an empty, migrated database (for example SQLite to PostgreSQL) and compare keys table by table |

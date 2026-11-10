@@ -83,6 +83,10 @@ class GenConfig:
     seed_demo_accounts: bool = field(default_factory=lambda: get_settings().seed_demo_accounts)
     # None = read NBA_DEMO_PASSWORD when demo accounts are actually built.
     demo_password: str | None = None
+    # Domains the institution switched off (BIZ-03, 2026-11-08): nothing is generated for them.
+    # Care off: no synthetic patients. Pharma off: no HCP engagement history and no
+    # representative assignments (HCP profiles stay: care routing needs them).
+    domains_off: frozenset = frozenset()
 
 
 def _past(moment: datetime) -> datetime:
@@ -781,7 +785,9 @@ def generate(
     """Replaces all data with a freshly generated synthetic population. Audit, AI generation
     and job history is first archived unchanged (app/history.py), so no rebuild loses it."""
     cfg = cfg or GenConfig()
-    if cfg.n_hcps < 12 or cfg.n_patients < len(PATIENT_HEROES):
+    care_on = "care" not in cfg.domains_off
+    pharma_on = "pharma" not in cfg.domains_off
+    if cfg.n_hcps < 12 or (care_on and cfg.n_patients < len(PATIENT_HEROES)):
         raise ValueError("scale too small: need at least 12 HCPs and 6 patients")
     # Registered and invited accounts, invitations and the security audit trail are not
     # demo data: carry them across the rebuild. No session survives it.
@@ -820,7 +826,7 @@ def generate(
         _hero_patient(cfg, i, PATIENT_HEROES[i])
         if i in PATIENT_HEROES
         else _random_patient(cfg, i, hcps_by_state)
-        for i in range(1, cfg.n_patients + 1)
+        for i in range(1, (cfg.n_patients if care_on else 0) + 1)
     ]
     patients = [b.patient for b in bundles]
     db.add_all(patients)
@@ -925,7 +931,8 @@ def generate(
     # The synthetic history predates the demo pitches: promotional items (fresh or restored)
     # never shape it, so the generated world stays the same with or without them.
     history_content = [c for c in contents if c.classification != "promotional"]
-    interactions.extend(build_hcp_history(cfg, hcps, hcp_traits, history_content))
+    if pharma_on:
+        interactions.extend(build_hcp_history(cfg, hcps, hcp_traits, history_content))
     interactions.sort(key=lambda x: x.int_ts)
     db.add_all(interactions)
 
@@ -946,8 +953,10 @@ def generate(
         staff, reps, cms, portal = build_users(cfg, hcps, patients)
         db.add_all(staff + reps + cms + portal)
         db.flush()
-        db.add_all(assign_reps(reps, hcps))
-        db.add_all(assign_care_managers(cms, patients))
+        if pharma_on:
+            db.add_all(assign_reps(reps, hcps))
+        if care_on:
+            db.add_all(assign_care_managers(cms, patients))
         db.flush()
     db.flush()
     # Synthetic people's activity comes from their generated history, not the generation time.

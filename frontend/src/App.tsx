@@ -204,7 +204,7 @@ function SidebarBrand({ collapsed }: { collapsed: boolean }) {
       <BrandMark />
       {!collapsed && (
         <div className="min-w-0 leading-tight">
-          <div className="truncate text-[15px] font-semibold text-white">Next Best Action</div>
+          <div className="truncate text-[15px] font-semibold text-white">MedevraView</div>
           <div className="truncate text-xs text-nav-ink-muted">Engagement intelligence</div>
         </div>
       )}
@@ -433,7 +433,7 @@ function Shell({ children }: { children: ReactNode }) {
           </IconButton>
           <div className="flex min-w-0 items-center gap-2.5 lg:hidden">
             <BrandMark small />
-            <span className="hidden truncate text-[15px] font-semibold text-ink sm:inline">Next Best Action</span>
+            <span className="hidden truncate text-[15px] font-semibold text-ink sm:inline">MedevraView</span>
           </div>
           <p className="hidden min-w-0 truncate text-[13px] text-ink-subtle xl:block">
             Access follows your role and assignments. All records are synthetic.

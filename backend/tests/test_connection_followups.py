@@ -84,7 +84,7 @@ def test_referral_email_has_its_own_wording(env, monkeypatch):
                     headers=hcp["h"])  # fmt: skip
     assert r.status_code == 201, r.text
     (message,) = box.sent
-    assert message["Subject"] == "Dr. Follow Up invited you to connect on Next Best Action" or (
+    assert message["Subject"] == "Dr. Follow Up invited you to connect on MedevraView" or (
         "invited you to connect on" in message["Subject"]
     )
     text = message.get_body(("plain",)).get_content()

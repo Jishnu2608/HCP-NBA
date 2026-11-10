@@ -1,4 +1,4 @@
-# NBA Platform: Feature List
+# MedevraView: Feature List
 
 A short guide to what the app does and why. Each feature lists what it is, its purpose and where it is found.
 
@@ -387,7 +387,7 @@ All data in this proof of concept is synthetic.
   - Purpose: go from a number to the work in one click.
   - Where: Admin, MLR.
 
-## AI assistance
+## AI assistance (Medevra Insights)
 
 - **Case brief**
   - What: an AI-written summary of a patient's situation for the care manager.

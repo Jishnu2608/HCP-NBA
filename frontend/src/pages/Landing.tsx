@@ -497,7 +497,7 @@ export default function Landing() {
           </div>
           <div data-hero="text" className="max-w-xl">
             <h1 className="text-[44px] font-semibold leading-[1.05] tracking-[-0.03em] text-ink sm:text-[56px] lg:text-[64px]">
-              Next Best Action
+              MedevraView
             </h1>
             <p className="mt-5 text-xl leading-8 text-ink-muted sm:text-[22px]">
               The right message, to the right person, on the right channel, at the right moment.

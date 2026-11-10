@@ -10,6 +10,7 @@ import { Sparkles } from "lucide-react";
 import { ApiError, api, post } from "../api";
 import type { Json } from "../api";
 import {
+  AI_BRAND,
   GenerateButton,
   GenerationMeta,
   GenerationStatus,
@@ -125,7 +126,7 @@ function CaseBriefBody({ data, generation, mutationError }: { data: Json; genera
       <section aria-label="Original notes" className="space-y-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-subtle">Original notes</h3>
         <p className="text-[13px] text-ink-subtle">
-          Shown exactly as written. Notes are never sent to MedNexa AI and do not change the brief.
+          Shown exactly as written. Notes are never sent to {AI_BRAND} and do not change the brief.
         </p>
         <UntrustedNotes notes={notes} />
       </section>

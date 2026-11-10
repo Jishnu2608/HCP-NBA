@@ -1,0 +1,26 @@
+# Line endings (technical debt item, 2026-11-10).
+# The repository stores text with LF. Working copies use LF too, whatever the local
+# core.autocrlf setting, so Windows and the Linux CI see the same bytes and commits stop
+# warning that "LF will be replaced by CRLF".
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF in the working copy (Windows PowerShell 5.1 and cmd).
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Never touched as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.db binary
+*.dump binary
+*.joblib binary

@@ -22,7 +22,7 @@ FONT = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 
 
 def _product() -> str:
-    return "Next Best Action"
+    return "MedevraView"
 
 
 def _when(moment: datetime) -> str:

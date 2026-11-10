@@ -254,20 +254,31 @@ def engagement(db: Session, user: User, since: date, until: date) -> dict:
     pending = [r for r in requests if r.status == "open"]
     withdrawn = [r for r in requests if r.status == "cancelled" and r.outcome == "superseded"]
     resolved = [r for r in requests if r not in pending and r not in withdrawn]
-    answering = {}
+    # BIZ-09: a meeting booked from a request names it (`answers_task_id`); meetings booked
+    # before that link existed are matched by recommendation, as before.
+    by_request: dict[int, list[HcpTask]] = {}
+    answering: dict[int, list[HcpTask]] = {}
     if resolved:
         for m in db.scalars(
             select(HcpTask).where(
                 HcpTask.kind == "meeting",
-                HcpTask.nba_id.in_([r.nba_id for r in resolved if r.nba_id]),
+                or_(
+                    HcpTask.answers_task_id.in_([r.id for r in resolved]),
+                    HcpTask.nba_id.in_([r.nba_id for r in resolved if r.nba_id]),
+                ),
             )
         ):
-            answering.setdefault(m.nba_id, []).append(m)
-    request_converted = [
-        r
-        for r in resolved
-        if any(_active(m) and m.created_at >= r.created_at for m in answering.get(r.nba_id, []))
-    ]
+            if m.answers_task_id is not None:
+                by_request.setdefault(m.answers_task_id, []).append(m)
+            elif m.nba_id is not None:
+                answering.setdefault(m.nba_id, []).append(m)
+
+    def request_answered(r: HcpTask) -> bool:
+        if r.id in by_request:
+            return any(_active(m) for m in by_request[r.id])
+        return any(_active(m) and m.created_at >= r.created_at for m in answering.get(r.nba_id, []))
+
+    request_converted = [r for r in resolved if request_answered(r)]
 
     # Engagement funnel (all channels) and quality (eligible portal deliveries).
     stages = dict.fromkeys((k for k, _ in STAGES), 0)

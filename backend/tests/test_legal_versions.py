@@ -30,7 +30,7 @@ def two_versions(tmp_path, monkeypatch):
 
 def test_a_single_version_lists_itself_as_current():
     client = ApiClient(app)
-    doc = client.get("/api/legal/documents/terms").json()
+    doc = client.get("/api/legal/documents/cookies").json()
     assert doc["versions"] == [
         {
             "version": "1.0",

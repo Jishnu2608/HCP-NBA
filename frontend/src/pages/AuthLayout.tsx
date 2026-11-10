@@ -25,10 +25,10 @@ export function BrandMark({ small = false }: { small?: boolean }) {
 
 export function Brand({ light = false }: { light?: boolean }) {
   return (
-    <Link to="/" className="inline-flex items-center gap-2.5 rounded-lg" aria-label="Next Best Action home">
+    <Link to="/" className="inline-flex items-center gap-2.5 rounded-lg" aria-label="MedevraView home">
       <BrandMark />
       <span className={cx("text-[17px] font-semibold tracking-[-0.01em]", light ? "text-white" : "text-ink")}>
-        Next Best Action
+        MedevraView
       </span>
     </Link>
   );

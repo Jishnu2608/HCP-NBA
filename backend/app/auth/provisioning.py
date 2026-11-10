@@ -23,6 +23,7 @@ from app.models import (
     AuditLog,
     CareManagerPatient,
     ConsentRecord,
+    CrossTerritoryRequest,
     Hcp,
     Invitation,
     MlrQualification,
@@ -30,6 +31,8 @@ from app.models import (
     Patient,
     PrivacyRequest,
     RepHcp,
+    RepTerritory,
+    Territory,
     User,
 )
 from app.models.enums import AccountSource, NbaStatus, PatientOrigin, RiskSegment, TargetType
@@ -378,12 +381,28 @@ class AssignmentService:
                 rows.append({"row": row, "emails": {c: emails.get(row[c]) for c in user_columns}})
             return rows
 
+        # Territories, who covers them and cross-territory requests (BIZ-11 follow-up,
+        # 2026-11-08): administrator decisions, not demo data. Kept across the rebuild; the
+        # territories the build derives from assignments are added beside them.
+        territories = [
+            {c.name: getattr(t, c.name) for c in Territory.__table__.columns}
+            for t in db.scalars(select(Territory).order_by(Territory.territory_id))
+        ]
+        rep_territories = [
+            {"rep": emails.get(link.rep_user_id), "territory_id": link.territory_id}
+            for link in db.scalars(select(RepTerritory))
+        ]
         return {
             "accounts": accounts,
             "invitations": invites,
             "audit": audit_rows,
             "consents": by_email(ConsentRecord, "user_id"),
             "privacy_requests": by_email(PrivacyRequest, "user_id", "handled_by_user_id"),
+            "territories": territories,
+            "rep_territories": rep_territories,
+            "cross_territory": by_email(
+                CrossTerritoryRequest, "requested_by_user_id", "rep_user_id", "decided_by_user_id"
+            ),
         }
 
     def restore(self, db: Session, saved: dict) -> None:
@@ -453,6 +472,38 @@ class AssignmentService:
                 for column, email in item["emails"].items():
                     row[column] = ids.get(email)
                 db.add(model(**row))
+        db.flush()
+        self._restore_territories(db, saved, ids, hcps)
+
+    @staticmethod
+    def _restore_territories(db: Session, saved: dict, ids: dict, hcps: set) -> None:
+        """Territories, their representatives and cross-territory requests as they were. A
+        request is kept only while its HCP, its territory and the person who asked exist again
+        (synthetic ids are deterministic; a smaller rebuild may drop some)."""
+        known = set(db.scalars(select(Territory.territory_id)))
+        for row in saved.get("territories", []):
+            if row["territory_id"] not in known:
+                db.add(Territory(**row))
+                known.add(row["territory_id"])
+        db.flush()
+        links = set(db.execute(select(RepTerritory.rep_user_id, RepTerritory.territory_id)).all())
+        for item in saved.get("rep_territories", []):
+            rep_id = ids.get(item["rep"])
+            key = (rep_id, item["territory_id"])
+            if rep_id is not None and item["territory_id"] in known and key not in links:
+                db.add(RepTerritory(rep_user_id=rep_id, territory_id=item["territory_id"]))
+                links.add(key)
+        for item in saved.get("cross_territory", []):
+            row = dict(item["row"])
+            if (
+                ids.get(item["emails"]["requested_by_user_id"]) is None
+                or row["hcp_id"] not in hcps
+                or row["territory_id"] not in known
+            ):
+                continue
+            for column, email in item["emails"].items():
+                row[column] = ids.get(email)
+            db.add(CrossTerritoryRequest(**row))
         db.flush()
 
 

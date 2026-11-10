@@ -285,7 +285,7 @@ export default function Invite() {
       subtitle={
         info?.patient
           ? "Set up your patient portal account."
-          : "Join Next Best Action with the role your organization assigned to you."
+          : "Join MedevraView with the role your organization assigned to you."
       }
       footer={<>Already have an account? {signInLink}</>}
     >

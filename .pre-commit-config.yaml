@@ -1,0 +1,13 @@
+# Pre-commit hooks (technical debt item, 2026-11-10). One-time setup per clone:
+#
+#   pip install pre-commit
+#   pre-commit install
+#
+# After that, every `git commit` scans the staged changes for secrets (passwords, API keys,
+# tokens, private keys) and refuses the commit if it finds one. `backend/tests/test_secrets.py`
+# stays as the second line of defence in CI.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks

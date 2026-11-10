@@ -51,8 +51,9 @@ MODES = {"in_person": Channel.REP_VISIT, "phone": "phone", "video": Channel.REP_
 MODE_LABELS = {"in_person": "In person", "phone": "Phone call", "video": "Video call"}
 # How far back an HCP's meeting history goes.
 HCP_MEETING_HISTORY_DAYS = 90
-# Length of the calendar entry: a meeting is booked as a time, without a duration.
+# A meeting's length (BIZ-01): chosen when booking; the default for older meetings.
 CALENDAR_MINUTES = 30
+DURATIONS = (15, 30, 45, 60, 90, 120)
 NOT_NOW_DAYS = 30
 # How long an open HCP meeting request can exempt a meeting from the contact limits.
 REQUEST_EXEMPT_DAYS = 30
@@ -320,12 +321,17 @@ def create(db: Session, user: User, body: dict) -> HcpTask:
             ok, first = meeting_window(db, hcp, at.date())
             if not ok:
                 raise _contact_gap(first)
+        duration = body.get("duration_minutes") or CALENDAR_MINUTES
+        if duration not in DURATIONS:
+            raise error("invalid_field", "Choose a meeting length from the list.", 422)
         task.status, task.scheduled_at, task.timezone, task.mode = "scheduled", at, tz, mode
+        task.duration_minutes = duration
         task.requested_by_hcp = requested
         if body.get("pitch_content_id"):
             task.pitch_content_id = _pitch(db, hcp, body["pitch_content_id"], mode)
         task.due_date = at.date()
     if source is not None:
+        task.answers_task_id = source.id
         task.interaction_id, task.nba_id = source.interaction_id, source.nba_id
         task.intent = source.intent
         task.content_id = task.content_id or source.content_id
@@ -622,6 +628,9 @@ def hcp_meeting_out(db: Session, t: HcpTask) -> dict:
         "timezone": t.timezone,
         "mode": t.mode,
         "mode_label": MODE_LABELS.get(t.mode or "in_person"),
+        "duration_minutes": (t.duration_minutes or CALENDAR_MINUTES)
+        if t.kind == "meeting"
+        else None,
         "representative": owner.display_name if owner else None,
         "content": {"content_id": content.content_id, "title": content.title} if content else None,
         "requested_by_hcp": t.requested_by_hcp,
@@ -668,13 +677,13 @@ def calendar_file(t: HcpTask, summary: str, description: str) -> str:
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
-        "PRODID:-//NBA POC//HCP meetings//EN",
+        "PRODID:-//MedevraView//HCP meetings//EN",
         "METHOD:PUBLISH",
         "BEGIN:VEVENT",
         f"UID:hcp-task-{t.id}@nba-poc",
         f"DTSTAMP:{utcnow().strftime(stamp)}",
         f"DTSTART:{t.scheduled_at.strftime(stamp)}",
-        f"DURATION:PT{CALENDAR_MINUTES}M",
+        f"DURATION:PT{t.duration_minutes or CALENDAR_MINUTES}M",
         f"SUMMARY:{_ics_text(summary)}",
         f"DESCRIPTION:{_ics_text(description)}",
         f"LOCATION:{_ics_text(MODE_LABELS.get(t.mode or 'in_person', ''))}",
@@ -737,6 +746,10 @@ def task_out(db: Session, user: User, t: HcpTask, names: dict[int, str] | None =
         "timezone": t.timezone,
         "mode": t.mode,
         "mode_label": MODE_LABELS.get(t.mode) if t.mode else None,
+        "duration_minutes": (t.duration_minutes or CALENDAR_MINUTES)
+        if t.kind == "meeting"
+        else None,
+        "answers_task_id": t.answers_task_id,
         "requested_by_hcp": t.requested_by_hcp,
         "pitch": _pitch_out(db, t.pitch_content_id),
         "hcp_response": t.hcp_response,

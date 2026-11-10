@@ -16,7 +16,7 @@ SENDER = "sender.mailbox@example.org"
 def sender(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "smtp_user", SENDER)
-    monkeypatch.setattr(settings, "smtp_from", f"Next Best Action <{SENDER}>")
+    monkeypatch.setattr(settings, "smtp_from", f"MedevraView <{SENDER}>")
     return settings
 
 

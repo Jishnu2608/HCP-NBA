@@ -179,8 +179,9 @@ def refresh_patient_features(db: Session, pop: Population, settings: dict) -> di
     return {
         "patients_by_risk": {str(k): v for k, v in segments.items()},
         "therapies": len(pdcs),
-        "mean_pdc": round(sum(pdcs) / len(pdcs), 3),
-        "adherent_share": round(adherent / len(pdcs), 3),
+        # No therapies at all (care switched off, BIZ-03): no mean to report.
+        "mean_pdc": round(sum(pdcs) / len(pdcs), 3) if pdcs else None,
+        "adherent_share": round(adherent / len(pdcs), 3) if pdcs else None,
     }
 
 

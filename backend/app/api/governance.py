@@ -294,7 +294,17 @@ def reset_demo(
         )
     reset_id = history.new_reset_id()
     try:
-        generate(db, GenConfig(n_patients=body.patients, n_hcps=body.hcps), reset_id=reset_id)
+        from app.core import institution
+
+        generate(
+            db,
+            GenConfig(
+                n_patients=body.patients,
+                n_hcps=body.hcps,
+                domains_off=institution.disabled_domains(db),
+            ),
+            reset_id=reset_id,
+        )
         result = cycle.run(db, retrain=True)
         db.commit()
     except BaseException:

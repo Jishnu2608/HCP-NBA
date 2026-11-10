@@ -51,7 +51,7 @@ export default function Login() {
       subtitle="Your account decides which workspace opens. There is nothing to choose after signing in."
       footer={
         <>
-          New to Next Best Action?{" "}
+          New to MedevraView?{" "}
           <Link to="/signup" className="font-semibold text-primary-ink underline-offset-4 hover:underline">
             Create a patient account
           </Link>

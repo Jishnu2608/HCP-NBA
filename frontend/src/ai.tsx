@@ -15,7 +15,7 @@ export const UNTRUSTED_NOTE_LABEL = "Untrusted; review for clinical content.";
 
 /** The product name of the AI experience. Readers see this name only; the underlying provider
  *  and model are technical details shown on the administrator's AI diagnostics page. */
-export const AI_BRAND = "MedNexa AI";
+export const AI_BRAND = "Medevra Insights";
 
 export type Statement = { text: string; citations: string[]; origin: "record" | "template" | "model" };
 export type Source = { id: string; label: string; text: string; recorded_at: string | null; model_visible: boolean };

@@ -420,7 +420,7 @@ export const ROUTES: AppRoute[] = [
   { path: "/hcps/:id", anyOf: HCP_READ, element: <HcpProfile />, title: "HCP 360" },
 ];
 
-export const APP_NAME = "Next Best Action";
+export const APP_NAME = "MedevraView";
 export const DEFAULT_TITLE = `${APP_NAME} · Healthcare engagement`;
 const PUBLIC_TITLES: Record<string, string> = {
   "/login": "Sign in",
@@ -429,7 +429,7 @@ const PUBLIC_TITLES: Record<string, string> = {
   "/denied": "Access restricted",
 };
 
-/** The browser-tab title for an address (admin audit ADM-06): "<page> · Next Best Action", so
+/** The browser-tab title for an address (admin audit ADM-06): "<page> · MedevraView", so
  *  tabs, history and screen readers can tell pages apart. Legal pages set their own title
  *  (null here). Unknown addresses keep the application's name. */
 export function pageTitle(path: string, can: Can): string | null {

@@ -164,7 +164,7 @@ EVIDENCE_IN_PROSE = re.compile(r"\bctx\s*:", re.I)
 RAW_CODE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
 MODEL_IDENTITY = re.compile(
     r"\b(?:qwen\w*|alibaba|ollama|llama\w*|mistral|gemma|gpt-?\w*|chatgpt|openai|anthropic"
-    r"|claude|mednexa|language model|llm|as an ai|i am an ai|ai (?:model|assistant)"
+    r"|claude|mednexa|medevra|language model|llm|as an ai|i am an ai|ai (?:model|assistant)"
     r"|this (?:model|assistant))\b",
     re.I,
 )

@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.analytics import outcomes, queries, snapshots
+from app.analytics import domain_scope, outcomes, queries, snapshots
 from app.api.deps import require_permission
 from app.core import clock
 from app.core.db import get_db
@@ -47,8 +47,12 @@ def _invalid(message: str) -> HTTPException:
 
 @router.get("/overview")
 def overview(_: User = Depends(analysts), db: Session = Depends(get_db)) -> dict:
-    """Aggregate metrics only: no individual HCP or patient is identifiable here."""
-    return queries.overview(db)
+    """Aggregate metrics only: no individual HCP or patient is identifiable here. A switched-off
+    domain's figures are left out (BIZ-03, analytics/domain_scope.py)."""
+    off = domain_scope.off(db)
+    return domain_scope.overview(
+        queries.overview(db, tuple(sorted(domain_scope.hidden_targets(off)))), off
+    )
 
 
 @router.get("/learning")
@@ -61,6 +65,7 @@ def learning(
     db: Session = Depends(get_db),
 ) -> dict:
     """What worked for whom: observed rates by segment, action and channel, with sample sizes."""
+    domain_scope.refuse_audience(audience, domain_scope.off(db))
     today = clock.get_today(db)
     if audience == "HCP" and segment_by == "situation":
         segment_by = "segment"
@@ -81,11 +86,16 @@ def learning(
 @router.get("/models")
 def models(_: User = Depends(analysts), db: Session = Depends(get_db)) -> dict:
     """Model versions with their metrics, outcomes observed under each, and calibration."""
-    return {"models": outcomes.model_history(db), "calibration": outcomes.calibration(db)}
+    return domain_scope.models(
+        {"models": outcomes.model_history(db), "calibration": outcomes.calibration(db)},
+        domain_scope.off(db),
+    )
 
 
 @router.get("/holdout")
 def holdout(_: User = Depends(analysts), db: Session = Depends(get_db)) -> dict:
+    # The holdout is of synthetic patients: care only (BIZ-03).
+    domain_scope.refuse_audience("PATIENT", domain_scope.off(db))
     return outcomes.holdout_comparison(db, clock.get_today(db))
 
 

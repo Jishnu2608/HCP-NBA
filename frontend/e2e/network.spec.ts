@@ -85,7 +85,7 @@ for (const profile of Object.keys(PROFILES) as Profile[]) {
       await page.goto("/queue", { waitUntil: "commit", timeout: 120_000 });
       // First thing a person can see: the loading screen in index.html, or the workspace itself.
       const firstFeedback = await page
-        .getByText("Loading Next Best Action").or(page.getByRole("navigation", { name: "Main" })).first()
+        .getByText("Loading MedevraView").or(page.getByRole("navigation", { name: "Main" })).first()
         .waitFor({ timeout: 120_000 })
         .then(() => Date.now() - t0);
       await page.getByRole("navigation", { name: "Main" }).waitFor({ timeout: 120_000 });

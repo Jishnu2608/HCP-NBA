@@ -351,7 +351,7 @@ The five newer operations share `app/ai/operations/common.py` (items written as 
 
 Frontend: one panel (`frontend/src/pages/AiArtifact.tsx`) on the recommendation detail (X1, patient or HCP by domain), HCP 360 (M1), care requests (C1, X2) and audit (R2), each shown only with its permission.
 
-Product identity: readers see **MedNexa AI** on every panel ("Generated with MedNexa AI", "MedNexa AI is preparing your summary…", "MedNexa AI wording could not be verified. Showing the standard summary."), never the underlying model; the generation details say "MedNexa AI (runs locally)". It is the name of the application's AI experience, not a separately trained model. The administrator's AI diagnostics (Health) show the real provider and model identifier. The standard summary (template) is shown first and stays on screen while a generation runs or after it fails.
+Product identity (renamed 2026-11-08 from MedNexa AI): readers see **Medevra Insights** on every panel ("Generated with Medevra Insights", "Medevra Insights is preparing your summary…", "Medevra Insights wording could not be verified. Showing the standard summary."), never the underlying model; the generation details say "Medevra Insights (runs locally)". It is the name of the application's AI experience, not a separately trained model. The administrator's AI diagnostics (Health) show the real provider and model identifier. The standard summary (template) is shown first and stays on screen while a generation runs or after it fails.
 
 ## Case Brief
 

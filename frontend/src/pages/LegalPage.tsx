@@ -22,9 +22,9 @@ export default function LegalPage() {
     retry: false,
   });
   useEffect(() => {
-    if (doc.data) document.title = `${doc.data.title} · Next Best Action`;
+    if (doc.data) document.title = `${doc.data.title} · MedevraView`;
     return () => {
-      document.title = "Next Best Action · Healthcare engagement";
+      document.title = "MedevraView · Healthcare engagement";
     };
   }, [doc.data]);
 
