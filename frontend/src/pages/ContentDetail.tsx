@@ -716,11 +716,13 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
   const ownedByOther = c.mlr_status === "pending" && owner && owner !== user?.id;
   const pending = c.mlr_status === "pending";
   // Approval is three sign-offs by three different qualified reviewers (one per discipline).
-  const signoff = c.signoff as { signed: Json[]; mine: string[]; can_sign: string[] } | null;
+  const signoff = c.signoff as { signed: Json[]; mine: string[]; can_sign: string[]; single_reviewer?: boolean } | null;
+  const single = Boolean(signoff?.single_reviewer);
   const signedBy: Record<string, Json> = Object.fromEntries((signoff?.signed ?? []).map((s) => [s.discipline, s]));
   const signedCount = Object.keys(signedBy).length;
+  const who = single ? "a qualified reviewer (one person may sign all three)" : "a different qualified reviewer";
   return (
-    <Card title={pending ? "Your review" : "Approved material"} description={pending ? "Medical, legal and regulatory each need a sign-off by a different qualified reviewer; the third sign-off approves this version. A concern is sent back with Request changes or Reject. The author reads the feedback, not the internal note." : "Withdraw it if it must stop, or ask the author for a new version while it stays in use."}>
+    <Card title={pending ? "Your review" : "Approved material"} description={pending ? `Medical, legal and regulatory each need a sign-off by ${who}; the third sign-off approves this version. A concern is sent back with Request changes or Reject. The author reads the feedback, not the internal note.` : "Withdraw it if it must stop, or ask the author for a new version while it stays in use."}>
       {pending && (
         <div className="mb-4" data-approval-validity>
           <ValidityEditor
@@ -750,6 +752,11 @@ export function DecisionPanel({ c, onDone }: { c: Json; onDone: (data: Json) => 
         </Alert>
       )}
       <ErrorNote error={decide.error ?? claim.error} className="mb-4" />
+      {pending && single && (
+        <Alert tone="info" className="mb-4" title="Single-reviewer approval is on">
+          One qualified reviewer may sign off all three disciplines of this version. Whoever wrote it still cannot.
+        </Alert>
+      )}
       {pending && c.four_eyes && (
         <Alert tone="info" className="mb-4" title="You wrote this version">
           Other reviewers must sign it off (four-eyes). You can still request changes or reject it.

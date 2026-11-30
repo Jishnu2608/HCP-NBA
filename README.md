@@ -328,6 +328,7 @@ Set through `NBA_`-prefixed environment variables or `.env`. Names only; see [.e
 | `NBA_LEGAL_*`, `NBA_PRIVACY_RESPONSE_DAYS` | Operator details shown in the legal documents; unset = "[To be confirmed]" |
 | `NBA_TRUSTED_PROXIES` | Reverse proxies whose forwarded client address is believed (CIDRs). Empty by default |
 | `NBA_DEMO_RESET_ENABLED` | Allows the demo rebuild in a local run (off by default; never available elsewhere) |
+| `NBA_MLR_SINGLE_REVIEWER` | Temporary: `true` lets one qualified reviewer sign off all three MLR disciplines (the author still never signs). Off by default: three different reviewers |
 | `NBA_PASSWORD_HASH_LOG_N` | scrypt cost for new password hashes (17); older hashes are upgraded at sign-in |
 | `NBA_MODEL_DIR` | Directory of trained model files, shared by every instance (default `data/models`) |
 | `NBA_STARTUP_MAINTENANCE` | Run the idempotent start-up upkeep in the web process (true); false where `python -m app.startup` runs as a job |

@@ -166,6 +166,12 @@ class Settings(BaseSettings):
     # outside a local run whatever this says (see `demo_reset_allowed`).
     demo_reset_enabled: bool = False
 
+    # MLR approval by one reviewer (owner decision 2026-11-30, temporary). When true, the same
+    # qualified reviewer may sign off all three disciplines of a version; four-eyes (whoever
+    # wrote a version never signs it) and qualifications still apply. Off by default: three
+    # different reviewers (Master_Build rule 78). Restoring that is tracked in TODO.md.
+    mlr_single_reviewer: bool = False
+
     # One-time codes are emailed when these are set (use an app password, never commit it).
     smtp_host: str | None = None
     smtp_port: int = 587

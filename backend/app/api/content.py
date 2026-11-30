@@ -621,7 +621,8 @@ def _signoff_out(db: Session, user: User, c: Content) -> dict:
     names = _names(db, {s.reviewer_user_id for s in signed})
     mine = qualifications.disciplines_of(db, user.id)
     done = {s.discipline for s in signed}
-    signed_one = any(s.reviewer_user_id == user.id for s in signed)
+    single = gov.single_reviewer()
+    signed_one = not single and any(s.reviewer_user_id == user.id for s in signed)
     can_sign = [] if gov.wrote(user, c) or signed_one else [d for d in mine if d not in done]
     return {
         "signed": [
@@ -636,6 +637,7 @@ def _signoff_out(db: Session, user: User, c: Content) -> dict:
         ],
         "mine": mine,
         "can_sign": can_sign,
+        "single_reviewer": single,
     }
 
 

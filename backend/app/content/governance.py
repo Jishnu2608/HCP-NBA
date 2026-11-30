@@ -792,6 +792,13 @@ def void_signoffs(db: Session, c: Content) -> None:
         s.voided_at = now
 
 
+def single_reviewer() -> bool:
+    """Temporary owner setting: one reviewer may sign off every discipline of a version."""
+    from app.core.config import get_settings
+
+    return get_settings().mlr_single_reviewer
+
+
 def _sign_off(
     db: Session, reviewer: User, c: Content, discipline: str | None, raw_views: tuple
 ) -> tuple | None:
@@ -824,7 +831,7 @@ def _sign_off(
     if any(s.discipline == discipline for s in signed):
         raise error("already_signed", f"The {name.lower()} review of {label(c)} is signed off.")
     mine = next((s for s in signed if s.reviewer_user_id == reviewer.id), None)
-    if mine is not None:
+    if mine is not None and not single_reviewer():
         raise error(
             "one_discipline_per_reviewer",
             f"You signed off the {mine.discipline} review of {label(c)}; another reviewer signs "
