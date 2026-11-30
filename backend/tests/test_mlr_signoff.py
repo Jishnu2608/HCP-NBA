@@ -24,6 +24,14 @@ from app.models.enums import MlrStatus
 OK = {"verdict": "ok", "note": ""}
 
 
+@pytest.fixture(autouse=True)
+def three_reviewers(monkeypatch):
+    """Rule 78 as designed, whatever a local .env says (NBA_MLR_SINGLE_REVIEWER)."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "mlr_single_reviewer", False)
+
+
 @pytest.fixture(scope="module")
 def env():
     db = new_session()
